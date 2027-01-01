@@ -145,8 +145,9 @@ struct scenario {
     const char *expect[16]; // more that the log must hold
     // Both must be there, the second after the first; null: none.
     const char *in_order[2];
-    const char *arch; // the one it is for, null for both
-    const char *cpu;  // null for the usual processor
+    const char *arch;    // the one it is for, null for both
+    const char *cpu;     // null for the usual processor
+    const char *machine; // null for the usual one
     // Time counted in instructions, which makes the longest masked section a
     // property of the kernel and not of the emulator: it may not pass this. It
     // boots the first program alone. With the test programs in it, arm64 reads
@@ -323,6 +324,20 @@ static const struct scenario scenarios[] = {
 
 // The launcher's own (M3 exit criteria): run by a plain boot after the checks.
 static const struct scenario launcher_scenarios[] = {
+    // The Sky1's way in: firmware at EL2 and PSCI by SMC, so that the kernel
+    // drops to EL1; on a processor with the traps that drop clears; and GICv4
+    // redistributors, 256 KiB apart. It panics once: the reset is asked for with
+    // the other cores off, and so is the power off at the second boot's end.
+    {.name = "firmware at EL2, GICv4",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=once\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"boot: firmware is at EL2"},
+     .in_order = {"vectra: 3 of 3 other cores off", "the last boot died on core"},
+     .arch = "arm64",
+     .cpu = "max",
+     .machine = "virt,gic-version=4,virtualization=on,iommu=smmuv3"},
     {.name = "launcher: supervision",
      .timed = true,
      .record = {ON_A},
@@ -1458,7 +1473,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-smp");
     push(&a, fmt("%d", CORES));
     push(&a, "-M");
-    push(&a, arm ? "virt,gic-version=3,iommu=smmuv3" : "q35");
+    push(&a, sc && sc->machine ? sc->machine : arm ? "virt,gic-version=3,iommu=smmuv3" : "q35");
     push(&a, "-cpu");
     push(&a, sc && sc->cpu ? sc->cpu : arm ? "cortex-a76" : "IvyBridge");
 

@@ -51,6 +51,33 @@ void window_decoded(uint64_t base, uint64_t length)
     decoded[decoded_count++] = (struct vx_range){base, length};
 }
 
+uint32_t window_undecoded(const struct window_config *e, uint32_t count, struct vx_range *out)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        bool seen = false;
+        for (uint32_t j = 0; j < i; j++)
+            seen = seen || e[j].base == e[i].base;
+        if (seen)
+            continue;
+        uint64_t decodes[4] = {};
+        for (uint32_t j = i; j < count; j++) {
+            for (unsigned bus = e[j].first_bus; e[j].base == e[i].base && bus <= e[j].last_bus;
+                 bus++)
+                decodes[bus / 64] |= UINT64_C(1) << bus % 64;
+        }
+        for (unsigned bus = 0, from = 0; bus <= 256; bus++) {
+            if (bus < 256 && !(decodes[bus / 64] >> bus % 64 & 1))
+                continue;
+            if (bus > from)
+                out[n++] = (struct vx_range){e[i].base + ((uint64_t)from << 20),
+                                             (uint64_t)(bus - from) << 20};
+            from = bus + 1;
+        }
+    }
+    return n;
+}
+
 // Config space the MCFG decodes, which firmware may list as reserved.
 static bool config_space(uint64_t base, uint64_t end)
 {

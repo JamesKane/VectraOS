@@ -20,6 +20,7 @@
 #include "platform.h"
 
 #define POLL_NS UINT64_C(10000000)
+static_assert(IORT_NAMED <= 32 && IORT_MAPS <= 32); // kbase/iommu.c's ROUTES
 #define STORM_POLL_NS UINT64_C(100000000)
 #define INPUT_LIMIT (UINT64_C(1) << 39) // what a unit's translations take
 

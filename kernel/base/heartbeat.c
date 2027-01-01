@@ -50,7 +50,9 @@ enum heartbeat_gate heartbeat_gate(uint64_t now)
         refused = false;
         return back ? HEARTBEAT_RESTORED : HEARTBEAT_OPEN;
     }
-    if (refused || (!beat && now - started < HEARTBEAT_FIRST_NS))
+    if (!beat && now - started < HEARTBEAT_GRACE_NS)
+        return HEARTBEAT_OPEN;
+    if (refused)
         return HEARTBEAT_CLOSED;
     refused = true;
     return HEARTBEAT_REFUSED;

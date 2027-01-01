@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <rt/test.h>
 #include <kbase/heartbeat.h>
+#include <handoff/watchdog.h>
 
 #define S UINT64_C(1000000000)
 
@@ -15,12 +16,13 @@ static void test_confirmed(void)
 
 static void test_first(void)
 {
-    // Nothing refreshes before the first, which may take the two stages.
+    // Refreshed for the grace with none, then not: said at the full wait.
     heartbeat_init(true, S);
-    CHECK(heartbeat_gate(S) == HEARTBEAT_CLOSED);
-    CHECK(heartbeat_gate(S + HEARTBEAT_FIRST_NS - 1) == HEARTBEAT_CLOSED);
-    CHECK(heartbeat_gate(S + HEARTBEAT_FIRST_NS) == HEARTBEAT_REFUSED);
-    CHECK(heartbeat_gate(S + HEARTBEAT_FIRST_NS + S) == HEARTBEAT_CLOSED);
+    CHECK(heartbeat_gate(S) == HEARTBEAT_OPEN);
+    CHECK(heartbeat_gate(S + HEARTBEAT_GRACE_NS - 1) == HEARTBEAT_OPEN);
+    // Said at once: the reset follows within two stages.
+    CHECK(heartbeat_gate(S + HEARTBEAT_GRACE_NS) == HEARTBEAT_REFUSED);
+    CHECK(heartbeat_gate(S + HEARTBEAT_GRACE_NS + S) == HEARTBEAT_CLOSED);
     heartbeat_beat(40 * S);
     CHECK(heartbeat_gate(40 * S) == HEARTBEAT_RESTORED);
     CHECK(heartbeat_gate(41 * S) == HEARTBEAT_OPEN);
@@ -48,7 +50,7 @@ static void test_committed(void)
 {
     heartbeat_init(true, 0);
     CHECK(!boot_confirmed());
-    CHECK(heartbeat_gate(HEARTBEAT_FIRST_NS) == HEARTBEAT_REFUSED);
+    CHECK(heartbeat_gate(HEARTBEAT_GRACE_NS) == HEARTBEAT_REFUSED);
     heartbeat_confirm();
     CHECK(boot_confirmed());
     CHECK(heartbeat_gate(1000 * S) == HEARTBEAT_OPEN);
@@ -58,14 +60,26 @@ static void test_committed(void)
     heartbeat_warm_boot();
     heartbeat_confirm();
     CHECK(!boot_confirmed());
-    CHECK(heartbeat_gate(HEARTBEAT_FIRST_NS) == HEARTBEAT_REFUSED);
+    CHECK(heartbeat_gate(HEARTBEAT_GRACE_NS) == HEARTBEAT_REFUSED);
     heartbeat_init(true, 0);
     heartbeat_confirm();
     CHECK(boot_confirmed());
 }
 
+// The Sky1's counter: the offset's 32 bits are a stage of 4.29 s, and the grace
+// and two of them end an unconfirmed boot by 30 s. A slow counter has its 15 s.
+static void test_stages(void)
+{
+    const uint64_t ghz = UINT64_C(1000000000);
+    CHECK(watchdog_stage_ticks(ghz) == UINT32_MAX);
+    uint64_t two_ns = 2 * (uint64_t)watchdog_stage_ticks(ghz); // a tick is a ns
+    CHECK(HEARTBEAT_GRACE_NS + two_ns <= 30 * S && HEARTBEAT_GRACE_NS + two_ns > 29 * S);
+    CHECK(watchdog_stage_ticks(62500000) == 937500000);
+}
+
 int main(void)
 {
+    test_stages();
     test_confirmed();
     test_first();
     test_episodes();

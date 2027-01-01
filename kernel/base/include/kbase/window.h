@@ -47,3 +47,14 @@ uint32_t window_divide(struct account *payer, struct window *parent, uint64_t ba
 // window is gone.
 struct memory *window_memory(struct window *w);
 void window_reset(void); // tests
+
+// An MCFG allocation's buses, as BootInfo carries them.
+struct window_config {
+    uint64_t base; // of bus 0, decoded or not
+    uint8_t first_bus, last_bus;
+};
+
+// The config space to forbid: for each base, every bus no allocation with that
+// base decodes (the Sky1 splits one space between four). Fills out, which takes
+// two ranges an allocation, and returns how many.
+uint32_t window_undecoded(const struct window_config *e, uint32_t count, struct vx_range *out);

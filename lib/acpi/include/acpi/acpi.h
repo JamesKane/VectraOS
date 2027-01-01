@@ -91,7 +91,7 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
 
 #define IORT_SMMUS 8
 #define IORT_MAPS 32
-#define IORT_NAMED 8
+#define IORT_NAMED 32 // the Sky1 has 14
 #define IORT_SIDS 8
 #define IORT_RESERVED 32 // a range and a stream id each
 

@@ -453,8 +453,31 @@ static void test_sampler(void)
     CHECK(trace_read(0, r, 8) == after);
 }
 
+// The Sky1's MCFG: four allocations of one space, each some of its buses.
+static void test_undecoded(void)
+{
+    static const struct window_config board[] = {{0x20000000, 0xc0, 0xff},
+                                                 {0x20000000, 0x90, 0xaf},
+                                                 {0x20000000, 0x60, 0x7f},
+                                                 {0x20000000, 0x30, 0x4f}};
+    struct vx_range out[8];
+    CHECK(window_undecoded(board, 4, out) == 4);
+    static const struct vx_range want[] = {{0x20000000, 0x30 * MIB},
+                                           {0x20000000 + 0x50 * MIB, 0x10 * MIB},
+                                           {0x20000000 + 0x80 * MIB, 0x10 * MIB},
+                                           {0x20000000 + 0xb0 * MIB, 0x10 * MIB}};
+    for (int i = 0; i < 4; i++)
+        CHECK(out[i].base == want[i].base && out[i].length == want[i].length);
+    // Two spaces are each judged alone, and a whole one leaves nothing.
+    static const struct window_config two[] = {{0x30000000, 0, 0xff}, {0x50000000, 1, 0xfe}};
+    CHECK(window_undecoded(two, 2, out) == 2);
+    CHECK(out[0].base == 0x50000000 && out[0].length == MIB);
+    CHECK(out[1].base == 0x50000000 + 0xff * MIB && out[1].length == MIB);
+}
+
 int main(void)
 {
+    test_undecoded();
     test_sampler();
     test_trace_and_pressure();
     test_trap();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // arm64 at EL1: PL011, GICv3, the virtual timer, translation tables, PSCI.
 #include <abi/abi.h>
+#include <handoff/watchdog.h>
+#include <kbase/gic.h>
 #include <kbase/line.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
@@ -11,6 +13,7 @@
 #include <kernel/log.h>
 #include <kernel/machine.h>
 #include <stdatomic.h>
+#include <rt/format.h>
 #include <rt/inttypes.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -52,7 +55,8 @@ static volatile uint32_t *uart;
 static bool psci_hvc, has_psci;
 static uint64_t kernel_region, kernel_root, counter_hz;
 static volatile uint32_t *gicd;
-static uint32_t gic_inputs; // INTIDs below this exist
+static uint32_t gic_inputs;   // INTIDs below this exist
+static bool spi_stays_active; // erratum 2941627
 static alignas(4096) uint64_t empty_root[512];
 // SBSA generic watchdog: the control frame. Writing the offset restarts it, which
 // also serves where the refresh frame does not (CIX Sky1).
@@ -125,10 +129,14 @@ bool machine_can_off(void)
     return has_psci;
 }
 
+static void others_off(void);
+
 void machine_off(void)
 {
-    if (has_psci)
+    if (has_psci) {
+        others_off();
         psci(0x84000008, 0, 0, 0); // SYSTEM_OFF
+    }
     for (;;)
         __asm__ volatile("wfi");
 }
@@ -157,26 +165,58 @@ bool machine_random(uint64_t *out)
 }
 
 static _Atomic bool stopping;
+// A reset or power off is coming: a halted core is to turn itself off.
+static _Atomic bool going_off;
 
 void machine_halt_in_panic(void)
 {
     extern uint64_t panic_owner; // start.S: whose the panic stack is
     // Released and parked in one step: nothing is written to the stack after.
+    // Parked, it goes off with the others (CPU_OFF) when asked.
     __asm__ volatile("cmp %1, %2\n\t"
                      "b.ne 1f\n\t"
                      "stlr xzr, [%0]\n"
-                     "1: wfi\n\t"
-                     "b 1b"
+                     "1: ldarb w9, [%3]\n\t"
+                     "cbnz w9, 2f\n\t"
+                     "wfi\n\t"
+                     "b 1b\n"
+                     "2: mov x0, #0x0002\n\t"
+                     "movk x0, #0x8400, lsl #16\n\t" // CPU_OFF
+                     "cbnz %w4, 3f\n\t"
+                     "smc #0\n\t"
+                     "b 4f\n"
+                     "3: hvc #0\n"
+                     "4: wfi\n\t" // it failed
+                     "b 4b"
                      :
-                     : "r"(&panic_owner), "r"(panic_owner), "r"(SYSREG_READ("mpidr_el1"))
-                     : "cc", "memory");
+                     : "r"(&panic_owner), "r"(panic_owner), "r"(SYSREG_READ("mpidr_el1")),
+                       "r"(&going_off), "r"((unsigned)psci_hvc)
+                     : "x0", "x1", "x2", "x3", "x9", "cc", "memory");
     __builtin_unreachable();
 }
 
+static void gic_down(void);
+
+// Off, for a reset: nothing of this core is wanted again. Returns only if the
+// firmware refused.
+static void core_off(void)
+{
+    // The interrupt that woke it is still pending, and would wake it again.
+    gic_down();
+    psci(0x84000002, 0, 0, 0); // CPU_OFF
+}
+
+// A halted core sleeps, and goes off when a reset or power off asks (others_off
+// wakes it with an interrupt it never takes).
 void machine_halt(void)
 {
-    for (;;)
+    for (bool tried = false;;) {
+        if (atomic_load(&going_off) && !tried) {
+            tried = true;
+            core_off();
+        }
         __asm__ volatile("wfi");
+    }
 }
 
 static _Atomic unsigned parked; // cores halted for a stop
@@ -188,7 +228,7 @@ static _Atomic bool taken; // core 0 has it
 // late runs the old kernel's text and must be off before the copy.
 static unsigned started = 1;
 
-static void gic_down(void);
+static void watchdog_arm(void);
 [[noreturn]] static void jump(const struct warm_jump *j);
 
 void machine_park_if_stopped(void)
@@ -215,9 +255,12 @@ void machine_park_if_stopped(void)
 
 void machine_reset(void)
 {
-    if (has_psci)
+    if (has_psci) {
+        others_off();
         psci(0x84000009, 0, 0, 0); // SYSTEM_RESET
-    machine_halt();
+    }
+    for (;;) // not machine_halt: this core is not to go off
+        __asm__ volatile("wfi");
 }
 
 static size_t data_line(void)
@@ -271,6 +314,7 @@ enum {
     // The distributor's registers, as 32-bit words; the shared inputs from 32 up.
     GICD_CTLR = 0,
     GICD_TYPER = 0x4 / 4,
+    GICD_IIDR = 0x8 / 4,
     GICD_IGROUPR = 0x80 / 4,
     GICD_ISENABLER = 0x100 / 4,
     GICD_ICENABLER = 0x180 / 4,
@@ -286,7 +330,6 @@ enum {
     GICR_GROUP = 0x80 / 4,
     GICR_ENABLE = 0x100 / 4,
     GICR_PRIORITY = 0x400,
-    GICR_STRIDE = 0x20000,
     TIMER_PPI = 27,
     SGI_KICK = 1,
     SGI_FLUSH = 2,
@@ -299,8 +342,9 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
         if (!map(info->watchdog_control, PAGE_SIZE))
             return false;
         watchdog = (volatile uint32_t *)(DIRECT_BASE + info->watchdog_control);
-        uint64_t ticks = info->counter_hz * 15;
-        watchdog_ticks = ticks > UINT32_MAX ? UINT32_MAX : (uint32_t)ticks;
+        if (watchdog[WATCHDOG_IIDR / 4] >> 16 & 0xf)
+            watchdog[WATCHDOG_WOR_HIGH / 4] = 0;
+        watchdog_ticks = watchdog_stage_ticks(info->counter_hz);
     }
     if (info->its && !map(info->its, 0x20000))
         return false;
@@ -412,6 +456,10 @@ uint64_t gic_take(void)
 void gic_end(uint64_t id)
 {
     SYSREG_WRITE("icc_eoir1_el1", id);
+    if (spi_stays_active && id >= FIRST_SPI && id < 1020) {
+        __asm__ volatile("dsb sy" : : : "memory");
+        gicd[GICD_ICACTIVER + id / 32] = 1u << id % 32;
+    }
 }
 
 static void gic_start(const struct bootinfo *info, struct cpu *c)
@@ -422,13 +470,15 @@ static void gic_start(const struct bootinfo *info, struct cpu *c)
         gicd[GICD_CTLR] |= 1u << 1; // group 1
         uint32_t inputs = ((gicd[GICD_TYPER] & 31) + 1) * 32;
         gic_inputs = inputs < 1020 ? inputs : 1020;
+        spi_stays_active = gic700_spi_stays_active(gicd[GICD_IIDR]);
         // What firmware left enabled is nobody's.
         for (uint32_t i = FIRST_SPI; i < inputs; i += 32)
             gicd[GICD_ICENABLER + i / 32] = UINT32_MAX;
         gic_wait();
     }
     uint64_t want = (c->affinity & 0xFFFFFF) | (c->affinity >> 8 & UINT64_C(0xFF000000));
-    for (uint64_t at = 0; at + GICR_STRIDE <= info->gicr_length; at += GICR_STRIDE) {
+    // A frame's own TYPER says how far the next one is.
+    for (uint64_t at = 0; at + 0x20000 <= info->gicr_length;) {
         volatile uint32_t *r = (volatile uint32_t *)(DIRECT_BASE + info->gicr + at);
         uint64_t type = (uint64_t)r[GICR_TYPER] | (uint64_t)r[GICR_TYPER + 1] << 32;
         if (type >> 32 == want) {
@@ -437,6 +487,7 @@ static void gic_start(const struct bootinfo *info, struct cpu *c)
         }
         if (type & 1u << 4) // the last
             break;
+        at += gicr_stride(type);
     }
     if (!c->redist)
         panic("no redistributor for core %u", c->index);
@@ -482,6 +533,39 @@ void machine_stop_others(void)
     for (uint32_t turn = 0;
          turn < 1u << 26 && atomic_load(&parked) + 1 < running && machine_now() < until; turn++) {
     }
+}
+
+// Before SYSTEM_RESET or SYSTEM_OFF, every other core off: the Sky1's firmware
+// must not be asked while it is still taking one down. Bounded, so that a panic
+// cannot hang here: a core that does not answer is left on.
+static void others_off(void)
+{
+    // Once a core: a fault in here comes back through the panic.
+    static _Atomic uint64_t tried[VX_CORES_MAX / 64 + 1];
+    unsigned me = machine_core();
+    if (atomic_fetch_or(&tried[me / 64], UINT64_C(1) << me % 64) >> me % 64 & 1 || started < 2)
+        return;
+    if (!atomic_load(&stopping))
+        machine_stop_others();
+    atomic_store(&going_off, true);
+    for (unsigned i = 0; i < started; i++) {
+        if (i != me && i < running)
+            send(i, SGI_STOP);
+    }
+    uint64_t until = machine_now() + 200'000'000;
+    unsigned off = 0;
+    for (unsigned i = 0; i < started; i++) {
+        if (i == me)
+            continue;
+        // AFFINITY_INFO: 1 once the core is off.
+        bool gone;
+        while (!(gone = psci(0xC4000004, cpus[i].affinity, 0, 0) == 1) && machine_now() < until) {
+        }
+        off += gone;
+    }
+    char said[64];
+    int n = vx_snprintf(said, sizeof said, "vectra: %u of %u other cores off\n", off, started - 1);
+    machine_console_write(said, (size_t)n);
 }
 
 // ---- warm boot ----
@@ -531,6 +615,8 @@ bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info)
     }
     memcpy(machine_phys(code), warm_code_start, (size_t)(warm_code_end - warm_code_start));
     machine_code_publish(code);
+    // It runs on with the MMU and caches off: to the point of coherency.
+    machine_cache_flush(code);
     // An identity map of every GiB that holds memory, in blocks, executable at
     // EL1: what the copy runs on once the old kernel's tables may go.
     uint64_t *table = machine_phys(root);
@@ -584,7 +670,7 @@ static void jump(const struct warm_jump *j)
     gic_wait();
     if (!its_stop())
         machine_reset();
-    machine_watchdog_refresh();
+    watchdog_arm();
     machine_warm_enter(j->from, j->length, j->region, j->entry, j->info, j->code, j->root);
 }
 
@@ -613,7 +699,16 @@ bool machine_watchdog_present(void)
 void machine_watchdog_refresh(void)
 {
     if (watchdog)
-        watchdog[0x8 / 4] = watchdog_ticks;
+        watchdog[WATCHDOG_WOR / 4] = watchdog_ticks;
+}
+
+// For the kernel a warm boot enters, whether or not this one was given an armed
+// one: the offset first, so that it is never enabled with another's.
+static void watchdog_arm(void)
+{
+    machine_watchdog_refresh();
+    if (watchdog)
+        watchdog[WATCHDOG_WCS / 4] = WATCHDOG_WCS_ENABLE;
 }
 
 void machine_kick(unsigned core)
@@ -913,7 +1008,7 @@ static void interrupt(void)
         else
             line_arrived((uint32_t)id);
     }
-    SYSREG_WRITE("icc_eoir1_el1", id);
+    gic_end(id);
 }
 
 void trap_user_irq(void)
@@ -962,6 +1057,12 @@ void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t st
     SYSREG_WRITE("sctlr_el1", SYSREG_READ("sctlr_el1") & ~(UINT64_C(1) << 23));
     isb();
     __asm__ volatile(".arch_extension pan\n\tmsr pan, #1");
+    // Firmware leaves PMCR_EL0.LP set on the Sky1, and a 64-bit counter then
+    // never overflows from a 32-bit reload: written whole, all off but LC. Only
+    // where there is an architected PMU (PMUVer neither 0 nor 15).
+    uint64_t pmu = SYSREG_READ("id_aa64dfr0_el1") >> 8 & 15;
+    if (pmu && pmu != 15)
+        SYSREG_WRITE("pmcr_el0", 1u << 6);
     // User code may read the counter.
     SYSREG_WRITE("cntkctl_el1", 2);
     SYSREG_WRITE("ttbr0_el1", (uintptr_t)empty_root + kernel_region - KERNEL_BASE_ARM64);

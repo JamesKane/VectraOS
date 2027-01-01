@@ -80,9 +80,27 @@ static void test_place(void)
     CHECK(memmap_place(&m, PLACE_AMD64, 8 * MIB) == 0);
 }
 
+static void test_reserve_memory(void)
+{
+    struct memmap m = fresh();
+    memmap_set(&m, 0x80000000, 16 * MIB, MEMORY_FREE);
+    memmap_set(&m, 0x80000000 + 16 * MIB, MIB, MEMORY_MMIO);
+    // A frame buffer in memory, not page-sized, over the end into MMIO and on
+    // into what nothing lists.
+    memmap_reserve_memory(&m, 0x80000000 + 8 * MIB, 16 * MIB - 100);
+    CHECK(m.count == 3);
+    CHECK(m.range[0].kind == MEMORY_FREE && m.range[0].size == 8 * MIB);
+    CHECK(m.range[1].kind == MEMORY_RESERVED && m.range[1].size == 8 * MIB);
+    CHECK(m.range[2].kind == MEMORY_MMIO && m.range[2].size == MIB);
+    // One in a BAR the map does not list changes nothing.
+    memmap_reserve_memory(&m, 0x10000000, MIB);
+    CHECK(m.count == 3);
+}
+
 int main(void)
 {
     test_set();
+    test_reserve_memory();
     test_place();
     return TEST_RESULT();
 }

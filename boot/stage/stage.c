@@ -8,6 +8,7 @@
 #include <handoff/bootinfo.h>
 #include <handoff/handover.h>
 #include <handoff/memmap.h>
+#include <handoff/watchdog.h>
 #include <rt/format.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -125,12 +126,31 @@ static void clean(const void *at, size_t size)
 }
 
 // MMU, caches and WXN off at the firmware's exception level, then the kernel.
-[[noreturn]] static void enter(uint64_t entry, uint64_t info)
+// What of this runs with the caches off, from label 1 on, is first cleaned to
+// the point of coherency: the firmware loaded it as it loads any program.
+// The watchdog, if there is one, is armed here (platform §4.1): the firmware's
+// tables need not map its frame, and nothing maps anything with the MMU off.
+[[noreturn]] static void enter(uint64_t entry, uint64_t info, uint64_t watchdog, uint32_t ticks)
 {
     register uint64_t x0 __asm__("x0") = info;
     register uint64_t x1 __asm__("x1") = entry;
+    register uint64_t x6 __asm__("x6") = watchdog;
+    register uint64_t x7 __asm__("x7") = ticks;
     __asm__ volatile("msr daifset, #0xf\n\t"
-                     "mrs x2, currentel\n\t"
+                     "mrs x2, ctr_el0\n\t"
+                     "ubfx x2, x2, #16, #4\n\t"
+                     "mov x3, #4\n\t"
+                     "lsl x2, x3, x2\n\t" // the data line's size
+                     "adr x3, 1f\n\t"
+                     "adr x4, 9f\n\t"
+                     "sub x5, x2, #1\n\t"
+                     "bic x3, x3, x5\n"
+                     "5: dc civac, x3\n\t"
+                     "add x3, x3, x2\n\t"
+                     "cmp x3, x4\n\t"
+                     "b.lo 5b\n\t"
+                     "dsb sy\n"
+                     "1: mrs x2, currentel\n\t"
                      "cmp x2, #8\n\t"
                      "b.eq 2f\n\t"
                      "mrs x2, sctlr_el1\n\t"
@@ -150,10 +170,17 @@ static void clean(const void *at, size_t size)
                      "ic iallu\n\t"
                      "dsb ish\n\t"
                      "isb\n\t"
-                     "br x1"
+                     "cbz x6, 6f\n\t"
+                     "str w7, [x6, %[wor]]\n\t"
+                     "mov w2, %[enable]\n\t"
+                     "str w2, [x6, %[wcs]]\n\t"
+                     "dsb sy\n"
+                     "6: br x1\n"
+                     "9:"
                      :
-                     : "r"(x0), "r"(x1)
-                     : "x2", "memory");
+                     : "r"(x0), "r"(x1), "r"(x6), "r"(x7), [wor] "i"(WATCHDOG_WOR),
+                       [wcs] "i"(WATCHDOG_WCS), [enable] "i"(WATCHDOG_WCS_ENABLE)
+                     : "x2", "x3", "x4", "x5", "cc", "memory");
     __builtin_unreachable();
 }
 
@@ -213,9 +240,11 @@ static void clean(const void *at, size_t size)
     (void)size;
 }
 
-// The firmware's identity map stays on.
-[[noreturn]] static void enter(uint64_t entry, uint64_t info)
+// The firmware's identity map stays on. No watchdog is driven here.
+[[noreturn]] static void enter(uint64_t entry, uint64_t info, uint64_t watchdog, uint32_t ticks)
 {
+    (void)watchdog;
+    (void)ticks;
     __asm__ volatile("cli\n\tcld\n\tjmp *%0" : : "r"(entry), "D"(info) : "memory");
     __builtin_unreachable();
 }
@@ -559,6 +588,10 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
         info->start_page = low;
 #endif
     say("kernel at %llx, %u cpus", (unsigned long long)region, info->cpus);
+#if defined(__aarch64__)
+    if (SYSREG("currentel") == 8)
+        say("firmware is at EL2");
+#endif
 
     struct memmap map = {.range = (struct memory_range *)(region + KERNEL_REGION_RANGES),
                          .capacity = RANGES_MAX};
@@ -582,6 +615,8 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     memmap_set(&map, info->command_line.address, PAGE, MEMORY_BOOTFS);
     memmap_set(&map, info->node_files.address,
                info->node_files.size + PAGE - 1 & ~(uint64_t)(PAGE - 1), MEMORY_BOOTFS);
+    // The frame buffer is being scanned out: nobody is given it as memory.
+    memmap_reserve_memory(&map, info->framebuffer.base, info->framebuffer.size);
     if (info->start_page)
         memmap_set(&map, info->start_page, 2 * PAGE, MEMORY_RESERVED);
     info->ranges = (uint64_t)map.range;
@@ -591,5 +626,6 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     clean((const void *)info->bootfs.address, info->bootfs.size);
     clean(line, PAGE);
     clean((const void *)info->node_files.address, info->node_files.size);
-    enter(region + KERNEL_REGION_IMAGE + elf.entry, (uint64_t)info);
+    enter(region + KERNEL_REGION_IMAGE + elf.entry, (uint64_t)info, info->watchdog_control,
+          watchdog_stage_ticks(info->counter_hz));
 }

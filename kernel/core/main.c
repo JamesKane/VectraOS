@@ -131,6 +131,10 @@ static struct vx_support *support;
 static uint64_t entered_ns; // when the kernel was
 static bool tracing;
 
+// The watchdog, armed before the kernel is entered, is also refreshed at the
+// points the boot core's own start passes: a stage can be 4.29 s (platform
+// §4.5). A boot that stops between two is reset.
+
 // The watchdog is refreshed by the boot core, at most once a second, and only
 // while every other core keeps coming back to the kernel or is idle and, while
 // the boot is unconfirmed, the supervisor's heartbeat arrives (kernel §4.5).
@@ -278,9 +282,11 @@ static void start_cores(const struct bootinfo *info)
         uint64_t stack = kmap_stack(i);
         if (!stack || !machine_core_boot(info, i, stack)) {
             klog("vectra: core %u did not start\n", i);
+            machine_watchdog_refresh(); // the wait used up most of a stage
             break;
         }
         sched_add_core();
+        machine_watchdog_refresh();
     }
 }
 
@@ -378,14 +384,17 @@ static void forbid_windows(const struct bootinfo *info)
     window_forbid(info->watchdog_refresh, PAGE_SIZE);
     if (info->console.kind == CONSOLE_PL011 || info->console.kind == CONSOLE_16550_MMIO)
         window_forbid(info->console.base / PAGE_SIZE * PAGE_SIZE, PAGE_SIZE);
+    static struct window_config config[BOOTINFO_ECAMS];
+    static struct vx_range undecoded[2 * BOOTINFO_ECAMS];
     for (uint32_t i = 0; i < info->ecams; i++) {
-        uint64_t base = info->ecam[i].base; // of bus 0, decoded or not
-        window_forbid(base, (uint64_t)info->ecam[i].first_bus << 20);
-        window_decoded(base + ((uint64_t)info->ecam[i].first_bus << 20),
-                       (uint64_t)(info->ecam[i].last_bus - info->ecam[i].first_bus + 1) << 20);
-        window_forbid(base + ((uint64_t)(info->ecam[i].last_bus + 1) << 20),
-                      (uint64_t)(255 - info->ecam[i].last_bus) << 20);
+        config[i] = (struct window_config){info->ecam[i].base, info->ecam[i].first_bus,
+                                           info->ecam[i].last_bus};
+        window_decoded(config[i].base + ((uint64_t)config[i].first_bus << 20),
+                       (uint64_t)(config[i].last_bus - config[i].first_bus + 1) << 20);
     }
+    uint32_t n = window_undecoded(config, info->ecams, undecoded);
+    for (uint32_t i = 0; i < n; i++)
+        window_forbid(undecoded[i].base, undecoded[i].length);
 }
 
 void kernel_main(const struct bootinfo *info)
@@ -407,6 +416,7 @@ void kernel_main(const struct bootinfo *info)
         panic("no memory to manage");
     if (!kmap_init(info, ranges))
         panic("no memory for the kernel's tables");
+    machine_watchdog_refresh(); // mapped from here
     const char *line = machine_phys(info->command_line.address);
     size_t line_size = info->command_line.size;
     // An unconfirmed boot's panic resets too, by panic_resets above: a trial
@@ -446,7 +456,9 @@ void kernel_main(const struct bootinfo *info)
     // The harness's negative control: a run that must be judged a failure.
     if (has_argument(line, line_size, "test.control=panic"))
         panic("the harness control");
+    machine_watchdog_refresh(); // an earlier panic's record was printed
     checks(info);
+    machine_watchdog_refresh();
 
     uint64_t stack = kmap_stack(0);
     if (!stack)
@@ -456,6 +468,7 @@ void kernel_main(const struct bootinfo *info)
     bool confined = machine_iommu(info, ram_top(ranges, info->range_count));
     if (info->iort.address)
         verdict("hardware.iommu", confined);
+    machine_watchdog_refresh();
     int message = machine_msi_test();
     if (message >= 0)
         verdict("hardware.message", message);
@@ -469,7 +482,7 @@ void kernel_main(const struct bootinfo *info)
     // test.unconfirmed shows the gate on any boot.
     bool unconfirmed =
         info->trial || info->warm_boots || has_argument(line, line_size, "test.unconfirmed");
-    heartbeat_init(unconfirmed, machine_now());
+    heartbeat_init(unconfirmed, entered_ns);
     if (info->warm_boots)
         heartbeat_warm_boot();
     heartbeat_open = !unconfirmed;
@@ -489,6 +502,7 @@ void kernel_main(const struct bootinfo *info)
             syscall_logged = driven;
     }
     object_drop(&first->object); // it holds itself until it ends
+    machine_watchdog_refresh();
     // Once, with the other cores running: they have to be stopped.
     if (!died_before && has_argument(line, line_size, "test.panic=once"))
         panic("test.panic: provoked");
