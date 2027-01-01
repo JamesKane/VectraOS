@@ -145,18 +145,22 @@ inside the reach.
 | A fault is delivered to the stream's holder; the class framework treats it as a device failure (§3.7) | |
 | devmgr creates each stream from its own lease and keeps a handle. On instance end it is frozen (mapped, pinned) until I3 is satisfied: reset by devmgr, power cut confirmed, or release to abort. A second stream for the requester only after the first is released | [changed: F-drivers-04] |
 
-**Bridge windows before AML** (owner, 2026-12-31). A segment's host bridge
-windows are in AML, which arrives with M6. Until then devmgr excludes every bus
-address below 4 GiB and every BAR and bridge window above it: safe on any
-machine, and no device limited to 32-bit DMA works behind a unit until M6.
+**Bridge windows** (M6; [M06-1](../milestones/lld/M06-1-acpi-aml.md) §4.3). A
+segment's host bridge windows are in AML. Where they are read in full, devmgr
+excludes them, every BAR and bridge window it enumerated, and config space; the
+rest below 4 GiB is usable. Where they are not, it excludes every bus address
+below 4 GiB and every BAR and bridge window above it (owner, 2026-12-31): safe
+on any machine. A host bridge is present if an MCFG allocation names its bus,
+whatever `_STA` says.
 
 **What a grant may hold** (M4). A memory BAR is granted only if its pages hold
 nothing of another function or of config space, every bridge above forwards
 them, and its size can be believed. The pages of the MSI-X table and pending
 bits stay with devmgr, which writes the table, and only in a BAR that passes
 those tests. Config space is granted read-only. If any function found could not
-be recorded, nothing is granted. Until the host bridge windows are read (M6), a
-BAR of a root-bus function is taken at its word.
+be recorded, nothing is granted. A BAR of a
+root-bus function must lie in a window of its host bridge; where the windows
+are not known it is taken at its word.
 
 ### 3.5 Interrupts
 
@@ -369,7 +373,7 @@ Order (keep, `drivers/devmgr/lib/Quiesce.swift`): (1) stop binding; ask every ho
 ### 4.6 Panic, watchdog, devmgr failure
 
 - Kernel replays the panic quiesce list (devmgr registers: bus-master-off for every PCI function; platform devices' halt writes while powered; removes a set before power goes) [changed: F-drivers-05]. Measured: 5.75 ms for 8 sets on the board (D196). Bus mastering left on was what killed the next kernel.
-- devmgr holds the lease root and the streams; its death resets the machine (accepted). Keep it small: the AML interpreter, thermal/CPU performance text and framebuffer export move out of the root holder where possible [changed: F-drivers-08].
+- devmgr holds the lease root and the streams; its death resets the machine (accepted). Keep it small: the AML interpreter is its own program, `acpi`, with no hardware access in M6 ([M06-1](../milestones/lld/M06-1-acpi-aml.md)); thermal/CPU performance text and framebuffer export move out of the root holder where possible [changed: F-drivers-08].
 
 ### 4.7 Power off/on of one device
 

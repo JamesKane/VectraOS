@@ -36,7 +36,7 @@ change costs no host-OS boot.
 | Part | What is new over QEMU | Source |
 |---|---|---|
 | kernel platform | boot core MPIDR `0xa00`; erratum 2941627; ITS not cache-coherent (clean tables and commands); watchdog refresh by rewriting WOR; PMCR written whole; Device-memory and unpowered-register hazards | board record; [platform §6](../design/platform.md), [drivers §6.1](../design/drivers.md) |
-| platform record | Sky1 facts firmware gets wrong or omits, each with a source: the takeover-allowed unit, coherence, relaxed ordering, skipped ACPI objects | [drivers §2.1, §3.4](../design/drivers.md) |
+| platform facts | what firmware gets wrong or omits, each with a source. M6's one is the kernel's: the unit it may take over. devmgr's platform record file arrives with its first user (M7) | [M06-1](lld/M06-1-acpi-aml.md) §3.4 |
 | ACPI | the DSDT names objects that do not exist; `_STA` can lie; never read a bus MCFG does not decode | [drivers §4.1](../design/drivers.md) |
 | SMMUv3 | unit found enabled or off (both seen): abort, disable, rebuild, enable; RMRs; `dsb` before the command producer index; possible event-queue storm | [kernel §3.7](../design/kernel.md) |
 | RTL8126 | net class driver: two ports, `rge0` cabled; keep a link found up; advertise 1 G by default; RXDV gate around reset; rev 2 microcode (BSD-2-Clause, compiled in) | [drivers §6.2](../design/drivers.md), [platform §3.7](../design/platform.md) |
@@ -80,7 +80,7 @@ the record written, which is M7's.
 
 | Interface | Used by |
 |---|---|
-| platform record entries and their keys | M7, M10, M12 |
+| the kernel's platform table and its key (OEM id, OEM table id) | M7, M10, M12 |
 | PCI function start and stop behind the SMMU, warm-boot handover of the unit | M7 (NVMe), M8 (driver restart) |
 | ACPI device records and links in devmgr | M10, M12 |
 | `vx board test` and `hardware/runs.tsv` | every later board session; the RC1 owed runs (decision 15) |
@@ -96,7 +96,7 @@ F-drivers-11, -17, -20, -46; F-drivers-08 (the interpreter's share).
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M06-1 | ACPI and AML in devmgr | interpreter subset and limits; which op regions it may touch and with what authority; where it runs (root holder or not); tolerated faults | Fable: firmware bytecode with hardware access is a memory-safety and isolation boundary |
+| [M06-1](lld/M06-1-acpi-aml.md) | ACPI and AML | interpreter subset and limits; where it runs and with what authority; what devmgr does with the answer; tolerated faults | Fable: firmware bytecode with hardware access is a memory-safety and isolation boundary |
 
 Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 
