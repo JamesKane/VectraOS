@@ -13,6 +13,11 @@ struct memmap {
 // they overlap; the map stays sorted, non-overlapping and merged.
 void memmap_set(struct memmap *m, uint64_t base, uint64_t size, enum memory_kind kind);
 
+// Reserves what of [base, base+size), in whole pages, the map has as memory:
+// for a frame buffer in RAM. What it calls MMIO or does not list stays so: a
+// buffer in a device's BAR is that device's.
+void memmap_reserve_memory(struct memmap *m, uint64_t base, uint64_t size);
+
 enum placement_arch {
     PLACE_ARM64,
     PLACE_AMD64,

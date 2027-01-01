@@ -125,12 +125,27 @@ static void clean(const void *at, size_t size)
 }
 
 // MMU, caches and WXN off at the firmware's exception level, then the kernel.
+// What of this runs with the caches off, from label 1 on, is first cleaned to
+// the point of coherency: the firmware loaded it as it loads any program.
 [[noreturn]] static void enter(uint64_t entry, uint64_t info)
 {
     register uint64_t x0 __asm__("x0") = info;
     register uint64_t x1 __asm__("x1") = entry;
     __asm__ volatile("msr daifset, #0xf\n\t"
-                     "mrs x2, currentel\n\t"
+                     "mrs x2, ctr_el0\n\t"
+                     "ubfx x2, x2, #16, #4\n\t"
+                     "mov x3, #4\n\t"
+                     "lsl x2, x3, x2\n\t" // the data line's size
+                     "adr x3, 1f\n\t"
+                     "adr x4, 9f\n\t"
+                     "sub x5, x2, #1\n\t"
+                     "bic x3, x3, x5\n"
+                     "5: dc civac, x3\n\t"
+                     "add x3, x3, x2\n\t"
+                     "cmp x3, x4\n\t"
+                     "b.lo 5b\n\t"
+                     "dsb sy\n"
+                     "1: mrs x2, currentel\n\t"
                      "cmp x2, #8\n\t"
                      "b.eq 2f\n\t"
                      "mrs x2, sctlr_el1\n\t"
@@ -150,10 +165,11 @@ static void clean(const void *at, size_t size)
                      "ic iallu\n\t"
                      "dsb ish\n\t"
                      "isb\n\t"
-                     "br x1"
+                     "br x1\n"
+                     "9:"
                      :
                      : "r"(x0), "r"(x1)
-                     : "x2", "memory");
+                     : "x2", "x3", "x4", "x5", "cc", "memory");
     __builtin_unreachable();
 }
 
@@ -582,6 +598,8 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     memmap_set(&map, info->command_line.address, PAGE, MEMORY_BOOTFS);
     memmap_set(&map, info->node_files.address,
                info->node_files.size + PAGE - 1 & ~(uint64_t)(PAGE - 1), MEMORY_BOOTFS);
+    // The frame buffer is being scanned out: nobody is given it as memory.
+    memmap_reserve_memory(&map, info->framebuffer.base, info->framebuffer.size);
     if (info->start_page)
         memmap_set(&map, info->start_page, 2 * PAGE, MEMORY_RESERVED);
     info->ranges = (uint64_t)map.range;

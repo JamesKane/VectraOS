@@ -531,6 +531,8 @@ bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info)
     }
     memcpy(machine_phys(code), warm_code_start, (size_t)(warm_code_end - warm_code_start));
     machine_code_publish(code);
+    // It runs on with the MMU and caches off: to the point of coherency.
+    machine_cache_flush(code);
     // An identity map of every GiB that holds memory, in blocks, executable at
     // EL1: what the copy runs on once the old kernel's tables may go.
     uint64_t *table = machine_phys(root);

@@ -70,6 +70,27 @@ void memmap_set(struct memmap *m, uint64_t base, uint64_t size, enum memory_kind
     }
 }
 
+void memmap_reserve_memory(struct memmap *m, uint64_t base, uint64_t size)
+{
+    if (!size || base + size < base || base + size > UINT64_MAX - 0xfff)
+        return;
+    uint64_t end = (base + size + 0xfff) & ~UINT64_C(0xfff);
+    base &= ~UINT64_C(0xfff);
+    // Each turn reserves one range's part, and the map is looked at anew.
+    for (uint32_t i = 0; i < m->count && !m->overflow;) {
+        const struct memory_range *r = &m->range[i];
+        if (end_of(r) <= base || r->base >= end || r->kind == MEMORY_RESERVED ||
+            r->kind == MEMORY_MMIO) {
+            i++;
+            continue;
+        }
+        uint64_t from = r->base > base ? r->base : base;
+        uint64_t to = end_of(r) < end ? end_of(r) : end;
+        memmap_set(m, from, to - from, MEMORY_RESERVED);
+        i = 0;
+    }
+}
+
 // The lowest (or highest) place for size in [from, to) inside one free range,
 // 2 MiB aligned and not crossing a GiB.
 static uint64_t fit(const struct memory_range *r, uint64_t size, uint64_t from, uint64_t to,
