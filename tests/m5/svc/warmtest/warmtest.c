@@ -3,7 +3,8 @@
 // machine must refuse, then warm boots into the kernel and boot image under
 // /warm. The second says what came across, and then does what its argument
 // says: "confirm" the boot, let the "deadline" pass, or nothing (its command
-// line made the kernel "panic").
+// line made the kernel "panic"). The node files are looked at in the "confirm"
+// run, where this holds them; in the others factotum and gate do.
 #include <ns/ns.h>
 #include <rt/format.h>
 #include <rt/string.h>
@@ -141,7 +142,8 @@ static int first(const char *what)
     // Refusals cost nothing: nobody was stopped.
     EXPECT(has(status(), "warm 0\n"));
     EXPECT(machine("confirm") == 0 && machine("deadline 5") == NODE_ERROR_DENIED);
-    EXPECT(ns_write_file(ns, "/node/trust", TRUST, sizeof TRUST - 1) == 0);
+    if (!strncmp(what, "confirm", 8))
+        EXPECT(ns_write_file(ns, "/node/trust", TRUST, sizeof TRUST - 1) == 0);
     EXPECT(put("kernel", kernel, kernel_size) == 0);
     if (!strncmp(what, "panic", 6)) {
         static const char line[] = "test.panic=once\n";
@@ -169,10 +171,12 @@ static int second(const char *what)
     EXPECT(ns_stat(ns, "/warm/kernel", &s) == NODE_ERROR_NOT_FOUND);
     verdict("new-image");
     // The node files came across, the trust list as last written.
-    EXPECT(!ns_read_file(ns, "/node/key", text, sizeof text, &got) && got == 32);
-    EXPECT(!ns_read_file(ns, "/node/trust", text, sizeof text, &got));
-    EXPECT(got == sizeof TRUST - 1 && !memcmp(text, TRUST, got));
-    verdict("node-files");
+    if (!strncmp(what, "confirm", 8)) {
+        EXPECT(!ns_read_file(ns, "/node/key", text, sizeof text, &got) && got == 32);
+        EXPECT(!ns_read_file(ns, "/node/trust", text, sizeof text, &got));
+        EXPECT(got == sizeof TRUST - 1 && !memcmp(text, TRUST, got));
+        verdict("node-files");
+    }
     // The devices were left so that drivers can take them again.
     int32_t disk = NODE_ERROR_NOT_FOUND, net = NODE_ERROR_NOT_FOUND;
     for (unsigned tries = 0; tries < 500 && (disk || net); tries++, nap(20)) {

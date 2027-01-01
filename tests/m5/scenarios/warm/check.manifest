@@ -1,4 +1,5 @@
 # Warm boot (M5; platform §4.4); the argument says what the second boot does.
+# The check holds the node files, so factotum and gate are not in it.
 service check
 program warmtest
 arg confirm
