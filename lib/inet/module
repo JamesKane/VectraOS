@@ -6,4 +6,4 @@ kind lib
 targets user
 src addr.c inet.c ip6.c udp.c tcp.c dhcp.c scope.c netconf.c
 deps rt sha256
-test test_inet.c test_ip6.c test_tcp.c test_dhcp.c test_scope.c test_damage.c test_netconf.c
+test test_inet.c test_ip6.c test_tcp.c test_dhcp.c test_scope.c test_damage.c test_netconf.c test_ifaces.c
