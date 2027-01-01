@@ -383,6 +383,10 @@ static void check_disk(struct ns *ns)
         wait_log(ns, "virtio-blk: told to stray");
         EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 8) && port_wait(&p, &done, 0) && done.tag == 8 &&
                done.status == PORT_ERROR_IO);
+        // The unit's record may come after the device's completion, and the
+        // reset for it with it: what is at the device then fails. Only after
+        // the reset is the next request's fate the device's.
+        wait_log(ns, "virtio-blk: reset after a fault");
         EXPECT(transfer(&p, 1, 8, 0, 0, 512) && at[0] == 1);
         verdict("port.stray");
     }
