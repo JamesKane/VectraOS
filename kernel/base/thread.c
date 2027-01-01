@@ -123,6 +123,7 @@ uint32_t thread_new(struct domain *d, struct sched *s, uint64_t entry, uint64_t 
     t->timer.kind = TIMER_THREAD;
     t->wait.link.cursor = false;
     t->watch_lock = (struct lock)LOCK_INIT(RANK_SOURCE);
+    t->bind_lock = (struct lock)LOCK_INIT(RANK_BIND);
     watchers_init(&t->watchers);
     t->end_job.step = end_step;
     machine_reg_init(&t->regs, entry, sp, arg);
@@ -177,37 +178,36 @@ uint32_t thread_bind(struct thread *t, struct sched *s)
     if (!object_hold(&s->object))
         return VX_REVOKED;
     uint32_t status = VX_OK;
+    struct sched *old = nullptr;
+    bool moved = false;
     {
-        LOCKED(sched_lock_of(s));
-        if (s->bound == t)
-            status = VX_OK;
-        else if (s->bound)
-            status = VX_BUSY;
-        else
-            s->bound = t;
-    }
-    struct sched *old = atomic_load(&t->sched);
-    if (status != VX_OK || old == s || atomic_load(&t->state) == THREAD_EXITED) {
-        if (status == VX_OK && old != s) {
+        // The thread's context changes only under this.
+        LOCKED(&t->bind_lock);
+        old = atomic_load(&t->sched);
+        // Read once: a finish that begins after this waits for the lock, and
+        // takes whatever is bound here away again.
+        bool alive = old && atomic_load(&t->state) != THREAD_EXITED;
+        {
             LOCKED(sched_lock_of(s));
-            s->bound = nullptr;
+            if (s->bound && s->bound != t)
+                status = VX_BUSY;
+            else if (alive)
+                s->bound = t;
         }
+        // A finished thread is given no context.
+        if (status == VX_OK && alive && old != s) {
+            LOCKED(sched_lock_of(old));
+            atomic_store(&t->sched, s);
+            old->bound = nullptr;
+            moved = true;
+        }
+    }
+    if (!moved) {
+        // Bound to s already, or not bound: the hold just taken is not kept.
         object_drop(&s->object);
         return status;
     }
-    for (;;) {
-        old = atomic_load(&t->sched);
-        if (!old)
-            break;
-        LOCKED(sched_lock_of(old));
-        if (atomic_load(&t->sched) != old)
-            continue;
-        atomic_store(&t->sched, s);
-        old->bound = nullptr;
-        break;
-    }
-    if (old)
-        object_drop(&old->object);
+    object_drop(&old->object);
     thread_set_priority(t);
     sched_unthrottle(t);
     return VX_OK;
@@ -245,16 +245,14 @@ void thread_finish(struct thread *t)
     donate_retire(t);
     struct domain *d = t->domain;
     struct sched *s;
-    for (;;) {
+    {
+        LOCKED(&t->bind_lock);
         s = atomic_load(&t->sched);
-        if (!s)
-            break;
-        LOCKED(sched_lock_of(s));
-        if (atomic_load(&t->sched) != s)
-            continue;
-        atomic_store(&t->sched, nullptr);
-        s->bound = nullptr;
-        break;
+        if (s) {
+            LOCKED(sched_lock_of(s));
+            atomic_store(&t->sched, nullptr);
+            s->bound = nullptr;
+        }
     }
     if (s)
         object_drop(&s->object);

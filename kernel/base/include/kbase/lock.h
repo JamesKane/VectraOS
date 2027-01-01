@@ -15,6 +15,7 @@ enum lock_rank : uint8_t {
     RANK_SOURCE = 50,
     RANK_CALL = 55,
     RANK_WAITSET = 60,
+    RANK_BIND = 64, // a thread's changes of Sched_Context
     RANK_SCHED = 65,
     RANK_DONATION = 68,
     RANK_RUNQUEUE = 70,

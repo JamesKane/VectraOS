@@ -72,6 +72,10 @@ struct thread {
     struct list_node in_domain;  // under the domain's thread lock
     struct domain *domain;       // held
     struct sched *_Atomic sched; // held
+    // Held to change which context that is: by thread_bind and thread_finish,
+    // so that a bind cannot fall between a thread's end and its context, nor two
+    // binds cross.
+    struct lock bind_lock; // rank 64
     uint64_t id;
     struct cputime cpu;
     uint64_t exit_code, tls;
