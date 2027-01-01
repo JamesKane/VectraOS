@@ -6,3 +6,6 @@
 
 // /node under the root, from VX_START_NODE_FILES.
 void node_files_setup(struct treenode *root);
+// The pack to hand the next kernel at a warm boot: the one this boot was given,
+// with a trust list written since. Null with *length 0 if there is none.
+const void *node_files_pack(size_t *length);

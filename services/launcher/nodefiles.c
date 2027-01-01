@@ -72,6 +72,53 @@ static enum node_error write_file(void *ctx, void *open, uint64_t offset, const 
     return NODE_OK;
 }
 
+// The pack as mapped, and the rebuilt one.
+static const uint8_t *packed;
+static size_t packed_size;
+static uint8_t repacked[8 * TRUST_MAX];
+static uint8_t trust_copy[TRUST_MAX + 64];
+
+const void *node_files_pack(size_t *length)
+{
+    *length = packed ? packed_size : 0;
+    struct node_file *trust = &files[1];
+    if (!packed || trust->body != written)
+        return packed;
+    // The list as written becomes the newest copy of its pair, as a write to
+    // the ESP will make it.
+    struct bootimg_entry e[16], copy[2] = {};
+    static char names[16][BOOTIMG_NAME_MAX + 1];
+    struct bootimg_file file[17];
+    size_t n = 0;
+    for (uint32_t i = 0; i < 16 && bootimg_entry(packed, packed_size, i, &e[i]); i++, n++) {
+        memcpy(names[i], e[i].name, e[i].name_length);
+        names[i][e[i].name_length] = '\0';
+        file[i] = (struct bootimg_file){names[i], e[i].data, e[i].size};
+        if (!strcmp(names[i], "trust.0"))
+            copy[0] = e[i];
+        if (!strcmp(names[i], "trust.1"))
+            copy[1] = e[i];
+    }
+    struct slot_envelope_pair pair;
+    slot_envelope_pick(copy[0].data, copy[0].size, copy[1].data, copy[1].size, &pair);
+    size_t used =
+        slot_envelope_encode(pair.next_seq, written, trust->length, trust_copy, sizeof trust_copy);
+    const char *name = pair.target ? "trust.1" : "trust.0";
+    size_t at = 0;
+    while (at < n && strcmp(file[at].name, name) != 0)
+        at++;
+    file[at] = (struct bootimg_file){name, trust_copy, used};
+    if (at == n)
+        n++;
+    size_t size = used ? bootimg_write(repacked, sizeof repacked, file, n) : 0;
+    if (!size) {
+        vx_print("launcher: the trust list is not handed on");
+        return packed;
+    }
+    *length = size;
+    return repacked;
+}
+
 // Reading takes nothing and never waits: pure, as a whole-file read asks.
 static const struct nodetree_file_ops read_ops = {.size = size_of, .read = read_file, .pure = true};
 static const struct nodetree_file_ops write_ops = {
@@ -103,6 +150,10 @@ void node_files_setup(struct treenode *root)
                   vx_map(vx_self(), pack, 0, info.a * VX_PAGE_SIZE, 0, VX_MAP_READ, &at) == VX_OK;
     if (pack.value && !mapped)
         vx_print("launcher: the node files cannot be read");
+    if (mapped) {
+        packed = (const uint8_t *)(uintptr_t)at;
+        packed_size = info.a * VX_PAGE_SIZE;
+    }
 
     struct treenode *node = nodetree_add_dir(root, "node");
     for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {

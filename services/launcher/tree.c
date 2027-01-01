@@ -5,6 +5,7 @@
 #include <textrec/textrec.h>
 #include "internal.h"
 #include "nodefiles.h"
+#include "warm.h"
 
 #define SAMPLE_PERIOD SUPER_SECOND
 
@@ -80,9 +81,9 @@ static enum node_error control(void *ctx, const char *text, size_t n)
 static enum node_error machine_control(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
-    // reboot and warmboot need the machine's Trap (M4).
+    // reboot is not here yet.
     if (!word_is(text, n, "poweroff"))
-        return NODE_ERROR_UNSUPPORTED;
+        return warm_command(text, n);
     super_shutdown(&L.super, launcher_now());
     launcher_kick();
     return NODE_OK;
@@ -533,6 +534,7 @@ void tree_setup(void)
     nodetree_add_text(launcher, "status", status, nullptr, nullptr);
     nodetree_add_text(launcher, "ctl", nullptr, control, nullptr);
     nodetree_add_text(machine, "ctl", nullptr, machine_control, nullptr);
+    warm_setup(machine);
     nodetree_add_text(L.proc, "memory", memory_text, nullptr, nullptr);
     nodetree_set_post(L.proc, register_child, nullptr);
     nodetree_set_post(srv, post, nullptr);
