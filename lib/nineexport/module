@@ -1,0 +1,9 @@
+# The 9P server of an export (system §6; services §3.3): the fids of one
+# connection over one tree, read-only. It says which calls to make on the tree
+# and makes none: no I/O.
+name nineexport
+kind lib
+targets user
+src export.c
+deps rt ninep node
+test test_export.c
