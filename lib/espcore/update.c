@@ -19,6 +19,12 @@ static enum esp_error failed(struct esp *e, enum esp_error why)
     return why;
 }
 
+static void done(struct esp *e, unsigned step)
+{
+    if (e->step)
+        e->step(e, step);
+}
+
 // The running slot is a trial that is not committed, or one rolled back and
 // still running: the other slot is what it would fall back to.
 static bool trial_running(const struct esp *e)
@@ -118,10 +124,12 @@ enum esp_error esp_begin(struct esp *e, const char *text, size_t n)
         return failed(e, ESP_TRIAL_RUNNING);
     if (!esp_record_write(e, r))
         return failed(e, ESP_IO_ERROR);
+    done(e, 1);
     // Step 2: the target no longer verifies.
     memset(e->io, 0, e->disk.block_size);
     if (!esp_put(e, manifest, 0, 1, e->io) || !esp_flush(e))
         return failed(e, ESP_IO_ERROR);
+    done(e, 2);
     e->upload = ESP_UPDATE;
     return ESP_OK;
 }
@@ -135,6 +143,8 @@ enum esp_error esp_write(struct esp *e, const char *name, uint64_t offset, const
         if (strcmp(name, slot_names[e->file[i].file % ESP_SLOT_FILES]) != 0)
             continue;
         enum esp_error err = esp_stream(e, &e->file[i], offset, data, n); // step 3
+        if (err == ESP_OK)
+            done(e, 3);
         return err == ESP_IO_ERROR ? failed(e, err) : err;
     }
     return ESP_UNKNOWN_NAME;
@@ -168,6 +178,7 @@ enum esp_error esp_stage(struct esp *e)
         m.file[i].size = f->size;
         memcpy(m.file[i].sha256, f->sha256, 32);
     }
+    done(e, 4);
     // Step 5: the manifest.
     unsigned manifest = (e->target == SLOT_A ? 0 : ESP_SLOT_FILES) + ESP_MANIFEST;
     uint32_t bs = e->disk.block_size;
@@ -186,12 +197,14 @@ enum esp_error esp_stage(struct esp *e)
         return failed(e, ESP_IO_ERROR);
     if (memcmp(e->io, bytes, size) != 0 || !manifest_decode(e->io, size, &back))
         return failed(e, ESP_MISMATCH);
+    done(e, 5);
     // Step 6: the trial.
     struct slot_record r = e->record;
     if (slot_stage(&r, e->target, e->tries, e->mode) != SLOT_OK)
         return failed(e, ESP_INVALID);
     if (!esp_record_write(e, r))
         return failed(e, ESP_IO_ERROR);
+    done(e, 6);
     esp_abort(e);
     return ESP_OK;
 }
