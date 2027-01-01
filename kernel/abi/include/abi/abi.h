@@ -69,6 +69,10 @@ enum vx_op : uint32_t {
 #define VX_AUTH_WARM_BOOT 16u
 #define VX_AUTH_ALL 31u
 
+// heartbeat's flag, with the same authority (kernel §4.5): the boot is committed.
+// From then a panic and the watchdog treat it as a confirmed boot. One way.
+#define VX_HEARTBEAT_CONFIRM 1u
+
 // mem_create flags.
 #define VX_MEM_EAGER 1u
 #define VX_MEM_EXEC 2u

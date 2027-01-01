@@ -1658,6 +1658,10 @@ static uint32_t op_heartbeat(struct call *c)
 {
     if (!(c->domain->authorities & VX_AUTH_HEARTBEAT))
         return VX_NO_RIGHTS;
+    if (c->a[0] & ~(uint64_t)VX_HEARTBEAT_CONFIRM)
+        return VX_INVALID;
+    if (c->a[0])
+        heartbeat_confirm();
     heartbeat_beat(machine_now());
     return VX_OK;
 }

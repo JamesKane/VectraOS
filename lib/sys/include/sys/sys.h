@@ -520,6 +520,12 @@ static inline enum vx_status vx_heartbeat(void)
     return vx_status_of(VX_SYS(heartbeat, 0, 0, 0, 0, 0, 0));
 }
 
+// Tells the kernel the boot is committed (kernel §4.5); the heartbeat's authority.
+static inline enum vx_status vx_boot_confirm(void)
+{
+    return vx_status_of(VX_SYS(heartbeat, VX_HEARTBEAT_CONFIRM, 0, 0, 0, 0, 0));
+}
+
 static inline enum vx_status vx_random_read(void *buffer, size_t length)
 {
     return vx_status_of(VX_SYS(random_read, VX_PTR(buffer), length, 0, 0, 0, 0));

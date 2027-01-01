@@ -217,7 +217,8 @@ static void first_ended(uint32_t cause, uint64_t code)
     klog("vx-check: end\n");
     // A system nothing has confirmed that fails is reset, not powered off: the
     // firmware then chooses what boots (platform §4.2).
-    if ((boot->trial || boot->warm_boots) && (cause != VX_CAUSE_EXIT || code)) {
+    if ((boot->trial || boot->warm_boots) && !boot_confirmed() &&
+        (cause != VX_CAUSE_EXIT || code)) {
         klog("vectra: an unconfirmed system failed: resetting\n");
         machine_power_down(false);
     }
@@ -408,9 +409,9 @@ void kernel_main(const struct bootinfo *info)
         panic("no memory for the kernel's tables");
     const char *line = machine_phys(info->command_line.address);
     size_t line_size = info->command_line.size;
-    // A trial that dies must give its tries up (platform §4.2).
-    bool died_before = panic_init(info, info->trial || info->warm_boots ||
-                                            has_argument(line, line_size, "panic.reset=1"));
+    // An unconfirmed boot's panic resets too, by panic_resets above: a trial
+    // that dies must give its tries up (platform §4.2).
+    bool died_before = panic_init(info, has_argument(line, line_size, "panic.reset=1"));
     if (died_before)
         verdict("panic.record", true);
     if (has_argument(line, line_size, "test.panic=early"))
@@ -463,8 +464,9 @@ void kernel_main(const struct bootinfo *info)
     if (info->cpus_left_out)
         klog("vectra: %u cpus past the limit are not used\n", info->cpus_left_out);
     tracing = has_argument(line, line_size, "trace=1") && trace_start(sched_cores());
-    // A trial and a warm boot are unconfirmed (platform §4.2); committing one
-    // arrives with M5. test.unconfirmed shows the gate on any boot.
+    // A trial and a warm boot are unconfirmed (platform §4.2) until the
+    // launcher says they are committed (vx_boot_confirm). test.unconfirmed shows
+    // the gate on any boot.
     bool unconfirmed =
         info->trial || info->warm_boots || has_argument(line, line_size, "test.unconfirmed");
     heartbeat_init(unconfirmed, machine_now());

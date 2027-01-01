@@ -149,6 +149,10 @@ static int first(const char *what)
         static const char line[] = "test.panic=once\n";
         EXPECT(put("cmdline", line, sizeof line - 1) == 0);
     }
+    if (!strncmp(what, "commit-panic", 13)) {
+        static const char line[] = "test.panic=driven\n";
+        EXPECT(put("cmdline", line, sizeof line - 1) == 0);
+    }
     verdict("loaded");
     if (failures)
         return 1;
@@ -200,6 +204,13 @@ static int second(const char *what)
         EXPECT(has(status(), "confirmed 1\n") && has(status(), "deadline 0\n"));
         verdict("confirmed");
         return failures ? 1 : 0;
+    }
+    if (!strncmp(what, "commit-panic", 13)) {
+        EXPECT(machine("confirm") == 0);
+        verdict("committed");
+        nap(100); // the console
+        vx_print("test: panic.now"); // the command line makes the kernel panic here
+        nap(60000);
     }
     if (!strncmp(what, "deadline", 9)) {
         EXPECT(machine("deadline 3") == 0);
