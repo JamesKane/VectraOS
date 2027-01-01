@@ -49,6 +49,31 @@ bool nc_waiting(const struct nc *c)
     return false;
 }
 
+bool nc_broken(const struct nc *c)
+{
+    return c->state == BROKEN;
+}
+
+uint64_t nc_since(struct nc *c, uint64_t now)
+{
+    uint64_t oldest = UINT64_MAX;
+    if (c->state == VERSIONING || c->state == ATTACHING) {
+        if (c->sent) {
+            c->since = c->since ? c->since : now;
+            oldest = c->since;
+        }
+        return oldest;
+    }
+    for (unsigned i = 0; c->state == READY && i < NC_JOBS; i++) {
+        struct nc_job *j = &c->job[i];
+        if (!j->state || !j->sent)
+            continue;
+        j->since = j->since ? j->since : now;
+        oldest = j->since < oldest ? j->since : oldest;
+    }
+    return oldest;
+}
+
 static struct nc_job *free_job(struct nc *c)
 {
     for (unsigned i = 0; c->state == READY && i < NC_JOBS; i++) {
@@ -154,6 +179,7 @@ size_t nc_next(struct nc *c, uint8_t *out)
         if (c->sent)
             return 0;
         c->sent = true;
+        c->since = 0;
         if (c->state == VERSIONING)
             m = (struct ninep_msg){.type = NINEP_TVERSION,
                                    .tag = VERSION_TAG,
@@ -208,6 +234,7 @@ size_t nc_next(struct nc *c, uint8_t *out)
             m.type = NINEP_TCLUNK;
         }
         j->sent = true;
+        j->since = 0;
         size_t n = ninep_encode(&m, out, c->msize);
         if (n)
             return n;

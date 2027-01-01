@@ -35,7 +35,7 @@ struct import {
     struct rpc step, read, write;
     struct gc gc;
     bool speaking; // gc has begun
-    uint64_t retry_at, heard, write_since;
+    uint64_t retry_at, write_since;
     size_t length, have;
     uint8_t in[IN], out[OUT], stream[IN + NC_MSIZE];
     struct nc nc;
@@ -177,7 +177,10 @@ static void pump(struct import *m)
             return;
         }
         m->length += k;
-        m->heard = gate_now(); // the answer is waited for from now
+    }
+    if (m->open && nc_broken(&m->nc)) {
+        lose(m, NODE_ERROR_IO, "the peer's messages are too small for a request");
+        return;
     }
     flush(m);
 }
@@ -244,7 +247,6 @@ static void served(struct import *m, const uint8_t *data, size_t n)
             lose(m, NODE_ERROR_IO, "the peer does not speak 9P as a server does");
             return;
         }
-        m->heard = gate_now();
         if (r == NC_ATTACHED) {
             m->state = READY;
             m->ever = true;
@@ -415,7 +417,6 @@ static void dial(struct import *m)
     m->open = true;
     m->speaking = false;
     m->state = DIALING;
-    m->heard = gate_now();
     // Judged at each dial: what was trusted may not be now.
     const uint8_t *key = key_of(m->name);
     if (!key) {
@@ -462,7 +463,8 @@ static void tick(struct import *m, uint64_t now)
         lose(m, NODE_ERROR_IO, why);
         return;
     }
-    if (m->gc.state == GC_RUNNING && nc_waiting(&m->nc) && now - m->heard >= DIAL_WAIT) {
+    uint64_t since = nc_since(&m->nc, now);
+    if (m->gc.state == GC_RUNNING && since <= now && now - since >= DIAL_WAIT) {
         lose(m, NODE_ERROR_IO, "the peer does not answer");
         return;
     }
@@ -501,8 +503,9 @@ uint64_t imports_deadline(void)
             at = m->retry_at;
         else if (m->speaking) {
             at = m->write.busy ? m->write_since + STALL : gc_deadline(&m->gc);
-            if (m->gc.state == GC_RUNNING && nc_waiting(&m->nc) && m->heard + DIAL_WAIT < at)
-                at = m->heard + DIAL_WAIT;
+            uint64_t since = nc_since(&imports[i]->nc, gate_now());
+            if (m->gc.state == GC_RUNNING && since != UINT64_MAX && since + DIAL_WAIT < at)
+                at = since + DIAL_WAIT;
         }
         next = at < next ? at : next;
     }

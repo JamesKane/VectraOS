@@ -46,6 +46,7 @@ enum nc_result {
 struct nc_job {
     uint8_t state; // 0: free
     bool sent;
+    uint64_t since; // when sent, by nc_since; 0: not yet stamped
     enum nc_op op;
     uint32_t fid, count;
     uint64_t ctx, offset;
@@ -59,7 +60,8 @@ struct nc_job {
 
 struct nc {
     uint8_t state;
-    bool sent; // of the version or the attach
+    bool sent;      // of the version or the attach
+    uint64_t since; // of the version or the attach
     uint32_t msize;
     struct ninep_qid root;
     uint64_t fids[NC_FIDS / 64];   // in use
@@ -76,6 +78,12 @@ size_t nc_next(struct nc *c, uint8_t *out);
                                         struct nc_done *done);
 bool nc_ready(const struct nc *c);   // attached, not broken
 bool nc_waiting(const struct nc *c); // the server owes a reply
+// A job needs a message no msize of the server's holds: the connection is over.
+bool nc_broken(const struct nc *c);
+// When the oldest message still unanswered was sent, or UINT64_MAX. The client
+// has no clock: what was sent since the last call is taken as sent now (not 0).
+// Each message is timed by itself, so one held back is not hidden by others.
+uint64_t nc_since(struct nc *c, uint64_t now);
 
 // Each starts a job. False: none is free now, the client is not ready, or the
 // path is longer than NC_PATH or deeper than NINEP_WALK_MAX. path is names with

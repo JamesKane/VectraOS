@@ -370,8 +370,45 @@ static void damage(void)
     CHECK(done_n > 100 && broke_n > 100);
 }
 
+// Each message unanswered is timed from when it went, and a walk the server's
+// messages cannot hold ends the client, not only the job.
+static void held_back(void)
+{
+    struct nc_done done;
+    connect();
+    CHECK(nc_since(&c, 5) == UINT64_MAX);
+    CHECK(nc_list(&c, "", 0, 1));
+    CHECK(nc_since(&c, 10) == UINT64_MAX); // not sent yet
+    CHECK(asked().type == NINEP_TWALK);
+    CHECK(nc_since(&c, 20) == 20);
+    CHECK(nc_open(&c, "f", 1, 2));
+    struct ninep_msg m = asked();
+    CHECK(nc_since(&c, 30) == 20);
+    size_t n = ninep_encode(
+        &(struct ninep_msg){.type = NINEP_RERROR, .tag = m.tag, .ename = str("no")}, in, sizeof in);
+    CHECK(nc_receive(&c, in, n, &done) == NC_DONE);
+    CHECK(nc_since(&c, 40) == 20); // the first is still owed
+
+    nc_init(&c);
+    CHECK(asked().type == NINEP_TVERSION);
+    CHECK(tell((struct ninep_msg){.type = NINEP_RVERSION,
+                                  .tag = NINEP_NOTAG,
+                                  .msize = NINEP_MSIZE_MIN,
+                                  .version = str(NINEP_VERSION)}) == NC_MORE);
+    m = asked();
+    CHECK(tell((struct ninep_msg){.type = NINEP_RATTACH, .tag = m.tag, .qid = qid(true, 1)}) ==
+          NC_ATTACHED);
+    static char path[NC_PATH];
+    memset(path, 'a', sizeof path);
+    for (unsigned i = 100; i < 400; i += 100)
+        path[i] = '/';
+    CHECK(nc_list(&c, path, 400, 3) && !nc_broken(&c));
+    CHECK(!nc_next(&c, out) && nc_broken(&c));
+}
+
 int main(void)
 {
+    held_back();
     honest();
     refusals();
     lies();

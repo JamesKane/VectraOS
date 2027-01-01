@@ -335,6 +335,7 @@ static enum node_error file_read(void *ctx, void *open, uint64_t offset, uint8_t
         if (begun) {
             o->job = true;
             o->offset = offset;
+            o->have = false; // what was fetched for another offset is gone
             ni->config.kick(ni->config.ctx);
         } else if (!nc_waiting(ni->client)) {
             return NODE_ERROR_IO;
