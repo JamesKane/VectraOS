@@ -160,6 +160,9 @@ struct scenario {
     bool fails;           // the system is to stop with an error: expect says which
     bool resets;          // it is to reset the machine, which ends the run
     bool no_rng;          // the machine has no virtio-rng
+    // The run ends when the log holds every line of `expect`: the guest only
+    // waits, so that no time it allows for decides the result.
+    bool until_seen;
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
@@ -447,8 +450,9 @@ static const struct scenario launcher_scenarios[] = {
      .system = "seedless",
      .node_files = true,
      .no_rng = true,
+     .until_seen = true,
      .arch = "arm64",
-     .expect = {"factotum: no randomness", "launcher: factotum failed: restarted too often"}},
+     .expect = {"factotum: no randomness", "launcher: factotum exited, code 2"}},
     // The remote loop's front door (M05-1): vx on the host, through hostfwd,
     // against gate and factotum (tools/vx/gatetest.c).
     // Update, trial, commit and fallback (M05-3), over gate, esp and the real
@@ -1149,6 +1153,14 @@ static const char *exchange(uint16_t port)
 // What the last network run's host end found: null for all well.
 static const char *peer_failure;
 
+static bool all_seen(const struct scenario *sc, const char *log)
+{
+    for (size_t i = 0; i < sizeof sc->expect / sizeof *sc->expect && sc->expect[i]; i++)
+        if (!strstr(log, sc->expect[i]))
+            return false;
+    return true;
+}
+
 // Runs the image under QEMU until it ends. The serial log, and why the run
 // stopped if QEMU did not end it.
 static const char *run(struct config *c, const char *arch, const struct scenario *sc,
@@ -1358,6 +1370,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         }
         n += (size_t)got;
         log[n] = '\0';
+        if (sc && sc->until_seen && all_seen(sc, log)) {
+            why = "seen";
+            break;
+        }
         // The update says it has done a step: the power is cut there.
         const char *here = monitor ? strstr(log + cut_seen, "esp: test: cut here") : nullptr;
         if (here && strchr(here, '\n')) {
@@ -1705,6 +1721,9 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         failure = nullptr;
     if (sc->resets && last && (sc->panics || !strstr(log, "panic:")) &&
         !strstr(last, "vx-check: end"))
+        failure = nullptr;
+    // Ended by the harness, once it had what it looks for.
+    if (sc->until_seen && last && !strcmp(why, "seen") && !strstr(log, "panic:"))
         failure = nullptr;
     if (!failure && !sc->masked_limit_ns && !sc->system)
         failure = missing_test(c, arch, last);

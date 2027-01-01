@@ -332,5 +332,5 @@ front door), -07, -11, -13. F-services-05, -09, -10 move to M11 (S5).
 |---|---|
 | no secret branch | Read in the built objects (`llvm-objdump -d`, debug user build, `-O2`), arm64 and amd64. X25519's swap is inlined into `ladder` as masked exclusive-ors. The only conditional branches of `x25519.c.o` count the ladder's bits and `invert`'s, whose two skipped exponent positions are constants; there is no conditional select or move. `crypto_equal`, which compares the tag, branches on the length and loop counters alone (vectorised on both), and folds the differences with no early way out |
 | framing | `tools/fuzz-gatewire.sh`, libFuzzer with ASan and UBSan, on the host: 2027-01-01, 600 s each: 13.8 million inputs to gatewire, 1.9 million to noise, nothing found |
-| a seed exists | `vx boot`, "launcher: no seed": no virtio-rng, and on amd64 no RDRAND; `factotum` exits with "no randomness" until it is given up. The kernel's draw answers `VX_WOULD_BLOCK` unseeded rather than blocking as §4.1 says |
+| a seed exists | `vx boot`, "launcher: no seed": no virtio-rng, and on amd64 no RDRAND; `factotum` exits with "no randomness" each time it is started, so it never answers and its users are held. The kernel's draw answers `VX_WOULD_BLOCK` unseeded rather than blocking as §4.1 says |
 

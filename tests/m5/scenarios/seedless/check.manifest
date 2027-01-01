@@ -1,4 +1,4 @@
-# Keeps the launch going while factotum is tried and given up.
+# Keeps the launch going while factotum is tried; the harness ends the run.
 service check
 program seedless
 until
