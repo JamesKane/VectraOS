@@ -1,0 +1,9 @@
+# The AML interpreter (M06-1): the ACPI namespace and the methods that describe
+# devices. Pure: arenas, region reads and time are the caller's, so it runs over
+# fixtures in host tests, and it cannot write to hardware.
+name aml
+kind lib
+targets user
+src space.c value.c exec.c
+deps rt
+test test_aml.c
