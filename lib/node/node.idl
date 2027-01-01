@@ -30,6 +30,8 @@ enum Error : i32 {
     no_space,
     stale,
     would_block,
+    // A mounted remote tree whose connection is not there (services §3.3).
+    disconnected,
 }
 
 // Carried by fids and capabilities; walking keeps or loses them.

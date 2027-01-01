@@ -33,6 +33,8 @@ static const char *error_text(int32_t e)
         return NO_ROOM;
     case NODE_ERROR_STALE:
         return "stale file handle";
+    case NODE_ERROR_DISCONNECTED:
+        return "connection is closed";
     default:
         return IO;
     }

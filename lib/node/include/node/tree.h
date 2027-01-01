@@ -22,6 +22,9 @@ struct nodetree_batch;
 // What a callback returns for success. NODE_ERROR_WOULD_BLOCK from a file's
 // read or write holds a call that asked to wait.
 #define NODE_OK ((enum node_error)0)
+// A callback's "not yet": the call is held until the node's source is ready,
+// whether or not it asked to wait. For a tree whose contents are fetched.
+#define NODETREE_PENDING ((enum node_error) - 2)
 
 enum {
     NODETREE_MAX_FIDS = 4096,    // a session
@@ -92,6 +95,23 @@ struct treenode *nodetree_add_refresh_dir(struct treenode *parent, const char *n
                                           void (*refresh)(void *ctx, struct treenode *dir),
                                           void *ctx);
 
+// A directory fetched when it is used. fill is called before each walk through
+// it and before each readdir that starts at its beginning. It returns NODE_OK
+// when what the directory holds was asked for no earlier than `since` (the
+// stamp of the call being served, see nodetree_stamp), NODETREE_PENDING to hold
+// the call until nodetree_ready_node(dir), or the error the call ends with. It
+// changes the children with the functions here. Such a directory takes no watch.
+typedef enum node_error nodetree_fill_fn(void *ctx, struct treenode *dir, uint64_t since);
+struct treenode *nodetree_add_lazy_dir(struct treenode *parent, const char *name,
+                                       nodetree_fill_fn *fill, void *ctx);
+// Goes up with each call taken: a fetch that begins now is fresh enough for
+// every call with a stamp up to this.
+uint64_t nodetree_stamp(const struct nodetree *t);
+// As nodetree_remove, but fids on what is taken out answer disconnected.
+void nodetree_disconnect(struct treenode *n);
+// What stat gives of a node whose contents are elsewhere.
+void nodetree_set_mtime(struct treenode *n, int64_t mtime);
+
 // A directory clients may create in. 0 takes the default for a limit.
 struct nodetree_limits {
     uint32_t max_nodes, max_depth, max_file;
@@ -148,6 +168,9 @@ struct nodetree_file_ops {
     void (*close)(void *ctx, void *open);
     enum node_error (*sync)(void *ctx); // null: nothing to keep
     bool pure;                          // reading has no side effect and never waits
+    // size is what stat says and does not bound a read; such a file takes no
+    // watch. read may return NODETREE_PENDING, as write may.
+    bool size_hint;
 };
 struct treenode *nodetree_add_file(struct treenode *parent, const char *name,
                                    const struct nodetree_file_ops *ops, void *ctx);

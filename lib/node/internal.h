@@ -66,10 +66,12 @@ struct treenode {
     uint32_t version;
     int64_t mtime;
     enum node_type type;
-    bool detached, owned; // owned: a client made it
-    uint32_t mask;        // rights
-    uint32_t refs;        // fids and held calls
-    struct area *area;    // where clients may create, or did
+    bool detached, owned;   // owned: a client made it
+    bool disconnected;      // detached as nodetree_disconnect does
+    nodetree_fill_fn *fill; // a directory fetched when used, or null
+    uint32_t mask;          // rights
+    uint32_t refs;          // fids and held calls
+    struct area *area;      // where clients may create, or did
     bool area_root;
     uint32_t depth;          // below the area's root
     struct treenode **child; // by path
@@ -133,6 +135,7 @@ struct nodetree {
     struct nodetree_batch *held; // every batch that waits
     struct nodetree_source *ready_first, *ready_last;
     uint64_t next_path, seq, next_generation, next_ticket;
+    uint64_t stamp; // of the calls taken
     unsigned busy;
 };
 

@@ -1,0 +1,9 @@
+# The 9P2000 client of an import (system §6; services §3.3), from the protocol's
+# public description (the Plan 9 manual, section 5): what to send and what a
+# server's messages mean, read-only. The server is not trusted. No I/O.
+name nineclient
+kind lib
+targets user
+src client.c
+deps rt ninep node
+test test_client.c
