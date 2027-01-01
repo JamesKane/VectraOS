@@ -1,0 +1,8 @@
+# 9P2000's messages (system §6): decoding and encoding, both directions, from
+# the protocol's public description (the Plan 9 manual, section 5). No I/O.
+name ninep
+kind lib
+targets user
+src ninep.c
+deps rt
+test test_ninep.c
