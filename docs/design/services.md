@@ -198,6 +198,8 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 - Requests in flight are bounded per connection (e.g. 64); excess waits in the socket.
 - 9P2000 errors are strings on the wire; keep one table code↔string at the edge only.
 
+**As built in M5.** The export list is what gate's manifest mounts at `/export/<name>`, fixed with the image; the shipped one is `log` alone, which `vx log` already gives every listed key. Every listed key may export every name: per-export key lists, `rw`, `.vx` extensions and `ctl export` are not built. A request is `export <name>`, then 9P2000 both ways in data records, served one message at a time (so a `Tflush` finds nothing pending; no read waits). `vx export NODE NAME ls|cat|stat` is the host's side. Import is not built: its one trigger, `ctl import`, is not built in M5.
+
 **Import.**
 - A mounted remote tree has states `dialing → ready → lost → dialing…`; on loss held calls fail with `disconnected`, and new walks succeed after redial `[changed: F-services-13]`.
 - Between VectraOS nodes, extensions carry what 9P lacks: rename across directories, truncate, sync, attributes, watch (D151). Without an extension the operation returns `unsupported`.

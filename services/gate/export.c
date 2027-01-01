@@ -158,8 +158,12 @@ static void answered(struct rpc *r, int32_t result, const struct node_batch_repl
     struct serving *s = r->ctx;
     static struct nx_answer a;
     memset(&a, 0, sizeof a);
-    a.error = result;
-    if (!result) {
+    static const uint64_t outcome[] = {[NX_WALK] = NODE_OUTCOME_WALK,
+                                       [NX_STAT] = NODE_OUTCOME_STAT,
+                                       [NX_READ] = NODE_OUTCOME_READ,
+                                       [NX_READDIR] = NODE_OUTCOME_READDIR};
+    a.error = !result && reply->results.data[0].tag != outcome[s->asked] ? NODE_ERROR_IO : result;
+    if (!a.error) {
         switch (s->asked) {
         case NX_WALK: {
             const struct node_outcome_walk *w = reply->results.data[0].walk;
@@ -219,14 +223,13 @@ static void opened(struct rpc *r, int32_t result, const struct node_batch_reply 
 {
     struct serving *s = r->ctx;
     struct conn *c = s->conn;
-    if (result) {
+    // The union is read by its tag, which is the server's to get wrong.
+    if (result || reply->results.data[2].tag != NODE_OUTCOME_STAT) {
         conn_answer(c, GP_FAILED, "the tree is not there now");
         return;
     }
-    static const struct nx_config config = {.node_new = node_new, .node_drop = node_drop};
-    struct nx_config own = config;
-    own.ctx = s;
-    nx_init(&s->nx, &own, s->root, qid_of(reply->results.data[2].stat->stat.qid));
+    const struct nx_config config = {.node_new = node_new, .node_drop = node_drop, .ctx = s};
+    nx_init(&s->nx, &config, s->root, qid_of(reply->results.data[2].stat->stat.qid));
     s->open = true;
     conn_answer(c, GP_OK, "");
     if (s->conn != c)
