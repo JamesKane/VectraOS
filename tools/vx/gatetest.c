@@ -432,6 +432,14 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
     return nullptr;
 }
 
+const char *gate_peer6(struct config *c, const char *arch, uint16_t port)
+{
+    gate_node(c, arch, port);
+    const char *host = home_of(c, arch, "host");
+    RUN(host, 0, "factotum running", "status", "test");
+    return nullptr;
+}
+
 // ---- updates (M05-3) ----
 
 // What `vx status` says once the node, which may be on its way down or up, says

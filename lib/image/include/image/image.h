@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { IMAGE_SIZE = 64 << 20, IMAGE_FILES = 256 };
+enum { IMAGE_SIZE = 96 << 20, IMAGE_FILES = 256 };
 
 struct image_file {
     const char *path; // "EFI/BOOT/BOOTAA64.EFI"

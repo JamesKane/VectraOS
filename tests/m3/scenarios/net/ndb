@@ -1,0 +1,8 @@
+# The net scenario's database: the base one's names, and a DNS server for the
+# user network that is this machine, which netcheck plays.
+tcp=http port=80
+tcp=echo port=7
+udp=domain port=53
+sys=localhost dom=localhost
+	ip=127.0.0.1 ipv6=::1
+ipnet=qemu ip=10.0.2.0 ipmask=/24 dns=127.0.0.1

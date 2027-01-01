@@ -3,8 +3,10 @@
 service check
 program netcheck
 mount /net net
-grant net dial 'tcp!10.0.2.*!*'
-grant net listen 7
+mount /net ndb after
+mount /etc/test bootfs/etc/test
+grant net dial 'tcp!10.0.2.*!*' dial 'udp!*!*' dial 'tcp!fec0::*!*' dial 'tcp!fe80::*!*'
+grant net listen 7 listen 9 listen 53
 use devmgr
 grant devmgr ctl
 resource launcher

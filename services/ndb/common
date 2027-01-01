@@ -1,0 +1,16 @@
+# The image's base database (services §3.2), as ndb(6): what cs and dns know
+# without asking anyone. /data/lib/ndb/local adds to it once there is a volume.
+tcp=gate port=17019
+tcp=echo port=7
+udp=echo port=7
+tcp=ssh port=22
+tcp=smtp port=25
+tcp=domain port=53
+udp=domain port=53
+tcp=http port=80
+tcp=https port=443
+udp=ntp port=123
+tcp=9fs port=564
+
+sys=localhost dom=localhost
+	ip=127.0.0.1 ipv6=::1

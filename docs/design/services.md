@@ -163,6 +163,8 @@ Internal structure (proposed):
 `/net/cs`: write a dial string, read back lines `clonefile address!port`, in preference order. `refresh` rereads the database. `/net/dns`: write `name type`, read answer lines. Both are per-open request/reply.
 
 - Database: ndb(6) tuples. Files, in search order: the image's read-only base, then `/data/lib/ndb/local`. The user can change names without rebuilding the image `[changed: F-services-30]`.
+- `ndb` is a service of its own beside net; a client that wants it mounts it after net (`mount /net ndb after`). It is not in the remote set: a session holds without it. Until there is a volume (M9) the database is the boot image's alone (`services/ndb/common`).
+- A dial string is `proto!host!service`, proto `net`, `tcp` or `udp`; a dns type is `ip`, `ipv6`, `cname`, `ns`, `ptr`, `mx` or `txt`. A DNS server the database names for our network (`ipnet= … dns=`) comes before one the interface was told of.
 - cs yields clone paths relative to the caller's `/net`, not a hard-coded `/net` (proposed; original hard-codes it, a documented BUG).
 - Resolver: random id **and** random source port; accept only replies from the server asked; cache only records within the bailiwick of the question (the queried name and its CNAME chain); cache bound 512, negative caching per RFC 2308; TCP on truncation; EDNS0 advertised size 1232 (proposed) `[changed: F-services-26]`.
 
