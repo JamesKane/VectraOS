@@ -20,7 +20,6 @@
 #include "esp.h"
 
 #define MS UINT64_C(1000000)
-#define FIND_FOR (10000 * MS) // for devmgr to have the disk's driver up
 
 static struct {
     struct esp esp;
@@ -31,6 +30,8 @@ static struct {
     // The open fid that began the upload in progress: its going ends it.
     struct control *owner;
     char result[16]; // of the last command on ctl
+
+    struct esp_boot boot;    bool open; // the disk has been found
 } s;
 
 uint64_t esp_now(void)
@@ -112,6 +113,13 @@ static void ctl_text(void *ctx, struct nodetree_text *out)
 static enum node_error ctl_command(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
+    // The launcher's grant records come to ctl too (system §5.1).
+    struct nodetree_session *who = nodetree_caller(s.tree);
+    if (!who || !nodetree_session_grant(who)) {
+        enum node_error served = nodeserve_command(&s.serve, text, n);
+        if (served != NODE_ERROR_UNSUPPORTED)
+            return served;
+    }
     if (!granted("commit"))
         return NODE_ERROR_DENIED;
     enum esp_error e = ESP_INVALID;
@@ -360,35 +368,22 @@ static bool read_facts(struct esp_boot *boot)
     return true;
 }
 
-static void nap(uint64_t ns)
-{
-    struct handle never = {};
-    uint64_t bits;
-    if (vx_signal_create(&never) == VX_OK)
-        vx_signal_wait(never, 1, esp_now() + ns, 0, &bits);
-    vx_close(&never);
-}
-
-// The disk, waited for before anything is served: a client's first call sees it
-// or sees why not.
-static void open_disk(const struct esp_boot *boot)
+// Looks for the disk, outside any handler, and opens it once found. Until then
+// every caller is answered, with "read-only: looking", and the launcher's grant
+// lines are taken: nothing waits for a driver that is not up yet.
+static void find(void)
 {
     struct esp_disk disk = {};
     struct esp_place place = {};
-    const char *why = "no boot facts";
-    uint64_t end = esp_now() + FIND_FOR;
-    for (;;) {
-        if (disk_find(s.ns, boot->partition, &disk, &place, &why)) {
-            esp_open(&s.esp, &disk, boot, &place);
-            return;
-        }
-        if (esp_now() >= end)
-            break;
-        nap(50 * MS);
-    }
-    s.esp.boot = *boot;
-    s.esp.disk.block_size = SLOT_SECTOR;
-    s.esp.read_only = why;
+    const char *why = "";
+    vx_print("esp: looking");
+    if (!disk_find(s.ns, s.boot.partition, &disk, &place, &why))
+        return;
+    vx_print("esp: found");
+    s.open = true;
+    esp_open(&s.esp, &disk, &s.boot, &place);
+    vx_print("esp: slot %c%s%s", s.boot.slot == SLOT_B ? 'b' : 'a',
+             s.esp.read_only ? ", read-only: " : "", s.esp.read_only ? s.esp.read_only : "");
 }
 
 int vx_main(void)
@@ -396,17 +391,17 @@ int vx_main(void)
     struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
     if (!endpoint.value)
         vx_exits(1, "esp: no endpoint");
-    struct esp_boot boot = {};
-    if (!read_facts(&boot))
+    if (!read_facts(&s.boot))
         vx_exits(1, "esp: no boot facts");
     s.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
     if (!s.tree || !make_tree() ||
         dispatch_init(&s.loop, &(struct dispatch_config){}) != VX_OK ||
         !(s.ns = ns_from_startup()))
         vx_exits(2, "esp: cannot set up");
-    open_disk(&boot);
-    vx_print("esp: slot %c%s%s", boot.slot == SLOT_B ? 'b' : 'a', s.esp.read_only ? ", read-only: " : "",
-             s.esp.read_only ? s.esp.read_only : "");
+    // Until it is found: nothing is read or written.
+    s.esp.boot = s.boot;
+    s.esp.disk.block_size = SLOT_SECTOR;
+    s.esp.read_only = "looking for the boot disk";
     if (nodeserve_start(&s.serve, &(struct nodeserve_config){.self = vx_self(),
                                                              .endpoint = endpoint,
                                                              .tree = s.tree,
@@ -416,6 +411,12 @@ int vx_main(void)
         if (nodeserve_command(&s.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("esp: refused '%s'", vx_arg(i));
     }
-    dispatch_run(&s.loop);
+    for (;;) {
+        if (!s.open)
+            find();
+        enum vx_status status = dispatch_step(&s.loop, s.open ? 0 : esp_now() + 100 * MS);
+        if (status != VX_OK && status != VX_TIMED_OUT && status != VX_WOULD_BLOCK)
+            break;
+    }
     vx_exits(3, "esp: the loop ended");
 }

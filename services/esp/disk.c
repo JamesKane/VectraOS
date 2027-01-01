@@ -23,6 +23,25 @@ struct unit {
 static struct unit found, trying;
 static bool have;
 
+// Small reads, widened: the map follows a file's chain a block of the FAT at a
+// time, in both FATs by turns. Any write empties them, so that what is read back
+// after one comes from the device.
+#define AHEAD 64u // blocks
+#define WINDOWS 4
+static struct window {
+    const struct unit *unit; // null: empty
+    uint64_t first, used;
+    uint32_t count;
+    uint8_t data[AHEAD * FAT32_BLOCK_MAX];
+} windows[WINDOWS];
+static uint64_t uses;
+
+static void forget(void)
+{
+    for (unsigned i = 0; i < WINDOWS; i++)
+        windows[i].unit = nullptr;
+}
+
 static bool request(struct unit *u, uint32_t op, uint64_t block, uint32_t bytes)
 {
     struct queue_cqe done = {};
@@ -39,9 +58,40 @@ static bool request(struct unit *u, uint32_t op, uint64_t block, uint32_t bytes)
     return !done.status && done.count == bytes;
 }
 
+static bool disk_read_direct(struct unit *u, uint64_t block, uint32_t count, void *out);
+
 static bool disk_read(void *ctx, uint64_t block, uint32_t count, void *out)
 {
     struct unit *u = ctx;
+    uint64_t first = block - block % AHEAD;
+    if (block >= u->blocks || count > u->blocks - block || count >= AHEAD ||
+        count > first + AHEAD - block)
+        return disk_read_direct(u, block, count, out);
+    struct window *w = &windows[0];
+    for (unsigned i = 0; i < WINDOWS; i++) {
+        if (windows[i].unit == u && windows[i].first == first) {
+            w = &windows[i];
+            break;
+        }
+        if (windows[i].used < w->used)
+            w = &windows[i];
+    }
+    if (w->unit != u || w->first != first) {
+        uint32_t n = u->blocks - first < AHEAD ? (uint32_t)(u->blocks - first) : AHEAD;
+        w->unit = nullptr;
+        if (!disk_read_direct(u, first, n, w->data))
+            return disk_read_direct(u, block, count, out); // just what was asked
+        w->unit = u;
+        w->first = first;
+        w->count = n;
+    }
+    w->used = ++uses;
+    memcpy(out, w->data + (size_t)(block - first) * u->block_size, (size_t)count * u->block_size);
+    return true;
+}
+
+static bool disk_read_direct(struct unit *u, uint64_t block, uint32_t count, void *out)
+{
     uint32_t most = PAGES * VX_PAGE_SIZE / u->block_size;
     while (count) {
         uint32_t n = count < most ? count : most;
@@ -60,6 +110,7 @@ static bool disk_write(void *ctx, uint64_t block, uint32_t count, const void *da
 {
     struct unit *u = ctx;
     uint32_t most = PAGES * VX_PAGE_SIZE / u->block_size;
+    forget();
     while (count) {
         uint32_t n = count < most ? count : most;
         if (block > u->blocks || n > u->blocks - block)
@@ -81,6 +132,7 @@ static bool disk_flush(void *ctx)
 
 static void shut(struct unit *u)
 {
+    forget();
     port_close(&u->port);
     if (u->service.value)
         vx_close(&u->service);
