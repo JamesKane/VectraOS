@@ -1,0 +1,5 @@
+service bare
+program nodesvc
+arg bare
+use clerk
+until

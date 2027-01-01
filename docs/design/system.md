@@ -470,8 +470,9 @@ A server implements fids and rights itself; no service is allowed to answer
 `lib/nodeserve` puts a tree on the carriage and the dispatcher: sessions, held
 calls, watch events, the grant records of §5.1 and bulk rings (§4.5). The
 records are also text, which a service takes as arguments and as writes to its
-`ctl` from the endpoint's holder: `grant COOKIE RIGHTS PATH`, `revoke COOKIE`,
-RIGHTS being letters of `rwcdxa`.
+`ctl` from the endpoint's holder: `grant COOKIE RIGHTS PATH WORD...`,
+`revoke COOKIE`, RIGHTS being letters of `rwcdxa` and each WORD a `grant` word
+of the client's manifest, quoted as §15 writes it.
 
 `export` of a file or directory asks a **minter** for a badge, naming the
 exporting session's grant, the node's path and the fid's rights; the launcher
@@ -714,8 +715,9 @@ right, so no server gives it executable Memory: it has what it was started
 with (§11.7) `[changed: F-desktop-29]`. A program that starts others from files
 says `loads` and mounts `/bin` and `/lib`.
 
-`export per-client` is parsed and stops the boot in M3: `Clients.open` comes
-with its first service (M5).
+A server reads the words of the session whose request it is running with
+`nodeserve_word`; a session with none is granted nothing. One client's words for
+one service are at most 256 bytes, each word's NUL counted.
 
 **Manifest** (one directive a line, `#` comments, `service` first; lexed by §15, parsed and checked by `lib/manifest`):
 

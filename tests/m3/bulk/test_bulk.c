@@ -496,6 +496,42 @@ static void test_ended_by_a_retry(void)
     CHECK(walk(CTL, "ctl") == 0);
 }
 
+// A session of the tree's, as one attached through that cookie's badge.
+static struct nodetree_session *session_of(uint64_t grant)
+{
+    return nodetree_session_new(
+        w.tree, nodetree_root(w.tree),
+        &(struct nodetree_session_config){.rights = NODE_RIGHTS_READ, .grant = grant});
+}
+
+// A grant's words, as a per-client server reads them (system §7.3).
+static void test_words(void)
+{
+    static const char line[] = "grant 9 r /dir 'proto=noise-ik' 'a b' '' 'it''s' '#x'";
+    CHECK(nodeserve_command(&w.serve, line, strlen(line)) == NODE_OK);
+    struct nodetree_session *s = session_of(9), *holder = session_of(0), *other = session_of(8);
+    size_t at = 0;
+    static const char *const want[] = {"proto=noise-ik", "a b", "", "it's", "#x"};
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        const char *word = nodeserve_word(&w.serve, s, &at);
+        CHECK(word && !strcmp(word, want[i]));
+    }
+    CHECK(!nodeserve_word(&w.serve, s, &at));
+    CHECK(nodeserve_has_word(&w.serve, s, "a b") && !nodeserve_has_word(&w.serve, s, "a"));
+    at = 0;
+    CHECK(!nodeserve_word(&w.serve, holder, &at) && !nodeserve_word(&w.serve, other, &at) &&
+          !nodeserve_word(&w.serve, nullptr, &at));
+    // Granted again with no words: none are left.
+    CHECK(nodeserve_command(&w.serve, "grant 9 r /dir", 14) == NODE_OK);
+    CHECK(!nodeserve_word(&w.serve, s, &at));
+    CHECK(nodeserve_command(&w.serve, line, strlen(line)) == NODE_OK);
+    CHECK(nodeserve_command(&w.serve, "revoke 9", 8) == NODE_OK);
+    CHECK(!nodeserve_word(&w.serve, s, &at));
+    nodetree_session_end(s);
+    nodetree_session_end(holder);
+    nodetree_session_end(other);
+}
+
 // The launcher's lines: a verb and no more than it takes.
 static void test_commands(void)
 {
@@ -507,9 +543,12 @@ static void test_commands(void)
         {"revoke 7 /dir", NODE_ERROR_INVALID},
         {"revoke 7", NODE_OK},
         {"restart 7", NODE_ERROR_UNSUPPORTED},
+        {"grant 7 r /dir 'open", NODE_ERROR_INVALID},
+        {"grant 7 r /dir a\nb", NODE_ERROR_INVALID},
     };
     for (size_t i = 0; i < sizeof lines / sizeof *lines; i++)
         CHECK(nodeserve_command(&w.serve, lines[i].line, strlen(lines[i].line)) == lines[i].result);
+    test_words();
 }
 
 // The session goes with entries held: the rings with it, and nothing leaks.

@@ -1,0 +1,6 @@
+service keeper
+program nodesvc
+arg keeper
+resource node-trust
+resource node-net
+until

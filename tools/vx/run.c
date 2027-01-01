@@ -131,10 +131,11 @@ struct scenario {
     // masked section. So what must be timed goes in the first program.
     uint64_t masked_limit_ns;
     // A boot of the system's own userboot, with the manifests of services/ and
-    // of tests/m3/scenarios/<this>.
+    // of tests/m3/scenarios/<this> or tests/m5/scenarios/<this>.
     const char *system;
-    bool fails;  // the system is to stop with an error: expect says which
-    bool resets; // it is to reset the machine, which ends the run
+    bool node_files; // the image has vectra\node (M05-1 §3.4)
+    bool fails;      // the system is to stop with an error: expect says which
+    bool resets;     // it is to reset the machine, which ends the run
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -277,6 +278,17 @@ static const struct scenario launcher_scenarios[] = {
      .system = "hwdies",
      .resets = true,
      .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 003 sets"}},
+    // A node file reaches the one service whose manifest names it, and a
+    // per-client server reads its caller's grant words (M05-1 S6, S8, S9).
+    {.name = "launcher: node files and grant words",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "node",
+     .node_files = true,
+     .expect = {"vx-check: m5.node.key pass", "vx-check: m5.node.not-given pass",
+                "vx-check: m5.node.trust-written pass", "vx-check: m5.grant.none pass",
+                "vx-check: m5.grant.words-after-restart pass"}},
 };
 
 struct slot_data {
@@ -304,6 +316,13 @@ static void add_manifests(struct config *c, struct bootimg_file *files, size_t *
     }
 }
 
+// The directory of a scenario's manifests, from the root.
+static const char *scenario_dir(struct config *c, const char *scenario)
+{
+    const char *m5 = fmt("tests/m5/scenarios/%s", scenario);
+    return exists(fmt("%s/%s", c->tools.root, m5)) ? m5 : fmt("tests/m3/scenarios/%s", scenario);
+}
+
 // The services' manifests, but for one the scenario has its own of, then the
 // scenario's.
 static void add_system_manifests(struct config *c, struct bootimg_file *files, size_t *count,
@@ -313,8 +332,7 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
         struct module *m = c->graph.m[i];
         const char *path = fmt("%s/%s/manifest", c->tools.root, m->dir);
         if (strncmp(m->dir, "services/", 9) != 0 || !exists(path) ||
-            exists(
-                fmt("%s/tests/m3/scenarios/%s/%s.manifest", c->tools.root, scenario, m->mod.name)))
+            exists(fmt("%s/%s/%s.manifest", c->tools.root, scenario_dir(c, scenario), m->mod.name)))
             continue;
         if (*count > TESTS_MAX)
             die("too many files for the boot image");
@@ -322,7 +340,7 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
         files[*count].data = load(path, &files[*count].size);
         ++*count;
     }
-    add_manifests(c, files, count, fmt("tests/m3/scenarios/%s", scenario));
+    add_manifests(c, files, count, scenario_dir(c, scenario));
 }
 
 // The drivers' records, which devmgr matches devices against.
@@ -380,9 +398,10 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
         bool loader = !strcmp(m->mod.name, "ld");
         // The services go where bootfs will serve programs from.
-        bool service = (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "drivers/", 8) ||
-                        !strncmp(m->dir, "tests/m3/svc/", 13)) &&
-                       m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
+        bool service =
+            (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "drivers/", 8) ||
+             !strncmp(m->dir, "tests/m3/svc/", 13) || !strncmp(m->dir, "tests/m5/svc/", 13)) &&
+            m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
         if (!(m->mod.arches & bit) ||
             !(loader || service || m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM))
             continue;
@@ -430,6 +449,35 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         out->manifest[out->manifest_size / 2] ^= 1;
 }
 
+// The node files of tests/m5/scenarios/node, which its services know: the
+// second copy of the key is the newer, the second of the trust list is damaged,
+// and there are no network settings.
+static void add_node_files(struct image_file *files, size_t *count)
+{
+    enum { COPY = 128 };
+    static const struct {
+        const char *path, *body;
+        uint64_t seq;
+        bool damaged;
+    } copies[] = {
+        {"vectra/node/key.0", "the older of the two key copies!", 1, false},
+        {"vectra/node/key.1", "the newer of the two key copies!", 2, false},
+        {"vectra/node/trust.0", "key=00 role=admin name=host\n", 1, false},
+        {"vectra/node/trust.1", "key=ff role=admin name=torn\n", 2, true},
+    };
+    static uint8_t bytes[sizeof copies / sizeof *copies][COPY];
+    for (size_t i = 0; i < sizeof copies / sizeof *copies; i++) {
+        size_t n = slot_envelope_encode(copies[i].seq, copies[i].body, strlen(copies[i].body),
+                                        bytes[i], COPY);
+        if (!n)
+            die("a node file does not fit");
+        if (copies[i].damaged)
+            bytes[i][n - 1] ^= 1;
+        files[(*count)++] =
+            (struct image_file){.path = copies[i].path, .data = bytes[i], .size = COPY};
+    }
+}
+
 static uint8_t *image_made; // the last image, as it was before its boot
 
 // The loader, the record and both slots (platform §3): the same system, but
@@ -469,6 +517,9 @@ static const char *make_image(struct config *c, const char *arch, const struct s
                                              .data = slot[s].manifest,
                                              .size = slot[s].manifest_size};
     }
+
+    if (sc && sc->node_files)
+        add_node_files(files, &count);
 
     uint8_t *image = xalloc(IMAGE_SIZE);
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});

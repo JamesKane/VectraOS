@@ -1,0 +1,6 @@
+# A per-client server: what a client may do is in its grant's words.
+service clerk
+program nodesvc
+arg clerk
+export per-client
+restart always

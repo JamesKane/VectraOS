@@ -38,6 +38,9 @@ static const char *const resource_names[MANIFEST_RES_COUNT] = {
     [MANIFEST_RES_LAUNCHER] = "launcher",
     [MANIFEST_RES_MACHINE] = "machine",
     [MANIFEST_RES_PROGRAMS] = "programs",
+    [MANIFEST_RES_NODE_KEY] = "node-key",
+    [MANIFEST_RES_NODE_TRUST] = "node-trust",
+    [MANIFEST_RES_NODE_NET] = "node-net",
 };
 
 const char *manifest_resource_name(enum manifest_resource r)

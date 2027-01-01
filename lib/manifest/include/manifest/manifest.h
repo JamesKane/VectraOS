@@ -11,6 +11,9 @@
 #define MANIFEST_WIRES_MAX 32 // use and mount lines together
 #define MANIFEST_GRANTS_MAX 16
 #define MANIFEST_GRANT_WORDS_MAX 64
+// The bytes of one service's grant words, each with its NUL: what a grant record
+// holds (GRANT_WORDS_MAX).
+#define MANIFEST_GRANT_BYTES_MAX 256
 #define MANIFEST_SET_MAX 256
 #define MANIFEST_NAME_MAX 63
 #define MANIFEST_STACK_MIN 4
@@ -34,6 +37,10 @@ enum manifest_resource {
     MANIFEST_RES_LAUNCHER, // /svc/launcher
     MANIFEST_RES_MACHINE,  // /svc/machine
     MANIFEST_RES_PROGRAMS,
+    // One node file each (system §7.3): at most one manifest says each.
+    MANIFEST_RES_NODE_KEY,
+    MANIFEST_RES_NODE_TRUST,
+    MANIFEST_RES_NODE_NET,
     MANIFEST_RES_COUNT,
 };
 const char *manifest_resource_name(enum manifest_resource r);

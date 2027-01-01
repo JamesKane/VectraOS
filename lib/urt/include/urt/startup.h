@@ -29,6 +29,8 @@ enum vx_startup_type : uint16_t {
     VX_START_LEASE = 13, // the lease on all hardware: the one hardware service's
     // One entry of a driver's grant, named by names[arg] (drivers §3.3).
     VX_START_DEVICE = 14,
+    // Memory of the node files, in the boot-image format: the launcher's alone.
+    VX_START_NODE_FILES = 15,
     // For ld, in a dynamic program's block: executable Memory that the info
     // word's argument names, by its index into the names.
     VX_START_PROGRAM = 32, // the program

@@ -254,6 +254,35 @@ static void test_set_errors(void)
     add("one", "service a\nprogram a\nuse b optional\ngrant b w\n");
     CHECK(check()); // absent: the grant goes with the use
     set_size = 0;
+    add("one", "service a\nprogram a\nuse b\ngrant b proto=noise-ik role=server\n");
+    add("two", "service b\nprogram b\nexport per-client\n");
+    CHECK(check());
+    set_size = 0;
+    // A grant record holds 256 bytes of words, over all the lines for a service.
+    static char text[512];
+    static const char hundred[] = "0123456789012345678901234567890123456789012345678901234567890123"
+                                  "456789012345678901234567890123456";
+    static_assert(sizeof hundred == 101 - 3);
+    snprintf(text, sizeof text, "service a\nprogram a\nuse b\ngrant b %s %s\ngrant b %s\n", hundred,
+             hundred, "012345678901234567890123456789012345678901234567890123456789");
+    add("one", text);
+    add("two", "service b\nprogram b\nexport per-client\n");
+    CHECK(set_refused("one", 5, "too many 'grant' words for 'b'"));
+    // A node file is one service's (system §7.3).
+    static const char *const nodes[] = {"node-key", "node-trust", "node-net"};
+    for (unsigned i = 0; i < 3; i++) {
+        static char one[96], two[96], want[64];
+        snprintf(one, sizeof one, "service a\nprogram a\nresource %s\n", nodes[i]);
+        snprintf(two, sizeof two, "service b\nprogram b\nresource %s\n", nodes[i]);
+        snprintf(want, sizeof want, "'resource %s' is already 'a''s", nodes[i]);
+        add("one", one);
+        add("two", two);
+        CHECK(set_refused("two", 3, want));
+    }
+    add("one", "service a\nprogram a\nresource node-key\nresource node-trust\n");
+    add("two", "service b\nprogram b\nresource node-net\n");
+    CHECK(check());
+    set_size = 0;
     add("one", "service a\nprogram a\nexport\nuse a\n");
     CHECK(set_refused("one", 4, "services depend on each other: a -> a"));
     add("z", "service z\nprogram z\nuse a\n");

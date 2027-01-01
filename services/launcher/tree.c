@@ -4,6 +4,7 @@
 // what a program sees of it is the grant record of its badge.
 #include <textrec/textrec.h>
 #include "internal.h"
+#include "nodefiles.h"
 
 #define SAMPLE_PERIOD SUPER_SECOND
 
@@ -539,6 +540,7 @@ void tree_setup(void)
     if (cpu)
         nodetree_set_source(cpu, &L.cpu_source);
     environment(env);
+    node_files_setup(root);
 
     // Lazily: only what a record needs is ever paid for.
     struct handle arena = {};

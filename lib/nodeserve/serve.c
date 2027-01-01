@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+#include <textrec/textrec.h>
 #include "internal.h"
 
 // ---- the heap ----
@@ -193,8 +194,10 @@ void nodeserve_close(struct nodeserve *n)
 {
     session_server_close(&n->carriage);
     dispatch_timer_cancel(n->config.dispatcher, &n->flush);
-    for (uint32_t i = 0; i < n->grants; i++)
+    for (uint32_t i = 0; i < n->grants; i++) {
         vx_free(n->grant[i].path);
+        vx_free(n->grant[i].words);
+    }
     vx_free(n->grant);
     vx_free(n->session);
     vx_free(n->scratch); // the rings went with their sessions
@@ -237,8 +240,11 @@ enum vx_status nodeserve_grant(struct nodeserve *n, uint64_t cookie, const char 
         *g = (struct nodeserve_grant){.cookie = cookie};
     }
     vx_free(g->path);
+    vx_free(g->words);
     g->path = copy;
     g->rights = rights;
+    g->words = nullptr;
+    g->words_length = 0;
     return VX_OK;
 }
 
@@ -248,11 +254,40 @@ void nodeserve_revoke(struct nodeserve *n, uint64_t cookie)
     if (!g)
         return;
     vx_free(g->path);
+    vx_free(g->words);
     *g = n->grant[--n->grants];
     for (uint32_t i = 0; i < n->carriage.sessions; i++) {
         if (n->session[i].cookie && n->session[i].grant == cookie)
             session_end(&n->session[i]);
     }
+}
+
+const char *nodeserve_word(const struct nodeserve *n, const struct nodetree_session *s, size_t *at)
+{
+    uint64_t cookie = s ? nodetree_session_grant(s) : 0;
+    for (uint32_t i = 0; cookie && i < n->grants; i++) {
+        const struct nodeserve_grant *g = &n->grant[i];
+        if (g->cookie != cookie)
+            continue;
+        if (*at >= g->words_length)
+            return nullptr;
+        const char *word = g->words + *at;
+        *at += strlen(word) + 1;
+        return word;
+    }
+    return nullptr;
+}
+
+bool nodeserve_has_word(const struct nodeserve *n, const struct nodetree_session *s,
+                        const char *word)
+{
+    size_t at = 0;
+    const char *have;
+    while ((have = nodeserve_word(n, s, &at))) {
+        if (strlen(have) == strlen(word) && !memcmp(have, word, strlen(word)))
+            return true;
+    }
+    return false;
 }
 
 // ---- the launcher's lines ----
@@ -279,6 +314,33 @@ static bool number(const char *s, size_t n, uint64_t *out)
     }
     *out = v;
     return n > 0;
+}
+
+// The rest of a grant line: words as textrec writes them, into out, each with
+// its NUL. False: a quote left open, a NUL in a word, or too many bytes.
+static bool words_of(const char *text, size_t n, char out[NODESERVE_WORDS], uint32_t *length)
+{
+    // A quoted word is at most about twice its bytes.
+    char scratch[3 * NODESERVE_WORDS];
+    *length = 0;
+    if (n >= sizeof scratch)
+        return false;
+    struct textrec r;
+    textrec_open(&r, text, n, scratch);
+    if (textrec_line(&r) != TEXTREC_OK)
+        return true;
+    for (;;) {
+        struct textrec_word w;
+        enum textrec_status status = textrec_next(&r, &w);
+        if (status == TEXTREC_END)
+            break;
+        if (status != TEXTREC_OK || strlen(w.text) != w.length ||
+            w.length >= NODESERVE_WORDS - *length)
+            return false;
+        memcpy(out + *length, w.text, w.length + 1);
+        *length += (uint32_t)w.length + 1;
+    }
+    return textrec_line(&r) == TEXTREC_END; // one line
 }
 
 static bool rights_of(const char *s, size_t n, uint32_t *out)
@@ -317,16 +379,27 @@ enum node_error nodeserve_command(struct nodeserve *n, const char *text, size_t 
     }
     size_t letters_n = word(text, length, &at, &letters);
     size_t path_n = word(text, length, &at, &path);
-    uint32_t rights;
-    char where[512];
+    uint32_t rights, words_length;
+    char where[512], words[NODESERVE_WORDS];
     if (!rights_of(letters, letters_n, &rights) || !path_n || path_n >= sizeof where ||
-        at != length)
+        !words_of(text + at, length - at, words, &words_length))
         return NODE_ERROR_INVALID;
     memcpy(where, path, path_n);
     where[path_n] = '\0';
     if (!nodetree_at(n->config.tree, where))
         return NODE_ERROR_NOT_FOUND;
+    char *kept = words_length ? vx_alloc(words_length) : nullptr;
+    if (words_length && !kept)
+        return NODE_ERROR_NO_SPACE;
     enum vx_status status = nodeserve_grant(n, cookie, where, rights);
+    if (status == VX_OK && kept) {
+        struct nodeserve_grant *g = find(n, cookie);
+        memcpy(kept, words, words_length);
+        g->words = kept;
+        g->words_length = words_length;
+    } else {
+        vx_free(kept);
+    }
     return status == VX_OK        ? NODE_OK
            : status == VX_INVALID ? NODE_ERROR_INVALID
                                   : NODE_ERROR_NO_SPACE;
