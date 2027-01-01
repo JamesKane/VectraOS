@@ -172,6 +172,9 @@ struct scenario {
     // With gate: the remote loop (M05-2, M05-4), whose host runs beside the
     // console, through the warm boots.
     bool loop;
+    // Its command line asks a debug kernel for what a release one has not.
+    bool debug_only;
+    unsigned adopts; // how often a unit is to be adopted across its warm boots
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -520,6 +523,33 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vectra: warm boot 1", "gate: LISTENING on port", "vectra: warm BOOT 2",
                 "launcher: this boot is confirmed", "vx-check: m5.loop.host-done pass",
                 "launcher: push refused: manifests/pushed asks for a resource"}},
+    // Reserved streams across a warm boot (M04-2 §4.1, §4.8): QEMU's IORT has no
+    // such range, so a debug kernel is told to give one to the scratch disk and
+    // the network card. Their drivers claim them; the next kernel adopts the
+    // unit over kept memory, once here and twice in the remote loop.
+    {.name = "launcher: warm boot, reserved streams",
+     .record = {ON_A},
+     .cmdline = {"test.rmr=100,200\n"},
+     .slot = 'a',
+     .system = "warm",
+     .node_files = true,
+     .arch = "arm64",
+     .debug_only = true,
+     .adopts = 1,
+     .expect = {"vectra: test: stream 100 is given a reserved range",
+                "vectra: test: stream 200 is given a reserved range", "vectra: warm boot 1",
+                "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass"}},
+    {.name = "launcher: remote loop, reserved streams",
+     .record = {ON_A},
+     .cmdline = {"test.rmr=100,200\n"},
+     .slot = 'a',
+     .system = "remote",
+     .gate = true,
+     .loop = true,
+     .arch = "arm64",
+     .debug_only = true,
+     .adopts = 2,
+     .expect = {"vectra: warm boot 1", "vectra: warm BOOT 2", "vx-check: m5.loop.host-done pass"}},
 };
 
 struct slot_data {
@@ -1616,6 +1646,11 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         else
             printf("vx: %s %s: at most %llu ns masked\n", arch, sc->name, took);
     }
+    unsigned adopted = 0;
+    for (const char *at = strstr(log, " is adopted"); at; at = strstr(at + 1, " is adopted"))
+        adopted++;
+    if (!failure && adopted != sc->adopts)
+        failure = fmt("a unit was adopted %u times, not %u", adopted, sc->adopts);
     for (size_t i = 0; !failure && i < 16 && sc->expect[i]; i++) {
         if (!strstr(log, sc->expect[i]))
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);
@@ -1668,6 +1703,8 @@ int boot(struct config *c, const char *arch)
         for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++) {
             const char *only = getenv("VX_SCENARIO");
             if (only && !strstr(launcher_scenarios[i].name, only))
+                continue;
+            if (launcher_scenarios[i].debug_only && !strcmp(c->variant, "release"))
                 continue;
             if (!launcher_scenarios[i].arch || !strcmp(launcher_scenarios[i].arch, arch))
                 status |= scenario_run(c, arch, &launcher_scenarios[i]);
