@@ -7,8 +7,8 @@
 #pragma once
 #include <inet/inet.h>
 
-#define TCP_MSS 1460u
-#define TCP_GAPS 8 // runs kept that arrived ahead of a hole
+#define TCP_MSS 1460u // of IPv4; 20 less over IPv6
+#define TCP_GAPS 8    // runs kept that arrived ahead of a hole
 #define TCP_TIME_WAITS 64
 #define TCP_TIME_WAIT_NS UINT64_C(60000000000)
 #define TCP_RTO_MIN_NS UINT64_C(1000000000)
@@ -46,8 +46,8 @@ struct tcp_range {
 
 struct tcp_conn {
     enum tcp_state state;
-    enum tcp_error error; // why it closed
-    uint32_t remote;
+    enum tcp_error error;           // why it closed
+    struct inet_addr local, remote; // of a listener, local all zero: any of ours
     uint16_t local_port, remote_port;
 
     // Sending. The buffer holds what is not yet acknowledged, from tx_head.
@@ -90,7 +90,8 @@ struct tcp_ops {
 };
 
 struct tcp_time_wait {
-    uint32_t remote, snd_nxt, rcv_nxt;
+    struct inet_addr local, remote;
+    uint32_t snd_nxt, rcv_nxt;
     uint16_t local_port, remote_port;
     uint64_t until; // 0: free
 };
@@ -107,10 +108,13 @@ void tcp_init(struct tcp *t, struct inet *inet, const struct tcp_ops *ops,
               const uint8_t secret[32]);
 // The buffers stay the connection's until it is released.
 void tcp_conn_init(struct tcp_conn *c, uint8_t *tx, size_t tx_cap, uint8_t *rx, size_t rx_cap);
-// False: the four numbers are in use.
-bool tcp_connect(struct tcp *t, struct tcp_conn *c, uint16_t local_port, uint32_t remote,
-                 uint16_t remote_port, uint64_t now);
-bool tcp_listen(struct tcp *t, struct tcp_conn *c, uint16_t port); // false: taken
+// False: the four numbers are in use, or there is no source address for `remote`
+// (inet_source says which).
+bool tcp_connect(struct tcp *t, struct tcp_conn *c, uint16_t local_port,
+                 const struct inet_addr *remote, uint16_t remote_port, uint64_t now);
+// Calls to `local` and port, or to any of our addresses of either family where
+// local is null or all zero. False: taken.
+bool tcp_listen(struct tcp *t, struct tcp_conn *c, const struct inet_addr *local, uint16_t port);
 // Takes what fits. Nothing once closing or closed.
 size_t tcp_write(struct tcp *t, struct tcp_conn *c, const void *data, size_t length, uint64_t now);
 size_t tcp_read(struct tcp *t, struct tcp_conn *c, void *data, size_t length, uint64_t now);
@@ -126,10 +130,10 @@ void tcp_release(struct tcp *t, struct tcp_conn *c, uint64_t now);
 // a caller whose backlog is full to drop; null if there is none.
 struct tcp_conn *tcp_oldest_half_open(const struct tcp *t, const struct tcp_conn *listener);
 // A segment, as delivered for INET_PROTO_TCP.
-void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8_t *segment,
-               size_t length, uint64_t now);
-// An ICMP error about something sent.
-void tcp_unreachable(struct tcp *t, uint32_t destination, enum inet_unreachable why,
-                     const uint8_t *head, size_t length);
+void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_addr *destination,
+               const uint8_t *segment, size_t length, uint64_t now);
+// An ICMP error about something sent; mtu with INET_UNREACHABLE_SIZE, or 0.
+void tcp_unreachable(struct tcp *t, const struct inet_addr *destination, enum inet_unreachable why,
+                     uint16_t mtu, const uint8_t *head, size_t length);
 void tcp_tick(struct tcp *t, uint64_t now);
 uint64_t tcp_deadline(const struct tcp *t);

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <rt/string.h>
+#include <inet/addr.h>
 #include <gatepolicy/gatepolicy.h>
 
-int gp_evict(const struct gp_peer *peer, unsigned count, uint32_t source)
+int gp_evict(const struct gp_peer *peer, unsigned count, uint64_t source)
 {
     unsigned all = 0, same = 0;
     int oldest = -1, oldest_same = -1;
@@ -38,22 +39,22 @@ bool gp_may_confirm(const struct gp_peer *peer, unsigned count, unsigned roles)
     return gw_role_allows(roles, GW_ROLE_ADMIN) || plain < GP_CONFIRMED - 1;
 }
 
-bool gp_source(const char *text, size_t n, uint32_t *address)
+bool gp_source(const char *text, size_t n, uint64_t *source)
 {
-    uint32_t a = 0;
-    size_t at = 0;
-    for (unsigned part = 0; part < 4; part++) {
-        uint32_t v = 0;
-        size_t digits = 0;
-        while (at < n && text[at] >= '0' && text[at] <= '9' && digits < 4) {
-            v = v * 10 + (uint32_t)(text[at++] - '0');
-            digits++;
-        }
-        if (!digits || v > 255 || at >= n || text[at++] != (part < 3 ? '.' : '!'))
-            return false;
-        a = a << 8 | v;
+    size_t bang = 0;
+    while (bang < n && text[bang] != '!')
+        bang++;
+    struct inet_addr address;
+    if (bang == n || !inet_addr_parse(text, bang, &address))
+        return false;
+    uint64_t v = 0;
+    if (inet_addr_is_v4(&address)) {
+        v = UINT64_C(0xffff00000000) | inet_addr_v4(&address);
+    } else {
+        for (unsigned i = 0; i < 8; i++)
+            v = v << 8 | address.b[i];
     }
-    *address = a;
+    *source = v;
     return true;
 }
 

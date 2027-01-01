@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <inet/inet.h>
-#include <rt/string.h>
+#include <inet/udp.h>
 
-#include "bytes.h"
+#include "internal.h"
 
-#define ETHER 14
-#define ETHER_IPV4 0x0800
-#define ETHER_ARP 0x0806
 #define ARP_BYTES 28
 #define ARP_REQUEST 1
 #define ARP_REPLY 2
-#define IPV4 20
 #define ICMP 8
 #define ICMP_ECHO_REPLY 0
 #define ICMP_UNREACHABLE 3
 #define ICMP_ECHO 8
-#define TTL 64
 
 static const uint8_t everyone[INET_MAC] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
@@ -50,7 +45,10 @@ void inet_configure(struct inet *s, uint32_t address, unsigned prefix, uint32_t 
     s->address = address;
     s->mask = prefix == 0 ? 0 : INET_BROADCAST << (32 - (prefix > 32 ? 32 : prefix));
     s->gateway = gateway;
-    memset(s->neighbour, 0, sizeof s->neighbour);
+    for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
+        if (inet_addr_is_v4(&s->neighbour[i].address))
+            s->neighbour[i] = (struct inet_neighbour){};
+    }
 }
 
 static bool broadcast(const struct inet *s, uint32_t address)
@@ -64,8 +62,8 @@ static bool multicast(uint32_t address)
     return address >> 28 == 0xE;
 }
 
-static void transmit(struct inet *s, uint8_t *frame, size_t length, const uint8_t to[INET_MAC],
-                     uint16_t type)
+void inet_transmit(struct inet *s, uint8_t *frame, size_t length, const uint8_t to[INET_MAC],
+                   uint16_t type)
 {
     memcpy(frame, to, INET_MAC);
     memcpy(frame + INET_MAC, s->mac, INET_MAC);
@@ -88,14 +86,14 @@ static void arp(struct inet *s, uint16_t operation, const uint8_t to[INET_MAC],
     if (target_mac)
         memcpy(a + 18, target_mac, INET_MAC);
     put_be32(a + 24, target);
-    transmit(s, frame, sizeof frame, to, ETHER_ARP);
+    inet_transmit(s, frame, sizeof frame, to, ETHER_ARP);
 }
 
-static struct inet_neighbour *find(struct inet *s, uint32_t address)
+struct inet_neighbour *inet_neighbour_find(struct inet *s, const struct inet_addr *address)
 {
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
         struct inet_neighbour *n = &s->neighbour[i];
-        if (n->state != INET_FREE && n->address == address)
+        if (n->state != INET_FREE && inet_addr_eq(&n->address, address))
             return n;
     }
     return nullptr;
@@ -105,7 +103,7 @@ static struct inet_neighbour *find(struct inet *s, uint32_t address)
 // being asked about (which may have no one to answer), then a stale one, then
 // any; the longest unused of its kind. One only heard from takes none that we
 // send to, so that what arrives unasked cannot put those out.
-static struct inet_neighbour *room(struct inet *s, bool heard)
+struct inet_neighbour *inet_neighbour_room(struct inet *s, bool heard)
 {
     struct inet_neighbour *best = nullptr;
     unsigned best_kind = 0;
@@ -125,9 +123,16 @@ static struct inet_neighbour *room(struct inet *s, bool heard)
     return best;
 }
 
-// The neighbour said what its address is: send what waited.
-static void confirm(struct inet *s, struct inet_neighbour *n, const uint8_t mac[INET_MAC],
-                    uint64_t now)
+static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_t now, bool looped);
+
+// A frame's type, from the datagram in it.
+static uint16_t type_of(const uint8_t *frame)
+{
+    return frame[ETHER] >> 4 == 6 ? ETHER_IPV6 : ETHER_IPV4;
+}
+
+void inet_neighbour_confirm(struct inet *s, struct inet_neighbour *n, const uint8_t mac[INET_MAC],
+                            uint64_t now)
 {
     memcpy(n->mac, mac, INET_MAC);
     n->state = INET_REACHABLE;
@@ -135,8 +140,64 @@ static void confirm(struct inet *s, struct inet_neighbour *n, const uint8_t mac[
     if (n->held) {
         size_t length = n->held;
         n->held = 0;
-        transmit(s, n->frame, length, n->mac, ETHER_IPV4);
+        inet_transmit(s, n->frame, length, n->mac, type_of(n->frame));
     }
+}
+
+static void ask(struct inet *s, const struct inet_addr *address, const uint8_t *mac)
+{
+    if (inet_addr_is_v4(address))
+        arp(s, ARP_REQUEST, mac ? mac : everyone, nullptr, inet_addr_v4(address));
+    else
+        inet6_solicit(s, address, mac);
+}
+
+static void hold(struct inet_neighbour *n, const uint8_t *packet, size_t length)
+{
+    memcpy(n->frame + ETHER, packet, length);
+    n->held = ETHER + length;
+}
+
+void inet_output(struct inet *s, const struct inet_addr *next, const uint8_t *packet, size_t length,
+                 uint64_t now)
+{
+    struct inet_neighbour *n = inet_neighbour_find(s, next);
+    if (!n) {
+        n = inet_neighbour_room(s, false);
+        *n = (struct inet_neighbour){.state = INET_INCOMPLETE,
+                                     .sent = true,
+                                     .address = *next,
+                                     .used = now,
+                                     .tries = 1,
+                                     .deadline = now + INET_RETRY_NS};
+        hold(n, packet, length);
+        ask(s, next, nullptr);
+        return;
+    }
+    n->used = now;
+    n->sent = true;
+    if (n->state == INET_INCOMPLETE) { // the latest takes the one place
+        hold(n, packet, length);
+        return;
+    }
+    uint8_t frame[INET_FRAME_MAX];
+    memcpy(frame + ETHER, packet, length);
+    inet_transmit(s, frame, ETHER + length, n->mac, type_of(frame));
+    if (n->state == INET_STALE) {
+        n->state = INET_PROBE;
+        n->tries = 1;
+        n->deadline = now + INET_RETRY_NS;
+        ask(s, next, n->mac);
+    }
+}
+
+void inet_loop(struct inet *s, const uint8_t *packet, size_t length)
+{
+    if (s->loop_count == INET_LOOPBACK)
+        return; // dropped, as a network may
+    struct inet_looped *l = &s->loop[(s->loop_first + s->loop_count++) % INET_LOOPBACK];
+    l->length = (uint16_t)length;
+    memcpy(l->packet, packet, length);
 }
 
 static void arp_input(struct inet *s, const uint8_t *a, size_t length, uint64_t now)
@@ -163,19 +224,20 @@ static void arp_input(struct inet *s, const uint8_t *a, size_t length, uint64_t 
         return;
     }
     bool ours = s->address && target == s->address;
-    struct inet_neighbour *n = sender ? find(s, sender) : nullptr;
+    const struct inet_addr from = inet_v4(sender);
+    struct inet_neighbour *n = sender ? inet_neighbour_find(s, &from) : nullptr;
     if (!n && ours && sender) { // only one who speaks to us takes an entry
-        n = room(s, true);
+        n = inet_neighbour_room(s, true);
         if (n) {
-            *n = (struct inet_neighbour){.state = INET_STALE, .address = sender, .used = now};
+            *n = (struct inet_neighbour){.state = INET_STALE, .address = from, .used = now};
             memcpy(n->mac, mac, INET_MAC);
         }
     }
     if (n) {
         if (operation == ARP_REPLY && ours)
-            confirm(s, n, mac, now);
+            inet_neighbour_confirm(s, n, mac, now);
         else if (n->state == INET_INCOMPLETE) {
-            confirm(s, n, mac, now);
+            inet_neighbour_confirm(s, n, mac, now);
             n->state = INET_STALE;
         } else if (memcmp(n->mac, mac, INET_MAC) != 0) {
             // Heard, not asked: take it, and check it when it is next used.
@@ -200,11 +262,10 @@ void inet_probe(struct inet *s, uint32_t address)
     }
 }
 
-// The frame of one datagram, built in `frame`. Returns its length.
-static size_t datagram(struct inet *s, uint8_t *frame, uint8_t protocol, uint32_t destination,
-                       const uint8_t *payload, size_t length)
+// One IPv4 datagram, built in `ip`. Returns its length.
+static size_t datagram(struct inet *s, uint8_t *ip, uint8_t protocol, uint32_t source,
+                       uint32_t destination, const uint8_t *payload, size_t length)
 {
-    uint8_t *ip = frame + ETHER;
     memset(ip, 0, IPV4);
     ip[0] = 0x45;
     put_be16(ip + 2, (uint16_t)(IPV4 + length));
@@ -212,23 +273,38 @@ static size_t datagram(struct inet *s, uint8_t *frame, uint8_t protocol, uint32_
     ip[6] = 0x40; // don't fragment
     ip[8] = TTL;
     ip[9] = protocol;
-    put_be32(ip + 12, s->address);
+    put_be32(ip + 12, source);
     put_be32(ip + 16, destination);
     put_be16(ip + 10, inet_checksum_end(inet_checksum(ip, IPV4, 0)));
     if (length)
         memcpy(ip + IPV4, payload, length);
-    return ETHER + IPV4 + length;
+    return IPV4 + length;
 }
 
-enum inet_error inet_send(struct inet *s, uint8_t protocol, uint32_t destination,
-                          const uint8_t *payload, size_t length, uint64_t now)
+static bool loopback4(uint32_t a)
+{
+    return a >> 24 == 127;
+}
+
+static enum inet_error send4(struct inet *s, uint8_t protocol, const struct inet_addr *from,
+                             uint32_t destination, const uint8_t *payload, size_t length,
+                             uint64_t now)
 {
     if (length > INET_PAYLOAD_MAX)
         return INET_TOO_BIG;
-    uint8_t frame[INET_FRAME_MAX];
+    uint32_t source = from ? inet_addr_v4(from) : s->address;
+    uint8_t frame[INET_FRAME_MAX], *ip = frame + ETHER;
+    if (loopback4(destination) || (s->address && destination == s->address)) {
+        if (!from)
+            source = loopback4(destination) ? destination : s->address;
+        inet_loop(s, ip, datagram(s, ip, protocol, source, destination, payload, length));
+        return INET_OK;
+    }
+    if (loopback4(source))
+        return INET_UNREACHABLE; // a loopback address never leaves
     if (broadcast(s, destination)) {
-        size_t n = datagram(s, frame, protocol, destination, payload, length);
-        transmit(s, frame, n, everyone, ETHER_IPV4);
+        size_t n = datagram(s, ip, protocol, source, destination, payload, length);
+        inet_transmit(s, frame, ETHER + n, everyone, ETHER_IPV4);
         return INET_OK;
     }
     if (!s->address)
@@ -239,38 +315,50 @@ enum inet_error inet_send(struct inet *s, uint8_t protocol, uint32_t destination
             return INET_UNREACHABLE;
         next = s->gateway;
     }
-    struct inet_neighbour *n = find(s, next);
-    if (!n) {
-        n = room(s, false);
-        *n = (struct inet_neighbour){.state = INET_INCOMPLETE,
-                                     .sent = true,
-                                     .address = next,
-                                     .used = now,
-                                     .tries = 1,
-                                     .deadline = now + INET_RETRY_NS};
-        n->held = datagram(s, n->frame, protocol, destination, payload, length);
-        arp(s, ARP_REQUEST, everyone, nullptr, next);
-        return INET_OK;
-    }
-    n->used = now;
-    n->sent = true;
-    if (n->state == INET_INCOMPLETE) { // the latest takes the one place
-        n->held = datagram(s, n->frame, protocol, destination, payload, length);
-        return INET_OK;
-    }
-    size_t size = datagram(s, frame, protocol, destination, payload, length);
-    transmit(s, frame, size, n->mac, ETHER_IPV4);
-    if (n->state == INET_STALE) {
-        n->state = INET_PROBE;
-        n->tries = 1;
-        n->deadline = now + INET_RETRY_NS;
-        arp(s, ARP_REQUEST, n->mac, nullptr, next);
-    }
+    size_t n = datagram(s, ip, protocol, source, destination, payload, length);
+    const struct inet_addr hop = inet_v4(next);
+    inet_output(s, &hop, ip, n, now);
     return INET_OK;
+}
+
+bool inet_is_ours(const struct inet *s, const struct inet_addr *address)
+{
+    if (inet_addr_loopback(address))
+        return true;
+    if (inet_addr_is_v4(address))
+        return s->address && inet_addr_v4(address) == s->address;
+    for (unsigned i = 0; i < INET6_ADDRESSES; i++) {
+        const struct inet6_address *a = &s->six.address[i];
+        if ((a->state == INET6_PREFERRED || a->state == INET6_DEPRECATED) &&
+            inet_addr_eq(&a->address, address))
+            return true;
+    }
+    return false;
+}
+
+enum inet_error inet_send(struct inet *s, uint8_t protocol, const struct inet_addr *source,
+                          const struct inet_addr *destination, const uint8_t *payload,
+                          size_t length, uint64_t now)
+{
+    if (inet_addr_is_v4(destination))
+        return send4(s, protocol, source, inet_addr_v4(destination), payload, length, now);
+    return inet6_send(s, protocol, source, destination, payload, length, now);
 }
 
 void inet_tick(struct inet *s, uint64_t now)
 {
+    // What is queued now; what these lead to comes the next time.
+    for (unsigned n = s->loop_count; n; n--) {
+        uint8_t packet[INET_FRAME_MAX - ETHER];
+        size_t length = s->loop[s->loop_first].length;
+        memcpy(packet, s->loop[s->loop_first].packet, length);
+        s->loop_first = (s->loop_first + 1) % INET_LOOPBACK;
+        s->loop_count--;
+        if (packet[0] >> 4 == 6)
+            inet6_input(s, s->mac, packet, length, now, true);
+        else
+            ipv4_input(s, packet, length, now, true);
+    }
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
         struct inet_neighbour *n = &s->neighbour[i];
         if (n->state == INET_FREE || n->state == INET_STALE || now < n->deadline)
@@ -280,29 +368,70 @@ void inet_tick(struct inet *s, uint64_t now)
         } else if (n->tries < INET_TRIES) {
             n->tries++;
             n->deadline = now + INET_RETRY_NS;
-            arp(s, ARP_REQUEST, n->state == INET_PROBE ? n->mac : everyone, nullptr, n->address);
+            ask(s, &n->address, n->state == INET_PROBE ? n->mac : nullptr);
         } else {
             n->state = INET_FREE;
             if (n->held) {
                 const uint8_t *ip = n->frame + ETHER;
-                size_t payload = n->held - ETHER - IPV4;
+                struct inet_addr destination;
+                uint8_t protocol;
+                size_t header;
+                if (ip[0] >> 4 == 6) {
+                    memcpy(destination.b, ip + 24, 16);
+                    protocol = ip[6];
+                    header = IPV6;
+                } else {
+                    destination = inet_v4(be32(ip + 16));
+                    protocol = ip[9];
+                    header = IPV4;
+                }
+                size_t payload = n->held - ETHER - header;
                 n->held = 0;
-                s->ops.failed(s->ops.ctx, ip[9], be32(ip + 16), INET_UNREACHABLE_HOST, 0, ip + IPV4,
-                              payload);
+                s->ops.failed(s->ops.ctx, protocol, &destination, INET_UNREACHABLE_HOST, 0,
+                              ip + header, payload);
             }
         }
     }
+    inet6_tick(s, now);
 }
 
 uint64_t inet_deadline(const struct inet *s)
 {
-    uint64_t next = INET_NEVER;
+    if (s->loop_count)
+        return 0;
+    uint64_t next = inet6_deadline(s);
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
         const struct inet_neighbour *n = &s->neighbour[i];
         if (n->state != INET_FREE && n->state != INET_STALE && n->deadline < next)
             next = n->deadline;
     }
     return next;
+}
+
+size_t inet_payload_max(const struct inet *s, const struct inet_addr *destination)
+{
+    if (inet_addr_is_v4(destination))
+        return INET_PAYLOAD_MAX;
+    return (size_t)(s->six.mtu ? s->six.mtu : INET_FRAME_MAX - ETHER) - IPV6;
+}
+
+enum inet_error inet_source(const struct inet *s, const struct inet_addr *destination,
+                            struct inet_addr *source)
+{
+    if (!inet_addr_is_v4(destination))
+        return inet6_source(s, destination, source);
+    uint32_t to = inet_addr_v4(destination);
+    if (loopback4(to)) {
+        *source = *destination;
+        return INET_OK;
+    }
+    if (!s->address)
+        return INET_NO_ADDRESS;
+    if (to != s->address && !broadcast(s, to) && (to & s->mask) != (s->address & s->mask) &&
+        !s->gateway)
+        return INET_UNREACHABLE;
+    *source = inet_v4(s->address);
+    return INET_OK;
 }
 
 // An error about a datagram of ours: its header and 8 bytes or more follow.
@@ -329,8 +458,9 @@ static void icmp_unreachable(struct inet *s, const uint8_t *m, size_t length)
     default:
         why = INET_UNREACHABLE_HOST;
     }
-    s->ops.failed(s->ops.ctx, ip[9], be32(ip + 16), why,
-                  why == INET_UNREACHABLE_SIZE ? be16(m + 6) : 0, ip + header, inner - header);
+    const struct inet_addr to = inet_v4(be32(ip + 16));
+    s->ops.failed(s->ops.ctx, ip[9], &to, why, why == INET_UNREACHABLE_SIZE ? be16(m + 6) : 0,
+                  ip + header, inner - header);
 }
 
 static void icmp_input(struct inet *s, uint32_t source, uint32_t destination, const uint8_t *m,
@@ -346,7 +476,8 @@ static void icmp_input(struct inet *s, uint32_t source, uint32_t destination, co
     }
     if (m[0] == ICMP_UNREACHABLE) {
         icmp_unreachable(s, m, length);
-    } else if (m[0] == ICMP_ECHO && s->address && destination == s->address &&
+    } else if (m[0] == ICMP_ECHO &&
+               (loopback4(destination) || (s->address && destination == s->address)) &&
                length <= INET_PAYLOAD_MAX) {
         uint8_t reply[INET_PAYLOAD_MAX];
         memcpy(reply, m, length);
@@ -354,13 +485,14 @@ static void icmp_input(struct inet *s, uint32_t source, uint32_t destination, co
         reply[2] = reply[3] = 0;
         put_be16(reply + 2, inet_checksum_end(inet_checksum(reply, length, 0)));
         // A full table or a source off the link with no gateway: not answered.
-        (void)inet_send(s, INET_PROTO_ICMP, source, reply, length, now);
+        (void)send4(s, INET_PROTO_ICMP, nullptr, source, reply, length, now);
     } else {
-        s->ops.deliver(s->ops.ctx, INET_PROTO_ICMP, source, destination, m, length);
+        const struct inet_addr from = inet_v4(source), to = inet_v4(destination);
+        s->ops.deliver(s->ops.ctx, INET_PROTO_ICMP, &from, &to, m, length);
     }
 }
 
-static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_t now)
+static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_t now, bool looped)
 {
     if (length < IPV4 || ip[0] >> 4 != 4) {
         s->count.malformed++;
@@ -378,13 +510,20 @@ static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_
     }
     uint32_t source = be32(ip + 12), destination = be32(ip + 16);
     // With no address everything sent to this card is taken, as DHCP needs.
-    if (s->address && destination != s->address && !broadcast(s, destination)) {
-        s->count.not_ours++;
-        return;
-    }
-    if (broadcast(s, source) || multicast(source) || (s->address && source == s->address)) {
-        s->count.malformed++;
-        return;
+    // What we sent ourselves is ours; from the wire, no loopback address is.
+    if (!looped) {
+        if (loopback4(source) || loopback4(destination)) {
+            s->count.malformed++;
+            return;
+        }
+        if (s->address && destination != s->address && !broadcast(s, destination)) {
+            s->count.not_ours++;
+            return;
+        }
+        if (broadcast(s, source) || multicast(source) || (s->address && source == s->address)) {
+            s->count.malformed++;
+            return;
+        }
     }
     if (be16(ip + 6) & 0x3fff) { // more fragments, or an offset
         s->count.fragments++;
@@ -393,8 +532,10 @@ static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_
     const uint8_t *payload = ip + header;
     if (ip[9] == INET_PROTO_ICMP)
         icmp_input(s, source, destination, payload, total - header, now);
-    else
-        s->ops.deliver(s->ops.ctx, ip[9], source, destination, payload, total - header);
+    else {
+        const struct inet_addr from = inet_v4(source), to = inet_v4(destination);
+        s->ops.deliver(s->ops.ctx, ip[9], &from, &to, payload, total - header);
+    }
 }
 
 void inet_input(struct inet *s, const uint8_t *frame, size_t length, uint64_t now)
@@ -403,15 +544,21 @@ void inet_input(struct inet *s, const uint8_t *frame, size_t length, uint64_t no
         s->count.malformed++;
         return;
     }
-    if (memcmp(frame, s->mac, INET_MAC) != 0 && memcmp(frame, everyone, INET_MAC) != 0) {
+    if (memcmp(frame, s->mac, INET_MAC) != 0 && memcmp(frame, everyone, INET_MAC) != 0 &&
+        !inet6_wants(s, frame)) {
         s->count.not_ours++;
         return;
     }
     uint16_t type = be16(frame + 12);
-    if (type == ETHER_ARP)
+    // A multicast group of IPv6 carries nothing else.
+    if (type == ETHER_IPV6)
+        inet6_input(s, frame + INET_MAC, frame + ETHER, length - ETHER, now, false);
+    else if (frame[0] == 0x33)
+        s->count.not_ours++;
+    else if (type == ETHER_ARP)
         arp_input(s, frame + ETHER, length - ETHER, now);
     else if (type == ETHER_IPV4)
-        ipv4_input(s, frame + ETHER, length - ETHER, now);
+        ipv4_input(s, frame + ETHER, length - ETHER, now, false);
     else
         s->count.not_ours++;
 }

@@ -12,14 +12,14 @@ static bool matches(const char *pattern, const char *end, const char *s)
 }
 
 // proto!host!port, each part by itself.
-static bool dial_matches(const char *pattern, uint32_t address, uint16_t port)
+static bool dial_matches(const char *pattern, const char *proto, const struct inet_addr *address,
+                         uint16_t port)
 {
-    char host[16], number[8];
-    size_t h = vx_snprintf(host, sizeof host, "%u.%u.%u.%u", address >> 24, address >> 16 & 255,
-                           address >> 8 & 255, address & 255);
+    char host[INET_ADDR_TEXT], number[8];
+    inet_addr_format(host, address);
     size_t n = vx_snprintf(number, sizeof number, "%u", port);
-    host[h] = number[n] = '\0';
-    const char *part[3] = {"tcp", host, number};
+    number[n] = '\0';
+    const char *part[3] = {proto, host, number};
     for (unsigned i = 0; i < 3; i++) {
         const char *end = pattern;
         while (*end && *end != '!')
@@ -32,9 +32,9 @@ static bool dial_matches(const char *pattern, uint32_t address, uint16_t port)
 }
 
 bool inet_scope_permits(inet_scope_word *next, const void *ctx, enum inet_scope what,
-                        uint32_t address, uint16_t port)
+                        const char *proto, const struct inet_addr *address, uint16_t port)
 {
-    static const char *const names[] = {"dial", "listen", "inspect"};
+    static const char *const names[] = {"dial", "listen", "inspect", "admin"};
     size_t at = 0;
     const char *word = next(ctx, &at);
     while (word) {
@@ -50,7 +50,7 @@ bool inet_scope_permits(inet_scope_word *next, const void *ctx, enum inet_scope 
             continue;
         if (!pattern)
             return true;
-        if (what == INET_SCOPE_DIAL && dial_matches(pattern, address, port))
+        if (what == INET_SCOPE_DIAL && dial_matches(pattern, proto, address, port))
             return true;
         if (what == INET_SCOPE_LISTEN) {
             char number[8];

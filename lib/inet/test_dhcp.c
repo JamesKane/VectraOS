@@ -26,13 +26,14 @@ static void on_send(void *ctx, const uint8_t *frame, size_t length)
     memcpy(sent, frame, length);
 }
 
-static void on_deliver(void *ctx, uint8_t p, uint32_t s, uint32_t d, const uint8_t *b, size_t n)
+static void on_deliver(void *ctx, uint8_t p, const struct inet_addr *s, const struct inet_addr *d,
+                       const uint8_t *b, size_t n)
 {
     (void)ctx, (void)p, (void)s, (void)d, (void)b, (void)n;
 }
 
-static void on_failed(void *ctx, uint8_t p, uint32_t d, enum inet_unreachable w, uint16_t mtu,
-                      const uint8_t *h, size_t n)
+static void on_failed(void *ctx, uint8_t p, const struct inet_addr *d, enum inet_unreachable w,
+                      uint16_t mtu, const uint8_t *h, size_t n)
 {
     (void)ctx, (void)p, (void)d, (void)w, (void)mtu, (void)h, (void)n;
 }

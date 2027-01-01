@@ -3,6 +3,7 @@
 // the stack, the conversations and the card.
 #pragma once
 #include <inet/dhcp.h>
+#include <inet/netconf.h>
 #include <inet/scope.h>
 #include <inet/tcp.h>
 #include <nodeserve/nodeserve.h>
@@ -22,9 +23,11 @@ struct net {
     struct inet inet;
     struct tcp tcp;
     struct dhcp dhcp;
-    bool started;    // the stack has a MAC address
-    bool link;       // the card's port is open and its link up
-    bool relinquish; // the address went: connections are to be dropped
+    struct netconf config; // the node file's, and what ctl has changed since
+    uint8_t seed[32];      // for DHCP's ids
+    bool started;          // the stack has a MAC address
+    bool link;             // the card's port is open and its link up
+    bool relinquish;       // the address went: connections are to be dropped
 };
 
 extern struct net net;
@@ -53,6 +56,13 @@ void net_link(const uint8_t mac[INET_MAC], bool up);
 bool conv_setup(struct treenode *root);
 struct tcp_conn *conv_accept(struct tcp_conn *listener);
 void conv_event(struct tcp_conn *c);
-void conv_drop_all(const char *why); // the address is gone
+// An address is gone: every connection, or those on the IPv4 one.
+void conv_drop(const char *why, bool v4_only);
+void conv_udp_input(const struct inet_addr *source, const struct inet_addr *destination,
+                    const struct inet_udp *udp);
+void conv_udp_failed(const struct inet_addr *destination, enum inet_unreachable why,
+                     const uint8_t *head, size_t length);
+// Whether the caller whose request is running has the scope word.
+bool conv_permitted(enum inet_scope what);
 void conv_tick(uint64_t now);
 uint64_t conv_deadline(void);
