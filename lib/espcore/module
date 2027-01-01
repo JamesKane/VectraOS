@@ -1,0 +1,8 @@
+# Everything the running system writes to the boot disk (M05-3), over a disk the
+# caller gives: services/esp over a block session, the tests over a model that
+# loses power.
+name espcore
+kind lib
+targets user
+src open.c io.c update.c files.c loader.c status.c
+deps slot fat32 sha256 rt

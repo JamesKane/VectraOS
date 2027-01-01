@@ -1,0 +1,7 @@
+# Power cuts against lib/espcore (M05-3 §7), on a disk lib/image makes, read through
+# a model that keeps what is flushed apart from what is only written.
+name esp-model
+kind lib
+targets host
+deps espcore fat32 image slot sha256 rt
+test test_esp.c
