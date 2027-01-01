@@ -85,7 +85,8 @@ static void test_query(void)
     CHECK(!strcmp(name, "15.2.0.10.in-addr.arpa"));
     CHECK(inet_addr_parse("2001:db8::1", 11, &x));
     dns_reverse(&x, name);
-    CHECK(strlen(name) == 72 && !memcmp(name, "1.0.0.0.", 8) && strstr(name, "8.b.d.0.1.0.0.2.ip6"));
+    CHECK(strlen(name) == 72 && !memcmp(name, "1.0.0.0.", 8) &&
+          strstr(name, "8.b.d.0.1.0.0.2.ip6"));
 }
 
 static const uint8_t four[4] = {192, 0, 2, 1}, other[4] = {192, 0, 2, 66};
@@ -138,7 +139,8 @@ static void test_reply(void)
     header("a.test", DNS_A, 0, 60, 0);
     for (int i = 0; i < 60; i++)
         record(nullptr, DNS_A, 5, four, 4);
-    CHECK(reply("a.test", DNS_A) == DNS_ANSWER && a.length < DNS_TEXT && a.text[a.length - 1] == '\n');
+    CHECK(reply("a.test", DNS_A) == DNS_ANSWER && a.length < DNS_TEXT &&
+          a.text[a.length - 1] == '\n');
 }
 
 static void test_resolve(void)

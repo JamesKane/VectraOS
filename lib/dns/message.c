@@ -28,9 +28,9 @@ static void put16(uint8_t *p, uint16_t v)
 static const struct {
     const char *name;
     uint16_t type;
-} types[] = {{"ip", DNS_A},   {"ipv6", DNS_AAAA}, {"cname", DNS_CNAME}, {"ns", DNS_NS},
-             {"ptr", DNS_PTR}, {"mx", DNS_MX},     {"txt", DNS_TXT},     {"a", DNS_A},
-             {"aaaa", DNS_AAAA}};
+} types[] = {{"ip", DNS_A},    {"ipv6", DNS_AAAA}, {"cname", DNS_CNAME},
+             {"ns", DNS_NS},   {"ptr", DNS_PTR},   {"mx", DNS_MX},
+             {"txt", DNS_TXT}, {"a", DNS_A},       {"aaaa", DNS_AAAA}};
 
 uint16_t dns_type_of(const char *name)
 {

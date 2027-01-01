@@ -66,8 +66,8 @@ int main(void)
     CHECK(cs_parse("net!example.com!http", 20, &d) && !strcmp(d.host, "example.com"));
     CHECK(cs_parse("tcp!fec0::2!80", 14, &d) && !strcmp(d.host, "fec0::2"));
     CHECK(cs_parse("udp!*!53", 8, &d));
-    static const char *const bad[] = {"", "tcp", "tcp!a", "tcp!!1", "tcp!a!", "il!a!1",
-                                      "tcp!a!1!2", "tcp!a b!1", "tcp!a\n!1"};
+    static const char *const bad[] = {"",       "tcp",       "tcp!a",     "tcp!!1",   "tcp!a!",
+                                      "il!a!1", "tcp!a!1!2", "tcp!a b!1", "tcp!a\n!1"};
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++)
         CHECK(!cs_parse(bad[i], strlen(bad[i]), &d));
 

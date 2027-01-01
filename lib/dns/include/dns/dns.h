@@ -11,10 +11,10 @@
 #include <inet/addr.h>
 
 #define DNS_PORT 53
-#define DNS_NAME 254   // text, with its NUL; no trailing dot
-#define DNS_EDNS 1232  // what we say we take over UDP
-#define DNS_QUERY 512  // room a query needs
-#define DNS_TEXT 480   // of an answer's lines
+#define DNS_NAME 254  // text, with its NUL; no trailing dot
+#define DNS_EDNS 1232 // what we say we take over UDP
+#define DNS_QUERY 512 // room a query needs
+#define DNS_TEXT 480  // of an answer's lines
 #define DNS_SERVERS 4
 #define DNS_CACHE 512
 #define DNS_TTL_MOST 86400u // a day: nothing is kept longer
