@@ -891,22 +891,29 @@ static int spent(void)
     EXPECT(in.token.value);
     EXPECT_STATUS(VX_BUDGET, vx_call_result(pending, f));
     EXPECT_STATUS(VX_BUDGET, vx_waitset_wait(set, f, 1, 1, 0, nullptr));
-    // A registration is smaller than any object: what is left goes to them. If
-    // they all fit, a refused fill's memory came back after exhaust() had
-    // stopped looking: its queue is one core's, behind whatever else is on it,
-    // and no wait here can see it. Spend what came back and go again.
-    enum vx_status watch = VX_OK;
+    // A registration is smaller than any object: what is left goes to them,
+    // and then one more is refused. A refused fill's memory can come back after
+    // exhaust() has stopped looking (its queue is one core's, behind whatever
+    // else is on it, and no wait here can see it), so a round that finds room
+    // spends it and goes again.
+    enum vx_status watch = VX_OK, other = VX_OK;
     for (unsigned round = 0;; round++) {
         for (unsigned i = 0; i < SOURCES_PER_SET && watch == VX_OK; i++)
             watch = vx_waitset_watch(filled, watched[i], 1, i, 0);
-        if (watch != VX_OK || round == 16)
+        if (watch != VX_OK) {
+            other = vx_waitset_watch(set, signal, 1, 1, 0);
+            if (other == VX_OK)
+                EXPECT_STATUS(VX_OK, vx_waitset_watch(set, signal, 0, 1, 0));
+        }
+        if ((watch != VX_OK && other != VX_OK) || round == 16)
             break;
         for (unsigned i = 0; i < SOURCES_PER_SET; i++)
             EXPECT_STATUS(VX_OK, vx_waitset_watch(filled, watched[i], 0, i, 0));
+        watch = VX_OK;
         exhaust(e, signal);
     }
     EXPECT_STATUS(VX_BUDGET, watch);
-    EXPECT_STATUS(VX_BUDGET, vx_waitset_watch(set, signal, 1, 1, 0));
+    EXPECT_STATUS(VX_BUDGET, other);
     EXPECT_STATUS(VX_BUDGET, vx_domain_watch(domain, e, 1));
     EXPECT_STATUS(VX_BUDGET, vx_pressure_bind((struct handle){}, signal, 1, 0));
     EXPECT_STATUS(VX_BUDGET, vx_addr_wait(f, 0, 1, 0, 0));
