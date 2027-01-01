@@ -87,14 +87,14 @@ static void make_disk(void)
                                      .size = sizeof old_loader,
                                      .capacity = 4096,
                                      .together = true};
-    files[n++] = (struct image_file){
-        .path = "EFI/vectra/LOADER.OLD", .capacity = 4096, .together = true};
-    files[n++] = (struct image_file){
-        .path = "EFI/vectra/LOADER.NEW", .capacity = 4096, .together = true};
+    files[n++] =
+        (struct image_file){.path = "EFI/vectra/LOADER.OLD", .capacity = 4096, .together = true};
+    files[n++] =
+        (struct image_file){.path = "EFI/vectra/LOADER.NEW", .capacity = 4096, .together = true};
     static const char *const pairs[12] = {
-        "vectra/node/key.0",     "vectra/node/key.1",     "vectra/node/trust.0",
-        "vectra/node/trust.1",   "vectra/node/net.0",     "vectra/node/net.1",
-        "vectra/store/grants.0", "vectra/store/grants.1", "vectra/store/lock.0",
+        "vectra/node/key.0",     "vectra/node/key.1",       "vectra/node/trust.0",
+        "vectra/node/trust.1",   "vectra/node/net.0",       "vectra/node/net.1",
+        "vectra/store/grants.0", "vectra/store/grants.1",   "vectra/store/lock.0",
         "vectra/store/lock.1",   "vectra/store/installs.0", "vectra/store/installs.1",
     };
     for (unsigned i = 0; i < 12; i++)
@@ -844,7 +844,7 @@ int main(void)
     test_loader();
     test_restarts();
     trace_clear(&trace);
-    printf("esp model: %lu states after power cuts\n", cases_tried);
+    printf("esp model: %llu states after power cuts\n", cases_tried);
     free(base);
     return TEST_RESULT();
 }

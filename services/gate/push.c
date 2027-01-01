@@ -262,8 +262,7 @@ static void done(struct rpc *r, int32_t result, const struct node_batch_reply *r
     }
     enum gp_status status;
     const char *why = why_of(result, &status);
-    conn_answer(c, status,
-                result == NODE_ERROR_INVALID ? "nothing pushed to warm boot into" : why);
+    conn_answer(c, status, result == NODE_ERROR_INVALID ? "nothing pushed to warm boot into" : why);
 }
 
 // ---- the request ----

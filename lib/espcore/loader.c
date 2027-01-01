@@ -77,8 +77,7 @@ enum esp_error esp_loader_swap(struct esp *e)
     uint64_t block = boot->dir_block;
     // The block lies in the ESP: the map was read from it.
     if (block < e->place.first || block - e->place.first >= e->place.blocks ||
-        !e->disk.read(e->disk.ctx, block, 1, e->io) ||
-        !fat32_rotate(e->io, bs, boot, old, new_))
+        !e->disk.read(e->disk.ctx, block, 1, e->io) || !fat32_rotate(e->io, bs, boot, old, new_))
         return failed(e, ESP_IO_ERROR);
     // Step 4. From the write on, the map no longer says which chain is the
     // loader's until it is read again: a failure leaves nothing to be written.

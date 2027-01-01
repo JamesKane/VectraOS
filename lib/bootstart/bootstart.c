@@ -11,8 +11,7 @@
 
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
                                   struct handle *node_files, struct handle boot_facts,
-                                  struct handle panic_record,
-                                  uint64_t *code, const char **why)
+                                  struct handle panic_record, uint64_t *code, const char **why)
 {
     *code = 1;
     *why = "the boot image";
@@ -39,10 +38,10 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
                                                    VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
     }
     if (boot_facts.value) {
-        grants[granted++] = (struct vx_grant_spec){VX_START_BOOT_FACTS, boot_facts,
-                                                   // GRANT: the ESP service is told too.
-                                                   VX_R_GRANT | VX_R_INSPECT |
-                                                       VX_R_MEMORY_MAP_READ};
+        grants[granted++] =
+            (struct vx_grant_spec){VX_START_BOOT_FACTS, boot_facts,
+                                   // GRANT: the ESP service is told too.
+                                   VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
     }
     if (panic_record.value) {
         grants[granted++] = (struct vx_grant_spec){VX_START_PANIC_RECORD, panic_record,

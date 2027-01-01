@@ -124,8 +124,8 @@ static bool has_address(void)
 static void tell_listening(void)
 {
     struct link *l = &links[LINK_LAUNCHER];
-    if (listens.told || listens.rpc.busy || !gate.listening || !l->up ||
-        !has_address() || !(listens.fid = fid_new(l)))
+    if (listens.told || listens.rpc.busy || !gate.listening || !l->up || !has_address() ||
+        !(listens.fid = fid_new(l)))
         return;
     struct node_builder *b = rpc_build();
     node_build_walk(b, 0, listens.fid, "op");

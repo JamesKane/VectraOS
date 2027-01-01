@@ -552,8 +552,7 @@ static void add_stamp(struct bootimg_file *files, size_t *count, const struct sl
     if (*count > TESTS_MAX)
         die("too many files for the boot image");
     char *text = fmt("%016llx", (unsigned long long)v);
-    files[(*count)++] =
-        (struct bootimg_file){STAMP_FILE, (const uint8_t *)text, strlen(text)};
+    files[(*count)++] = (struct bootimg_file){STAMP_FILE, (const uint8_t *)text, strlen(text)};
 }
 
 static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
@@ -621,8 +620,8 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
     // Tells one system from another for `status` and `commit` (M05-1 §3): over
     // all that boots. A file of the image, so a warm boot carries its own.
     if (sc && sc->mark) {
-        programs[count] = (struct bootimg_file){"etc/mark", (const uint8_t *)sc->mark,
-                                                strlen(sc->mark)};
+        programs[count] =
+            (struct bootimg_file){"etc/mark", (const uint8_t *)sc->mark, strlen(sc->mark)};
         count++;
     }
     add_stamp(programs, &count, out, line);
@@ -946,8 +945,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                                   "-net",     "none", "-m",      "512",   "-drive"};
     push(&a, qemu);
     // A reset ends the run, except where the next boot is what is looked at.
-    if (!(sc && sc->update) &&
-        (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
+    if (!(sc && sc->update) && (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
         push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
@@ -1044,9 +1042,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         if (host) {
             int status;
             if (waitpid(host, &status, WNOHANG) == host) {
-                peer_failure = WIFEXITED(status) && !WEXITSTATUS(status)
-                                   ? nullptr
-                                   : "the host's side failed";
+                peer_failure =
+                    WIFEXITED(status) && !WEXITSTATUS(status) ? nullptr : "the host's side failed";
                 host = 0;
                 break;
             }
@@ -1076,8 +1073,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             if (host < 0)
                 die("cannot fork");
             if (!host) {
-                const char *failure = update_peer(c, arch, gated, sc->update == 2, update_dir,
-                                                  update_stamp);
+                const char *failure =
+                    update_peer(c, arch, gated, sc->update == 2, update_dir, update_stamp);
                 if (failure)
                     fprintf(stderr, "vx: update: %s\n", failure);
                 fflush(stderr);
@@ -1256,9 +1253,8 @@ static const char *wrote_within(struct config *c, const char *arch)
             SLOT_GPT_FOUND)
         return "no record partition in the image";
     static const char *const paths[] = {
-        "vectra/b/boot.efi",     "vectra/b/kernel.elf",  "vectra/b/bootfs.img",
-        "vectra/b/cmdline",      "vectra/b/manifest",    "vectra/node/trust.0",
-        "vectra/node/trust.1",
+        "vectra/b/boot.efi", "vectra/b/kernel.elf", "vectra/b/bootfs.img", "vectra/b/cmdline",
+        "vectra/b/manifest", "vectra/node/trust.0", "vectra/node/trust.1",
     };
     enum { PATHS = sizeof paths / sizeof *paths };
     static struct fat32_want want[PATHS];

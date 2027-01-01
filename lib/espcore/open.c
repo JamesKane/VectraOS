@@ -76,17 +76,17 @@ static const struct fat32_want *wanted(bool arm64)
 {
     static struct fat32_want want[ESP_FILES];
     static const char *const fixed[ESP_PAIR_FILES] = {
-        "vectra/a/boot.efi",      "vectra/a/kernel.elf",    "vectra/a/bootfs.img",
-        "vectra/a/cmdline",       "vectra/a/manifest",      "vectra/b/boot.efi",
-        "vectra/b/kernel.elf",    "vectra/b/bootfs.img",    "vectra/b/cmdline",
-        "vectra/b/manifest",      "EFI/vectra/BOOTX64.EFI", "EFI/vectra/LOADER.OLD",
+        "vectra/a/boot.efi",     "vectra/a/kernel.elf",    "vectra/a/bootfs.img",
+        "vectra/a/cmdline",      "vectra/a/manifest",      "vectra/b/boot.efi",
+        "vectra/b/kernel.elf",   "vectra/b/bootfs.img",    "vectra/b/cmdline",
+        "vectra/b/manifest",     "EFI/vectra/BOOTX64.EFI", "EFI/vectra/LOADER.OLD",
         "EFI/vectra/LOADER.NEW",
     };
     static const char *const pairs[2 * ESP_PAIRS] = {
-        "vectra/node/key.0",      "vectra/node/key.1",      "vectra/node/trust.0",
-        "vectra/node/trust.1",    "vectra/node/net.0",      "vectra/node/net.1",
-        "vectra/store/grants.0",  "vectra/store/grants.1",  "vectra/store/lock.0",
-        "vectra/store/lock.1",    "vectra/store/installs.0", "vectra/store/installs.1",
+        "vectra/node/key.0",     "vectra/node/key.1",       "vectra/node/trust.0",
+        "vectra/node/trust.1",   "vectra/node/net.0",       "vectra/node/net.1",
+        "vectra/store/grants.0", "vectra/store/grants.1",   "vectra/store/lock.0",
+        "vectra/store/lock.1",   "vectra/store/installs.0", "vectra/store/installs.1",
     };
     for (unsigned i = 0; i < ESP_PAIR_FILES; i++)
         want[i].path = fixed[i];

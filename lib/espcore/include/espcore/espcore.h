@@ -9,9 +9,9 @@
 #include <fat32/fat32.h>
 #include <slot/slot.h>
 
-#define ESP_IO (64u * 1024)     // of one read or write of the disk, at most
-#define ESP_PAIR_MAX ESP_IO     // of one copy of a node or store file
-#define ESP_UPLOAD_MAX 4        // files in one update
+#define ESP_IO (64u * 1024) // of one read or write of the disk, at most
+#define ESP_PAIR_MAX ESP_IO // of one copy of a node or store file
+#define ESP_UPLOAD_MAX 4    // files in one update
 #define ESP_NAME_MAX 16
 #define ESP_PROBE_BYTES (SLOT_GPT_TABLE_MAX + FAT32_BLOCK_MAX)
 
@@ -94,7 +94,7 @@ struct esp_pair {
 
 enum esp_upload_kind : uint8_t {
     ESP_IDLE,
-    ESP_UPDATE, // of a slot
+    ESP_UPDATE,  // of a slot
     ESP_LOADING, // update-loader
 };
 

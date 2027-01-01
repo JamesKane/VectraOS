@@ -10,7 +10,7 @@
 
 // True if the operation is one of these, and is now being seen to.
 bool update_request(struct conn *c, enum gc_op op, const struct gw_request *r);
-void update_status(struct conn *c); // ends in conn_status
+void update_status(struct conn *c);        // ends in conn_status
 void update_trust_written(struct conn *c); // answers, and ends gate.alone
 // A data record from the host, or its end. False: none was expected.
 bool update_data(struct conn *c, const uint8_t *data, size_t n, bool end);

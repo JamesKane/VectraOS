@@ -67,8 +67,8 @@ struct trace {
 struct disk {
     struct overlay cache;
     struct trace *trace;
-    unsigned dies_after;  // ops that succeed; the rest fail
-    unsigned fail_flush;  // flush number that fails once, from 1
+    unsigned dies_after; // ops that succeed; the rest fail
+    unsigned fail_flush; // flush number that fails once, from 1
     unsigned flushes, done;
 };
 
@@ -173,7 +173,7 @@ static void unflushed_add(struct unflushed *u, uint64_t block, const uint8_t *da
     u->e[u->count++].latest = data;
 }
 
-static unsigned long cases_tried;
+static unsigned long long cases_tried;
 
 // One state: choice[i] is 0 for the flushed value, 1 for the written, 2 for
 // junk.

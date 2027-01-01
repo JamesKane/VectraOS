@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// The operations that go on to the launcher (M05-2): push, run and warmboot. push.c does them; conn.c keeps the connection.
+// The operations that go on to the launcher (M05-2): push, run and warmboot. push.c does them;
+// conn.c keeps the connection.
 #pragma once
 #include "gate.h"
 

@@ -259,8 +259,8 @@ static void recorded(const struct call *c)
     if (ok && (op == OP_ROLLBACK || op == OP_REBOOT))
         reboot_soon();
     char line[96];
-    size_t length = vx_snprintf(line, sizeof line, "%s%s", ok ? "" : "esp: ",
-                                n ? said : "no answer");
+    size_t length =
+        vx_snprintf(line, sizeof line, "%s%s", ok ? "" : "esp: ", n ? said : "no answer");
     line[length < sizeof line ? length : sizeof line - 1] = '\0';
     finish(line);
 }
@@ -419,9 +419,9 @@ void update_done(void)
     } else if (what == RECORD) {
         recorded(c);
     } else if (what == TRUST && !u.trust_due) {
-        stored(!c->result                        ? "persisted"
+        stored(!c->result                       ? "persisted"
                : c->result == NODE_ERROR_DENIED ? "memory: esp refused it"
-                                                 : "memory: the write failed");
+                                                : "memory: the write failed");
     }
     feed();
 }
@@ -486,12 +486,12 @@ static void boot_text(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
     const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
-    nodetree_printf(out,
-                    "slot=%c\ntrial=%u\nwarm=%u\nconfirmed=%u\ndeadline=%llu\nmode=%s\nbuild=%s\nabi=%016llx\n",
-                    u.facts.slot == 1 ? 'b' : 'a', u.facts.trial, u.facts.warm_boots,
-                    unconfirmed_boot() ? 0u : 1u,
-                    (unsigned long long)launcher_deadline_left(), u.mode, u.build,
-                    (unsigned long long)support->abi_stamp);
+    nodetree_printf(
+        out,
+        "slot=%c\ntrial=%u\nwarm=%u\nconfirmed=%u\ndeadline=%llu\nmode=%s\nbuild=%s\nabi=%016llx\n",
+        u.facts.slot == 1 ? 'b' : 'a', u.facts.trial, u.facts.warm_boots,
+        unconfirmed_boot() ? 0u : 1u, (unsigned long long)launcher_deadline_left(), u.mode, u.build,
+        (unsigned long long)support->abi_stamp);
 }
 
 static void panic_file(void *ctx, struct nodetree_text *out)
@@ -528,8 +528,8 @@ static void read_startup(void)
         vx_map(vx_self(), record, 0, info.a * PAGE, 0, VX_MAP_READ, &at) == VX_OK) {
         u.panic = vx_alloc(PANIC_TEXT_MAX);
         if (u.panic)
-            u.panic_n = panic_text((const uint8_t *)(uintptr_t)at, info.a * PAGE, u.panic,
-                                   PANIC_TEXT_MAX);
+            u.panic_n =
+                panic_text((const uint8_t *)(uintptr_t)at, info.a * PAGE, u.panic, PANIC_TEXT_MAX);
         (void)vx_unmap(vx_self(), at, info.a * PAGE);
     }
 }

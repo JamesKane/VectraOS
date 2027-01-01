@@ -204,10 +204,10 @@ void conn_status(struct conn *c, const char *boot, size_t boot_n, const char *es
 #else
     const char *arch = "amd64";
 #endif
-    size_t n = vx_snprintf(text, sizeof text,
-                           "%.*sarch=%s\ntrust=%u\nconnections=%u\n%.*snet: %s%s", (int)boot_n,
-                           boot, arch, gate.trust.count, conns_count(), (int)esp_n, esp,
-                           gate.net_status, gate.services);
+    size_t n =
+        vx_snprintf(text, sizeof text, "%.*sarch=%s\ntrust=%u\nconnections=%u\n%.*snet: %s%s",
+                    (int)boot_n, boot, arch, gate.trust.count, conns_count(), (int)esp_n, esp,
+                    gate.net_status, gate.services);
     n = n < sizeof text ? n : sizeof text - 1;
     if (!reply_with(c, GP_OK, "") || !record(c, GW_DATA, text, n) || !record(c, GW_END, nullptr, 0))
         return;

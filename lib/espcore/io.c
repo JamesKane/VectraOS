@@ -198,8 +198,7 @@ bool esp_size_hash(struct esp_word w, uint64_t *size, uint8_t sha256[32])
     size_t colon = 0;
     while (colon < w.n && w.at[colon] != ':')
         colon++;
-    if (colon == w.n || w.n - colon - 1 != 64 ||
-        !esp_number((struct esp_word){w.at, colon}, size))
+    if (colon == w.n || w.n - colon - 1 != 64 || !esp_number((struct esp_word){w.at, colon}, size))
         return false;
     const char *hex = w.at + colon + 1;
     for (int i = 0; i < 32; i++) {

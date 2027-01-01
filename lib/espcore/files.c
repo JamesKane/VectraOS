@@ -33,8 +33,8 @@ enum esp_error esp_pair_write(struct esp *e, unsigned p, const uint8_t *body, si
         return ESP_UNCONFIRMED;
     struct esp_pair *pair = &e->pair[p];
     unsigned file = ESP_PAIR_FILES + 2 * p + pair->target;
-    size_t used = slot_envelope_encode(pair->next_seq, body, n, e->copy[1],
-                                       e->map.file[file].capacity);
+    size_t used =
+        slot_envelope_encode(pair->next_seq, body, n, e->copy[1], e->map.file[file].capacity);
     if (!used)
         return ESP_NO_ROOM;
     uint32_t bs = e->disk.block_size, blocks = (uint32_t)((used + bs - 1) / bs);

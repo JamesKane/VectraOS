@@ -27,8 +27,10 @@ size_t esp_status(struct esp *e, char *out, size_t cap)
 {
     struct text t = {out, 0, cap};
     line(&t, "running=%c trial=%u warm=%u confirmed=%u\n",
-         e->boot.slot == SLOT_A ? 'a' : e->boot.slot == SLOT_B ? 'b' : '?', e->boot.trial ? 1u : 0u,
-         e->boot.warm_boots, esp_confirmed(e) ? 1u : 0u);
+         e->boot.slot == SLOT_A   ? 'a'
+         : e->boot.slot == SLOT_B ? 'b'
+                                  : '?',
+         e->boot.trial ? 1u : 0u, e->boot.warm_boots, esp_confirmed(e) ? 1u : 0u);
     if (e->have_record) {
         const struct slot_record *r = &e->record;
         line(&t, "record seq=%llu active=%c good=%c state=%s tries=%u spare=%u mode=%s\n",
@@ -46,9 +48,8 @@ size_t esp_status(struct esp *e, char *out, size_t cap)
         if (!e->map.file[file].present)
             continue;
         uint32_t blocks = esp_blocks(e, file) < most ? esp_blocks(e, file) : most;
-        size_t n = (size_t)blocks * bs < e->map.file[file].capacity
-                       ? (size_t)blocks * bs
-                       : e->map.file[file].capacity;
+        size_t n = (size_t)blocks * bs < e->map.file[file].capacity ? (size_t)blocks * bs
+                                                                    : e->map.file[file].capacity;
         static struct manifest m;
         static uint8_t bytes[2 * FAT32_BLOCK_MAX];
         static_assert(MANIFEST_SIZE_MAX + FAT32_BLOCK_MAX <= sizeof bytes);

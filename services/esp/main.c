@@ -31,7 +31,8 @@ static struct {
     struct control *owner;
     char result[16]; // of the last command on ctl
 
-    struct esp_boot boot;    bool open; // the disk has been found
+    struct esp_boot boot;
+    bool open; // the disk has been found
 } s;
 
 uint64_t esp_now(void)
@@ -226,8 +227,8 @@ static enum node_error control_write(void *ctx, void *open, uint64_t offset, con
     if (s.owner == c && s.esp.upload == ESP_IDLE)
         s.owner = nullptr;
     c->result = e;
-    vx_print("esp: %s %.*s: %s", c->loader ? "loader" : "update",
-             (int)(n < 5 ? n : 5), text, esp_error_name(e));
+    vx_print("esp: %s %.*s: %s", c->loader ? "loader" : "update", (int)(n < 5 ? n : 5), text,
+             esp_error_name(e));
     if (e != ESP_OK)
         return error_of(e);
     *count = size;
@@ -322,7 +323,8 @@ static bool make_tree(void)
     struct treenode *root = nodetree_root(s.tree);
     struct treenode *slot = nodetree_add_dir(root, "slot"),
                     *loader = nodetree_add_dir(root, "loader"),
-                    *node = nodetree_add_dir(root, "node"), *store = nodetree_add_dir(root, "store");
+                    *node = nodetree_add_dir(root, "node"),
+                    *store = nodetree_add_dir(root, "store");
     struct treenode *fresh = slot ? nodetree_add_dir(slot, "new") : nullptr;
     if (!fresh || !loader || !node || !store ||
         !nodetree_add_text(root, "status", status_text, nullptr, nullptr) ||
@@ -355,13 +357,14 @@ static bool read_facts(struct esp_boot *boot)
         return false;
     memcpy(&f, (const void *)(uintptr_t)at, sizeof f);
     (void)vx_unmap(vx_self(), at, VX_PAGE_SIZE);
-    *boot = (struct esp_boot){.slot = f.slot == 0   ? SLOT_A
-                                      : f.slot == 1 ? SLOT_B
-                                                    : (enum slot_id)2,
-                              .trial = f.trial != 0,
-                              .warm_boots = f.warm_boots,
+    *boot = (struct esp_boot){
+        .slot = f.slot == 0   ? SLOT_A
+                : f.slot == 1 ? SLOT_B
+                              : (enum slot_id)2,
+        .trial = f.trial != 0,
+        .warm_boots = f.warm_boots,
 #if defined(__aarch64__)
-                              .arm64 = true,
+        .arm64 = true,
 #endif
     };
     memcpy(boot->partition, f.boot_partition, 16);
@@ -394,8 +397,7 @@ int vx_main(void)
     if (!read_facts(&s.boot))
         vx_exits(1, "esp: no boot facts");
     s.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
-    if (!s.tree || !make_tree() ||
-        dispatch_init(&s.loop, &(struct dispatch_config){}) != VX_OK ||
+    if (!s.tree || !make_tree() || dispatch_init(&s.loop, &(struct dispatch_config){}) != VX_OK ||
         !(s.ns = ns_from_startup()))
         vx_exits(2, "esp: cannot set up");
     // Until it is found: nothing is read or written.

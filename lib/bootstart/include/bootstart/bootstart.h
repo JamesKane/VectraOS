@@ -11,5 +11,4 @@
 // 0. VX_UNSUPPORTED: the boot image has no launcher.
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
                                   struct handle *node_files, struct handle boot_facts,
-                                  struct handle panic_record,
-                                  uint64_t *code, const char **why);
+                                  struct handle panic_record, uint64_t *code, const char **why);

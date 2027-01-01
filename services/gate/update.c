@@ -340,8 +340,7 @@ static void staged(struct rpc *r, int32_t result, const struct node_batch_reply 
         upload_failed();
         return;
     }
-    upload_answer(GP_OK, up.loader ? "ok: the loader is replaced"
-                                   : "ok: staged; reboot to try it");
+    upload_answer(GP_OK, up.loader ? "ok: the loader is replaced" : "ok: staged; reboot to try it");
 }
 
 static void wrote_piece(struct rpc *r, int32_t result, const struct node_batch_reply *reply)

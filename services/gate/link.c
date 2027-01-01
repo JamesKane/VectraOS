@@ -13,7 +13,7 @@
 struct link links[LINKS] = {
     [LINK_NET] = {.mount = "/net"},     [LINK_FACTOTUM] = {.mount = "/svc/factotum"},
     [LINK_LOG] = {.mount = "/svc/log"}, [LINK_LAUNCHER] = {.mount = "/svc/launcher"},
-    [LINK_NODE] = {.mount = "/node"},       [LINK_ESP] = {.mount = "/svc/esp"},
+    [LINK_NODE] = {.mount = "/node"},   [LINK_ESP] = {.mount = "/svc/esp"},
 };
 
 static struct node_builder builder;
