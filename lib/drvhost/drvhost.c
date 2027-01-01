@@ -78,6 +78,12 @@ static void asked(void *ctx, uint64_t bits)
     }
 #endif
     // A driver that says nothing is taken to be running (§3.7).
+#if VX_DEBUG
+    static bool refusing;
+    refusing = refusing || bits & DRV_REFUSE;
+    if (refusing)
+        bits &= ~DRV_QUIESCE;
+#endif
     if (bits & DRV_QUIESCE && host.driver->quiesce && host.driver->quiesce())
         (void)vx_signal_raise(host.drv.ready, DRV_STOPPED);
     if (bits & DRV_PING)
@@ -125,8 +131,8 @@ struct dispatcher *drv_begin(const struct driver *driver)
     if (dispatch_server(&host.loop, &driver->port->carriage) < 0 ||
         dispatch_add(&host.loop, host.drv.line, 1, interrupted, nullptr) < 0 ||
         dispatch_signal(&host.loop, host.drv.ping,
-                        DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL | DRV_STRAY, asked,
-                        nullptr) < 0)
+                        DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL | DRV_STRAY | DRV_REFUSE,
+                        asked, nullptr) < 0)
         cannot("cannot serve its class", 1);
     // A DMA the unit stops may have no interrupt after it: it is told too.
     struct handle fault = {};

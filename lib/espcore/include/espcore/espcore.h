@@ -128,6 +128,10 @@ struct esp {
     unsigned files;
     struct esp_upload_file file[ESP_UPLOAD_MAX];
 
+    // A test's: called after each step of an update is done (M05-3 §4.1), so
+    // that power can be cut there. Null otherwise.
+    void (*step)(const struct esp *e, unsigned step);
+
     struct fat32_scratch scratch;
     alignas(16) uint8_t io[ESP_IO];
     alignas(16) uint8_t copy[2][ESP_PAIR_MAX];

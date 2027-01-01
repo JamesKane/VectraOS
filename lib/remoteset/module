@@ -1,0 +1,7 @@
+# The remote set as one checked list (platform §7.1; remote-loop R3, R4). No I/O.
+name remoteset
+kind lib
+targets user
+src remoteset.c
+deps rt bootimg
+test test_remoteset.c

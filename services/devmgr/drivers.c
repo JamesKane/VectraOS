@@ -51,6 +51,7 @@ static struct {
     struct ns *ns;
     struct vx_images images;
     struct nodetree *tree;
+    bool stopped; // ordered shutdown has begun (§4.5): nothing is bound again
 } drivers;
 
 // ---- the tree (§3.8) ----
@@ -472,6 +473,8 @@ static void drain(void)
         struct bound *b = a.unit >= 0 ? &drivers.bound[a.unit] : nullptr;
         switch (a.kind) {
         case SUPER_ACT_START: {
+            if (drivers.stopped)
+                break;
             enum vx_status status = devrec_start(&b->instance);
             if (status != VX_OK)
                 vx_print("devmgr: %s does not start: %d", b->record->name, status);
@@ -565,7 +568,7 @@ static struct bound *named(const char *name)
 bool drivers_restart(const char *name)
 {
     struct bound *b = named(name);
-    if (!b)
+    if (!b || drivers.stopped)
         return false;
     if (b->ready && !b->stopping.armed) {
         dispatch_timer_arm(drivers.loop, &b->stopping, devmgr_now() + STOP_NS, 0, stop_overdue);
@@ -584,6 +587,7 @@ bool drivers_restart(const char *name)
 void drivers_shutdown(void)
 {
     uint64_t until = devmgr_now() + STOP_NS;
+    drivers.stopped = true; // nothing is bound or started again
     for (unsigned i = 0; i < drivers.count; i++) {
         struct bound *b = &drivers.bound[i];
         dispatch_timer_cancel(drivers.loop, &b->beat);

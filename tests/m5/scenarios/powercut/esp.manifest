@@ -1,0 +1,13 @@
+# The ESP service (M05-3): what the running system writes to the boot disk. Not
+# of the remote set: a session holds without it (platform §7.1).
+service esp
+program esp
+describe the boot disk: update, trial, commit and the node files
+export per-client
+restart always
+mount /dev devmgr/dev optional
+# BootInfo's facts: which slot firmware booted, and from which partition.
+resource bootdata
+# A test's: the update that says tries=N stops after step N, where the
+# harness cuts the power (M05-3 §4.1; tools/vx/gatetest.c).
+arg cut

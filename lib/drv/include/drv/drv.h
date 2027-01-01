@@ -29,9 +29,10 @@ void drv_sleep_us(uint32_t us);
 // Bits of the ping signal.
 #define DRV_PING UINT64_C(1)
 #define DRV_QUIESCE UINT64_C(2)
-#define DRV_HANG UINT64_C(4)   // a debug build falls silent, to be ended for it
-#define DRV_STALL UINT64_C(8)  // a debug build loses completions, to be reset for it
-#define DRV_STRAY UINT64_C(16) // a debug build aims its next DMA where it may not
+#define DRV_HANG UINT64_C(4)    // a debug build falls silent, to be ended for it
+#define DRV_STALL UINT64_C(8)   // a debug build loses completions, to be reset for it
+#define DRV_STRAY UINT64_C(16)  // a debug build aims its next DMA where it may not
+#define DRV_REFUSE UINT64_C(32) // a debug build answers no quiesce from here on
 
 struct drv_piece {
     uint8_t bar;

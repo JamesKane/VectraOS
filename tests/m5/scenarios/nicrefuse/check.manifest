@@ -1,0 +1,8 @@
+# A NIC driver that answers no quiesce (remote-loop §8, R8), at the warm boot the
+# host then asks for (tools/vx/gatetest.c).
+service check
+program faultcheck
+arg refuse
+use log
+use devmgr
+grant devmgr ctl

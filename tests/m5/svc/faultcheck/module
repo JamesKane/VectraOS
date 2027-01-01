@@ -1,0 +1,4 @@
+# The node's side of the fault scenarios (remote-loop §8).
+name faultcheck
+src faultcheck.c
+deps ns node session wire queue ring urt sys abi elf rt

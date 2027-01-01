@@ -371,6 +371,24 @@ static bool read_facts(struct esp_boot *boot)
     return true;
 }
 
+#if VX_DEBUG
+// With the argument "cut", which only a test's manifest gives: the update that
+// says tries=N stops for good when step N of it is done, and says so, for the
+// power to be cut there (M05-3 §4.1; tools/vx/gatetest.c).
+static bool cutting;
+
+static void cut(const struct esp *e, unsigned step)
+{
+    if (e->upload > ESP_UPDATE || step != e->tries)
+        return;
+    vx_print("esp: test: cut here, after step %u", step);
+    struct handle never = {};
+    uint64_t bits;
+    if (vx_signal_create(&never) == VX_OK)
+        (void)vx_signal_wait(never, 1, UINT64_MAX, 0, &bits);
+}
+#endif
+
 // Looks for the disk, outside any handler, and opens it once found. Until then
 // every caller is answered, with "read-only: looking", and the launcher's grant
 // lines are taken: nothing waits for a driver that is not up yet.
@@ -385,6 +403,9 @@ static void find(void)
     vx_print("esp: found");
     s.open = true;
     esp_open(&s.esp, &disk, &s.boot, &place);
+#if VX_DEBUG
+    s.esp.step = cutting ? cut : nullptr;
+#endif
     vx_print("esp: slot %c%s%s", s.boot.slot == SLOT_B ? 'b' : 'a',
              s.esp.read_only ? ", read-only: " : "", s.esp.read_only ? s.esp.read_only : "");
 }
@@ -410,6 +431,12 @@ int vx_main(void)
                                                              .dispatcher = &s.loop}) != VX_OK)
         vx_exits(2, "esp: cannot serve");
     for (unsigned i = 1; vx_arg(i); i++) {
+#if VX_DEBUG
+        if (!strcmp(vx_arg(i), "cut")) {
+            cutting = true;
+            continue;
+        }
+#endif
         if (nodeserve_command(&s.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("esp: refused '%s'", vx_arg(i));
     }
