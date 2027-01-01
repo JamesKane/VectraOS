@@ -52,6 +52,13 @@ static void nap(uint64_t ms)
     vx_close(&never);
 }
 
+// For what ends this program from outside, or for the runner's limit.
+static void stay(void)
+{
+    for (;;)
+        nap(60000);
+}
+
 static const char *status(void)
 {
     static char text[256];
@@ -158,8 +165,7 @@ static int first(const char *what)
         return 1;
     EXPECT(machine("warmboot") == 0);
     verdict("accepted");
-    nap(60000); // stopped with everything else, long before this
-    vx_print("vx-check: m5.warm.went fail");
+    stay(); // stopped with everything else
     return 1;
 }
 
@@ -189,7 +195,9 @@ static int second(const char *what)
     }
     // The devices were left so that drivers can take them again.
     int32_t disk = NODE_ERROR_NOT_FOUND, net = NODE_ERROR_NOT_FOUND;
-    for (unsigned tries = 0; tries < 500 && (disk || net); tries++, nap(20)) {
+    for (unsigned turns = 1; disk || net; turns++, nap(20)) {
+        if (turns % 500 == 0)
+            vx_print("warmtest: still waiting for the disk's driver and the card's");
         // The second disk: the first is the firmware's, which no driver takes.
         disk = ns_stat(ns, "/svc/devmgr/dev/block/block1", &s);
         net = ns_stat(ns, "/svc/devmgr/dev/net/net0", &s);
@@ -214,14 +222,13 @@ static int second(const char *what)
     if (!strncmp(what, "commit-panic", 13)) {
         EXPECT(machine("confirm") == 0);
         verdict("committed");
-        nap(100);                    // the console
         vx_print("test: panic.now"); // the command line makes the kernel panic here
-        nap(60000);
+        stay();
     }
     if (!strncmp(what, "deadline", 9)) {
         EXPECT(machine("deadline 3") == 0);
         verdict("deadline-set");
-        nap(60000);
+        stay();
     }
     vx_print("vx-check: m5.warm.reset fail"); // it was to be reset
     return 1;

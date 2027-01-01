@@ -51,6 +51,25 @@ void loop_keep(struct config *c, const char *arch, const uint8_t *kernel, size_t
 
 // Runs `vx <words...>`, whose words end with a null: it must exit with `status`
 // and say `want`.
+// Runs the command: its output, and its exit status.
+static int output_of(char *const *v, char *out, size_t size)
+{
+    int fd[2];
+    if (pipe(fd))
+        die("cannot make a pipe");
+    int pid = spawn(v, fd[1], fd[1]);
+    close(fd[1]);
+    size_t n = 0;
+    for (;;) {
+        ssize_t got = read(fd[0], out + n, size - 1 - n);
+        if (got <= 0 || (n += (size_t)got) == size - 1)
+            break;
+    }
+    out[n] = '\0';
+    close(fd[0]);
+    return wait_child(pid);
+}
+
 static const char *expect(struct config *c, int status, const char *want, const char *const *words)
 {
     static char out[1 << 16];
@@ -58,20 +77,7 @@ static const char *expect(struct config *c, int status, const char *want, const 
     push(&a, fmt("%s/build/host/vx", c->tools.root));
     for (; *words; words++)
         push(&a, *words);
-    int fd[2];
-    if (pipe(fd))
-        die("cannot make a pipe");
-    int pid = spawn(a.v, fd[1], fd[1]);
-    close(fd[1]);
-    size_t n = 0;
-    for (;;) {
-        ssize_t got = read(fd[0], out + n, sizeof out - 1 - n);
-        if (got <= 0 || (n += (size_t)got) == sizeof out - 1)
-            break;
-    }
-    out[n] = '\0';
-    close(fd[0]);
-    int got = wait_child(pid);
+    int got = output_of(a.v, out, sizeof out);
     if (got == status && strstr(out, want)) {
         // What the run measured.
         for (const char *line = out; *line; line += strcspn(line, "\n") + 1) {
@@ -91,6 +97,38 @@ static const char *expect(struct config *c, int status, const char *want, const 
 #define RUN(status, want, ...)                                                                     \
     do {                                                                                           \
         const char *e = expect(c, status, want, (const char *const[]){__VA_ARGS__, nullptr});      \
+        if (e)                                                                                     \
+            return e;                                                                              \
+    } while (0)
+
+// Runs a program once the run before it is done with: gate has one at a time,
+// and says "is going on" until it has dealt with the last, however long that
+// takes it. The run's limit ends a wait that never does.
+static const char *run_when_free(struct config *c, int status, const char *want,
+                                 const char *const *words)
+{
+    for (;;) {
+        struct list a = {};
+        push(&a, fmt("%s/build/host/vx", c->tools.root));
+        for (const char *const *w = words; *w; w++)
+            push(&a, *w);
+        char out[4096] = {};
+        int got = output_of(a.v, out, sizeof out);
+        if (got == status && strstr(out, want))
+            return nullptr;
+        if (!strstr(out, "is going on")) {
+            fprintf(stderr, "vx: loop: `vx run` exited %d, expected %d and \"%s\":\n%s\n", got,
+                    status, want, out);
+            return "a command did not answer as expected";
+        }
+        usleep(200000);
+    }
+}
+
+#define WHEN_FREE(status, want, ...)                                                               \
+    do {                                                                                           \
+        const char *e =                                                                            \
+            run_when_free(c, status, want, (const char *const[]){__VA_ARGS__, nullptr});           \
         if (e)                                                                                     \
             return e;                                                                              \
     } while (0)
@@ -202,14 +240,13 @@ const char *loop_peer(struct config *c, const char *arch, uint16_t port)
     const char *failure = walk_away(c);
     if (failure)
         return failure;
-    RUN(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
+    WHEN_FREE(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
 
     // One that is gone before its program is even started: nothing may be left
-    // running. The wait is for gate and the launcher to have dealt with it.
+    // running.
     if ((failure = gate_drop_run(port)))
         return failure;
-    sleep(2);
-    RUN(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
+    WHEN_FREE(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
     // More runs than gate has fids for: none of them keeps one.
     for (unsigned i = 0; i < 260; i++)
         RUN(0, "leaving with 0", "run", "test", "pushed", "exit", "0");

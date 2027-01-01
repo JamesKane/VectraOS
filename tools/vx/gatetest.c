@@ -99,6 +99,16 @@ static uint64_t now_ns(void)
     return (uint64_t)t.tv_sec * GC_SECOND + (uint64_t)t.tv_nsec;
 }
 
+// Nothing here is given a time of its own: a slow machine is waited for, and the
+// run's limit is the only watchdog. Its host side stops a little before it, so
+// that what was being waited for is said.
+uint64_t gate_until;
+
+static bool over(void)
+{
+    return now_ns() >= gate_until;
+}
+
 // ---- the commands ----
 
 struct command {
@@ -122,16 +132,14 @@ static void start(struct config *c, struct command *k, const char *home, const c
     close(fd[1]);
 }
 
-// Reads until the output has `want` (or, with none, ends). False: the time ran
-// out, or it ended without it.
-static bool follow(struct command *k, const char *want, unsigned seconds)
+// Reads until the output has `want` (or, with none, ends). False: the run's time
+// ran out, or it ended without it.
+static bool follow(struct command *k, const char *want)
 {
-    uint64_t until = now_ns() + seconds * GC_SECOND;
     for (;;) {
         if (want && strstr(k->out, want))
             return true;
-        uint64_t t = now_ns();
-        if (t >= until)
+        if (over())
             return false;
         struct pollfd p = {.fd = k->fd, .events = POLLIN};
         if (poll(&p, 1, 200) <= 0)
@@ -150,9 +158,9 @@ static bool follow(struct command *k, const char *want, unsigned seconds)
 }
 
 // Its exit status, or -1 if it did not end in time.
-static int finish(struct command *k, unsigned seconds)
+static int finish(struct command *k)
 {
-    bool ended = follow(k, nullptr, seconds);
+    bool ended = follow(k, nullptr);
     close(k->fd);
     if (!ended) {
         kill_child(k->pid);
@@ -161,24 +169,18 @@ static int finish(struct command *k, unsigned seconds)
     return wait_child(k->pid);
 }
 
-// Runs a command: it must exit with `status` and say `want` within `seconds`.
-static const char *expect_within(struct config *c, const char *home, const char *const *words,
-                                 int status, const char *want, unsigned seconds)
+// Runs a command: it must exit with `status` and say `want`.
+static const char *expect(struct config *c, const char *home, const char *const *words, int status,
+                          const char *want)
 {
     static struct command k;
     start(c, &k, home, words);
-    int got = finish(&k, seconds);
+    int got = finish(&k);
     if (got == status && strstr(k.out, want))
         return nullptr;
     fprintf(stderr, "vx: gate: `vx %s %s` exited %d, expected %d and \"%s\":\n%s\n", words[0],
             words[1], got, status, want, k.out);
     return "a command did not answer as expected";
-}
-
-static const char *expect(struct config *c, const char *home, const char *const *words, int status,
-                          const char *want)
-{
-    return expect_within(c, home, words, status, want, 60);
 }
 
 #define RUN(home, status, want, ...)                                                               \
@@ -207,13 +209,12 @@ static bool put(int s, const uint8_t *p, size_t n)
 }
 
 // What comes until the other end closes, or `want` bytes have: -1 when neither
-// happens in time. A reset is a close.
-static ssize_t take(int s, uint8_t *out, size_t size, size_t want, unsigned seconds)
+// happens in the run's time. A reset is a close.
+static ssize_t take(int s, uint8_t *out, size_t size, size_t want)
 {
-    uint64_t until = now_ns() + seconds * GC_SECOND;
     size_t n = 0;
     while (n < want) {
-        if (now_ns() >= until)
+        if (over())
             return -1;
         struct pollfd p = {.fd = s, .events = POLLIN};
         if (poll(&p, 1, 100) <= 0)
@@ -245,7 +246,7 @@ static const char *unknown_key(uint16_t port)
     fresh(key, sizeof key);
     message1(&g, in, sizeof in, key, m1);
     int s = dial(port);
-    ssize_t n = put(s, m1, sizeof m1) ? take(s, got, sizeof got, sizeof got, 20) : -1;
+    ssize_t n = put(s, m1, sizeof m1) ? take(s, got, sizeof got, sizeof got) : -1;
     close(s);
     return n == 0 ? nullptr : "an unknown key was answered";
 }
@@ -257,7 +258,7 @@ static const char *junk(uint16_t port)
     fresh(m1, sizeof m1);
     gw_put_prefix(m1, NOISE_MESSAGE1);
     int s = dial(port);
-    ssize_t n = put(s, m1, sizeof m1) ? take(s, got, sizeof got, sizeof got, 20) : -1;
+    ssize_t n = put(s, m1, sizeof m1) ? take(s, got, sizeof got, sizeof got) : -1;
     close(s);
     return n == 0 ? nullptr : "junk was answered";
 }
@@ -282,8 +283,7 @@ static const char *replay(uint16_t port)
     uint8_t body[64];
     size_t body_length = gw_request_build(body, sizeof body, words, 1), length = 0;
     struct gc_item item;
-    ssize_t r =
-        put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2, 20) : -1;
+    ssize_t r = put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2) : -1;
     const uint8_t *at = got;
     size_t left = r > 0 ? (size_t)r : 0;
     if (gc_input(&g, &at, &left, &item) != GC_OPEN) {
@@ -293,7 +293,7 @@ static const char *replay(uint16_t port)
     length = gc_send(&g, GW_REQUEST, body, body_length, record, sizeof record, now_ns());
     bool replied = false;
     if (length && put(s, record, length)) {
-        r = take(s, got, sizeof got, sizeof got, 20); // to its end
+        r = take(s, got, sizeof got, sizeof got); // to its end
         at = got;
         left = r > 0 ? (size_t)r : 0;
         replied = gc_input(&g, &at, &left, &item) == GC_REPLY && !item.status;
@@ -303,9 +303,9 @@ static const char *replay(uint16_t port)
         return "a status by hand was not answered";
 
     s = dial(port);
-    r = put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2, 20) : -1;
+    r = put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2) : -1;
     bool second = r == GW_PREFIX + NOISE_MESSAGE2 && put(s, record, length);
-    ssize_t after = second ? take(s, got, sizeof got, sizeof got, 20) : -1;
+    ssize_t after = second ? take(s, got, sizeof got, sizeof got) : -1;
     close(s);
     if (!second)
         return "a replayed message 1 got no message 2";
@@ -329,8 +329,7 @@ const char *gate_drop_run(uint16_t port)
     uint8_t body[64];
     size_t body_length = gw_request_build(body, sizeof body, words, 3);
     struct gc_item item;
-    ssize_t r =
-        put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2, 20) : -1;
+    ssize_t r = put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2) : -1;
     const uint8_t *at = got;
     size_t left = r > 0 ? (size_t)r : 0;
     if (gc_input(&g, &at, &left, &item) != GC_OPEN) {
@@ -350,20 +349,24 @@ static const char *limits(uint16_t port)
     enum { OPEN = 6, KEPT = 4 };
     int s[OPEN];
     uint8_t byte;
+    uint64_t last = 0; // when the newest was dialled
     for (int i = 0; i < OPEN; i++) {
+        last = now_ns();
         s[i] = dial(port);
         usleep(200000); // in order
     }
     const char *failure = nullptr;
     for (int i = 0; i < OPEN - KEPT && !failure; i++) {
-        if (take(s[i], &byte, 1, 1, 5) != 0)
+        if (take(s[i], &byte, 1, 1) != 0)
             failure = "the oldest of one source was not dropped";
     }
+    // Early only if the node cannot yet have reached its deadline for it: on a
+    // slow machine a close this late says nothing.
     struct pollfd p = {.fd = s[OPEN - 1], .events = POLLIN};
-    if (!failure && poll(&p, 1, 1000) > 0)
+    if (!failure && poll(&p, 1, 1000) > 0 && now_ns() - last < GC_OPEN_DEADLINE * 4 / 5)
         failure = "a connection within the bound was closed early";
     for (int i = OPEN - KEPT; i < OPEN && !failure; i++) {
-        if (take(s[i], &byte, 1, 1, 20) != 0)
+        if (take(s[i], &byte, 1, 1) != 0)
             failure = "a slow handshake was not closed";
     }
     for (int i = 0; i < OPEN; i++)
@@ -412,7 +415,7 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
 
     static struct command log;
     start(c, &log, host, (const char *const[]){"log", "test", nullptr});
-    bool seen = follow(&log, "gate: listening", 30) && strstr(log.out, "seq=");
+    bool seen = follow(&log, "gate: listening") && strstr(log.out, "seq=");
     close(log.fd);
     kill_child(log.pid);
     if (!seen) {
@@ -454,10 +457,10 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
     // Untrusting a key closes what it has open: its log ends.
     static struct command watching;
     start(c, &watching, other, (const char *const[]){"log", "test", nullptr});
-    if (!follow(&watching, "seq=", 30))
+    if (!follow(&watching, "seq="))
         return "the second key's log did not start";
     RUN(host, 0, "done", "untrust", "test", hex);
-    if (finish(&watching, 30) != 1)
+    if (finish(&watching) != 1)
         return "an untrusted key's connection was not closed";
     RUN(other, 1, "closed with no reply", "status", "test");
 
@@ -478,24 +481,22 @@ const char *gate_peer6(struct config *c, const char *arch, uint16_t port)
 
 // What `vx status` says once the node, which may be on its way down or up, says
 // `want`; null if it never does.
-static const char *status_until(struct config *c, const char *home, const char *want,
-                                unsigned seconds)
+static const char *status_until(struct config *c, const char *home, const char *want)
 {
     static struct command k;
-    uint64_t until = now_ns() + seconds * GC_SECOND;
     do {
         start(c, &k, home, (const char *const[]){"status", "test", nullptr});
-        if (!finish(&k, 20) && strstr(k.out, want))
+        if (!finish(&k) && strstr(k.out, want))
             return k.out;
         usleep(500000);
-    } while (now_ns() < until);
+    } while (!over());
     fprintf(stderr, "vx: update: status never said \"%s\"; last:\n%s\n", want, k.out);
     return nullptr;
 }
 
-#define STATUS(want, seconds)                                                                      \
+#define STATUS(want)                                                                               \
     do {                                                                                           \
-        if (!(status = status_until(c, host, want, seconds)))                                      \
+        if (!(status = status_until(c, host, want)))                                               \
             return "the node did not come to what was expected";                                   \
     } while (0)
 
@@ -522,28 +523,28 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
     const char *from = fmt("from=%s", dir), *build = fmt("build=%s", stamp),
                *commit = fmt("stamp=%s", stamp), *status;
 
-    STATUS("slot=a", 60);
+    STATUS("slot=a");
     HAS("trial=0");
     HAS("running=a");
     if (strstr(status, build))
         return "the update is the build that runs: nothing would be shown";
 
     RUN(host, 0, "staged", "update", "test", "--stage", falls_back ? "tries=1" : "tries=3", from);
-    STATUS("slot-b manifest=ok", 30);
+    STATUS("slot-b manifest=ok");
     HAS("state=trial");
     HAS("slot=a");
     // What is staged is not yet what runs.
     RUN(host, 1, "stamp: the running build is", "commit", "test", commit);
 
     RUN(host, 0, "ok", "reboot", "test");
-    STATUS("slot=b", 90);
+    STATUS("slot=b");
     HAS("trial=1");
     HAS("confirmed=0");
     HAS(build);
 
     if (!falls_back) {
         RUN(host, 0, "ok", "commit", "test", commit);
-        STATUS("state=committed", 30);
+        STATUS("state=committed");
         HAS("confirmed=1");
         // The client that staged this base is kept with it (R12), and is what
         // talks to the node when ours cannot.
@@ -557,7 +558,7 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         // written now is on the disk.
         RUN(host, 0, "done", "trust", "test", hex, "terminal", "kept");
         RUN(host, 0, "ok", "reboot", "test");
-        STATUS("trial=0", 90);
+        STATUS("trial=0");
         HAS("slot=b");
         HAS("trust=2");
         HAS(build);
@@ -572,14 +573,14 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         const char *path = fmt("%s/loader.new", dir);
         write_file(path, bytes, size);
         RUN(host, 0, "", "update-loader", "test", fmt("from=%s", path));
-        STATUS("trial=0", 30);
+        STATUS("trial=0");
     } else {
         // On trial nothing that both slots read is written.
         RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "lost");
         RUN(host, 1, "trialRunning", "update", "test", "--stage", from);
         // Not committed, and one try: the next boot is the old one.
         RUN(host, 0, "ok", "reboot", "test");
-        STATUS("slot=a", 90);
+        STATUS("slot=a");
         HAS("state=failed");
         HAS("trust=1");
     }
@@ -589,14 +590,14 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
 // ---- for the scenarios of trialtest.c ----
 
 const char *gate_command(struct config *c, const char *arch, const char *const *words, int status,
-                         const char *want, unsigned seconds)
+                         const char *want)
 {
-    return expect_within(c, home_of(c, arch, "host"), words, status, want, seconds);
+    return expect(c, home_of(c, arch, "host"), words, status, want);
 }
 
-const char *gate_status(struct config *c, const char *arch, const char *want, unsigned seconds)
+const char *gate_status(struct config *c, const char *arch, const char *want)
 {
-    return status_until(c, home_of(c, arch, "host"), want, seconds);
+    return status_until(c, home_of(c, arch, "host"), want);
 }
 
 // ---- faults (remote-loop §8) ----
@@ -617,10 +618,9 @@ bool monitor_command(uint16_t port, const char *command)
     // the tail is kept.
     char out[512] = {};
     size_t n = 0;
-    uint64_t until = now_ns() + 10 * GC_SECOND;
     unsigned prompts = 0;
     bool failed = false;
-    while (sent && prompts < 2 && now_ns() < until) {
+    while (sent && prompts < 2 && !over()) {
         if (n > sizeof out / 2) {
             memmove(out, out + n - 8, 8);
             n = 8;
@@ -643,20 +643,19 @@ bool monitor_command(uint16_t port, const char *command)
 }
 
 // `vx log` until a line holds `want`; a log that ends is asked for again.
-static bool log_until(struct config *c, const char *home, const char *want, unsigned seconds)
+static bool log_until(struct config *c, const char *home, const char *want)
 {
     static struct command k;
-    uint64_t until = now_ns() + seconds * GC_SECOND;
     do {
         start(c, &k, home, (const char *const[]){"log", "test", nullptr});
-        bool seen = follow(&k, want, 20);
+        bool seen = follow(&k, want);
         close(k.fd);
         kill_child(k.pid);
         (void)wait_child(k.pid);
         if (seen)
             return true;
         usleep(500000);
-    } while (now_ns() < until);
+    } while (!over());
     fprintf(stderr, "vx: fault: the log never said \"%s\"\n", want);
     return false;
 }
@@ -676,7 +675,7 @@ static bool start_paused(struct config *c, struct command *k, const char *home, 
     setenv("VX_PAUSE", release, 1);
     start(c, k, home, words);
     unsetenv("VX_PAUSE");
-    if (follow(k, "vx: paused", 60))
+    if (follow(k, "vx: paused"))
         return true;
     fprintf(stderr, "vx: fault: `vx %s` did not pause:\n%s\n", words[0], k->out);
     return false;
@@ -719,13 +718,13 @@ static const char *drop_push(struct config *c, const char *arch, const char *hos
     sleep(3);
     LINK("on");
     // The node hears of the end once TCP gets through again.
-    uint64_t since = now_ns(), until = since + 180 * GC_SECOND;
+    uint64_t since = now_ns();
     for (;;) {
         start(c, &k, host, (const char *const[]){"run", "test", "pushed", nullptr});
-        int status = finish(&k, 20);
+        int status = finish(&k);
         if (status == 1 && strstr(k.out, "push it first"))
             break;
-        if (!status || now_ns() > until) {
+        if (!status || over()) {
             fprintf(stderr, "vx: fault: after the dropped push, `run` said:\n%s\n", k.out);
             return "the dropped push did not leave the node as it was";
         }
@@ -737,18 +736,35 @@ static const char *drop_push(struct config *c, const char *arch, const char *hos
     return nullptr;
 }
 
+// Waits for the runner to say that the log holds another of a line it watches
+// for (tell_of in run.c), by its letter.
+static bool told(int from, char what)
+{
+    while (!over()) {
+        struct pollfd p = {.fd = from, .events = POLLIN};
+        char byte;
+        if (poll(&p, 1, 100) <= 0)
+            continue;
+        if (read(from, &byte, 1) != 1)
+            return false;
+        if (byte == what)
+            return true;
+    }
+    return false;
+}
+
 // The link goes as a commit is sent: lost on the way there, the trial stands and
 // a second commit works; lost on the way back, the trial is committed and the
 // host learns it from `status`.
 static const char *drop_commit(struct config *c, const char *arch, const char *host,
-                               uint16_t monitor, const char *dir, const char *stamp)
+                               uint16_t monitor, const char *dir, const char *stamp, int log)
 {
     const char *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch),
                *commit = fmt("stamp=%s", stamp), *status;
     static struct command k;
     RUN(host, 0, "staged", "update", "test", "--stage", "tries=3", fmt("from=%s", dir));
     RUN(host, 0, "ok", "reboot", "test");
-    STATUS("slot=b", 90);
+    STATUS("slot=b");
     HAS("trial=1");
 
     const char *const words[] = {"commit", "test", commit, nullptr};
@@ -756,10 +772,14 @@ static const char *drop_commit(struct config *c, const char *arch, const char *h
         return "a commit could not be held";
     LINK("off");
     write_file(release, "", 0);
-    sleep(15); // gate gives a request 10 s
+    // gate gives a request 10 s, by its clock: the link stays off until it says
+    // that it has given this one up.
+    bool gave_up = told(log, 't');
     end_command(&k);
+    if (!gave_up)
+        return "gate never gave up the commit it could not hear";
     LINK("on");
-    STATUS("state=trial", 60);
+    STATUS("state=trial");
     HAS("confirmed=0");
 
     if (!start_paused(c, &k, host, release, words))
@@ -769,14 +789,18 @@ static const char *drop_commit(struct config *c, const char *arch, const char *h
                                   "interval=1000000000"))
         return "the monitor did not hold the node's packets";
     write_file(release, "", 0);
-    sleep(8);
+    // The request has arrived, and been acted on, once the node says so.
+    bool arrived = told(log, 'c');
     bool answered = strstr(k.out, "ok:") || strstr(k.out, "ok\n");
     end_command(&k);
     if (!monitor_command(monitor, "object_del hold"))
         return "the monitor did not let the node's packets go";
+    if (!arrived)
+        return "the second commit never reached the node";
+    // Whatever the node sent is still held: none of it may have been read.
     if (answered)
         return "the commit's reply arrived: nothing was dropped";
-    STATUS("state=committed", 90);
+    STATUS("state=committed");
     HAS("confirmed=1");
     return nullptr;
 }
@@ -787,20 +811,21 @@ static const char *power_cuts(struct config *c, const char *host, const char *di
 {
     const char *from = fmt("from=%s", dir), *build = fmt("build=%s", stamp), *status;
     static struct command k;
-    STATUS("slot-a manifest=ok", 90);
+    STATUS("slot-a manifest=ok");
     for (unsigned n = 1; n <= 6; n++) {
         start(
             c, &k, host,
             (const char *const[]){"update", "test", "--stage", fmt("tries=%u", n), from, nullptr});
         struct pollfd p = {.fd = reset, .events = POLLIN};
         char byte;
-        if (poll(&p, 1, 90000) <= 0 || read(reset, &byte, 1) != 1) {
+        if (poll(&p, 1, (int)((gate_until - now_ns()) / 1000000)) <= 0 ||
+            read(reset, &byte, 1) != 1) {
             end_command(&k);
             fprintf(stderr, "%s\n", k.out);
             return "the update never came to the step to cut at";
         }
         end_command(&k);
-        STATUS("slot-a manifest=ok", 120);
+        STATUS("slot-a manifest=ok");
         if (n < 6) {
             // The running slot comes up, and no trial stands.
             HAS("slot=a");
@@ -818,7 +843,7 @@ static const char *power_cuts(struct config *c, const char *host, const char *di
         fflush(stdout);
     }
     RUN(host, 0, "ok", "commit", "test", fmt("stamp=%s", stamp));
-    STATUS("state=committed", 30);
+    STATUS("state=committed");
     return nullptr;
 }
 
@@ -870,73 +895,73 @@ const char *fault_peer(struct config *c, const char *arch, enum fault fault, uin
         return power_cuts(c, host, dir, stamp, reset);
     case NO_GATE: {
         const char *from = fmt("from=%s", without_gate(dir));
-        STATUS("slot=a", 60);
+        STATUS("slot=a");
         start(c, &k, host,
               (const char *const[]){"update", "test", "--stage", "tries=1", from, nullptr});
-        if (finish(&k, 60) == 0 || !strstr(k.out, "lacks bin/gate")) {
+        if (finish(&k) == 0 || !strstr(k.out, "lacks bin/gate")) {
             fprintf(stderr, "%s\n", k.out);
             return "vx sent a boot image without gate";
         }
         setenv("VX_FORCE_REMOTE_SET", "1", 1);
         // The whole of `update`: nothing answers until the trial's deadline
         // resets the machine, and vx says that the node fell back.
-        const char *failed = expect_within(
-            c, host, (const char *const[]){"update", "test", "tries=1", from, nullptr}, 1,
-            "fell back", 330);
+        const char *failed =
+            expect(c, host, (const char *const[]){"update", "test", "tries=1", from, nullptr}, 1,
+                   "fell back");
         unsetenv("VX_FORCE_REMOTE_SET");
         if (failed)
             return failed;
-        STATUS("state=failed", 30);
+        STATUS("state=failed");
         HAS("slot=a");
         return nullptr;
     }
     case LATE_PANIC:
-        STATUS("state=failed", 200);
+        STATUS("state=failed");
         HAS("slot=a");
         HAS("trial=0");
         // What killed the trial is read over the session (platform §4.2).
         RUN(host, 0, "test.panic: driven", "panic-record", "test");
         return nullptr;
     case NIC_HANGS:
-        STATUS("build=", 60);
+        STATUS("build=");
         RUN(host, 0, "done", "trust", "test",
             "0000000000000000000000000000000000000000000000000000000000000001", "terminal", "go");
-        if (!log_until(c, host, "faultcheck: the card is back", 120))
+        if (!log_until(c, host, "faultcheck: the card is back"))
             return "the card did not come back";
-        STATUS("build=", 60);
+        STATUS("build=");
         RUN(host, 3, "leaving with 3", "run", "test", program, "exit", "3");
         return nullptr;
     case NIC_REFUSES:
     case NIC_STUCK: {
-        STATUS("warm 0", 60);
+        STATUS("warm 0");
         RUN(host, 0, "done", "trust", "test",
             "0000000000000000000000000000000000000000000000000000000000000001", "terminal", "go");
-        if (!log_until(c, host, "faultcheck: the card will refuse", 60))
+        if (!log_until(c, host, "faultcheck: the card will refuse"))
             return "the card was not told to refuse";
         start(c, &k, host,
               (const char *const[]){"warmboot", "test", fmt("kernel=%s/kernel.elf", dir),
                                     fmt("bootfs=%s/bootfs.img", dir), nullptr});
-        int ended = finish(&k, 150);
+        int ended = finish(&k);
         printf("%s", k.out);
         if (fault == NIC_REFUSES) {
             if (ended || !strstr(k.out, "confirmed"))
                 return "the warm boot did not go through";
-            STATUS("warm 1", 30);
+            STATUS("warm 1");
         } else {
             if (!ended || !strstr(k.out, "did not come back"))
                 return "the warm boot was not refused";
-            STATUS("warm 0", 60);
+            STATUS("warm 0");
             HAS("slot=a");
         }
         return nullptr;
     }
     case LINK_DROPS: {
-        STATUS("slot=a", 60);
+        STATUS("slot=a");
         const char *failure = drop_push(c, arch, host, monitor);
-        return failure ? failure : drop_commit(c, arch, host, monitor, dir, stamp);
+        return failure ? failure : drop_commit(c, arch, host, monitor, dir, stamp, reset);
     }
     case NO_DISK:
-        STATUS("build=", 60);
+        STATUS("build=");
         if (strstr(status, "running="))
             return "there is an ESP service: this was to be a node without one";
         RUN(host, 3, "leaving with 3", "run", "test", program, "exit", "3");

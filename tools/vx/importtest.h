@@ -10,3 +10,5 @@ int import_listen(uint16_t *port);
 // Once the image is made (gate_files made the keys): serves the directory in a
 // process of its own, whose id is returned.
 int import_serve(struct config *c, const char *arch, int listener);
+// The node has seen its peer lost: the server answers new connections again.
+void import_release(struct config *c, const char *arch);

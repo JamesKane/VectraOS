@@ -124,11 +124,21 @@ static bool reads(struct ns *ns, const char *path, const char *want)
     return ok;
 }
 
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. A turn of such a wait, which says now and then
+// what is still awaited, so that a run the runner ends shows it.
+static void awaiting(const char *what, unsigned *turns)
+{
+    if (++*turns % 500 == 0)
+        vx_print("nodesvc: still waiting for '%s'", what);
+    nap(20);
+}
+
 // Whether the launcher's status comes to hold a line beginning so.
 static bool wait_status(struct ns *ns, const char *want)
 {
     static char text[4096];
-    for (unsigned tries = 0; tries < 500; tries++, nap(20)) {
+    for (unsigned turns = 0;; awaiting(want, &turns)) {
         if (bytes_of(ns, "/svc/launcher/status", text, sizeof text) < 0)
             continue;
         size_t n = strlen(want);
@@ -137,8 +147,6 @@ static bool wait_status(struct ns *ns, const char *want)
                 return true;
         }
     }
-    vx_print("nodesvc: never '%s'", want);
-    return false;
 }
 
 #define KEY "the newer of the two key copies!"

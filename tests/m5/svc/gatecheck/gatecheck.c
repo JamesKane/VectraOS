@@ -39,12 +39,22 @@ static void nap(uint64_t ms)
     vx_close(&never);
 }
 
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. A turn of such a wait, which says now and then
+// what is still awaited, so that a run the runner ends shows it.
+static void awaiting(const char *what, unsigned *turns)
+{
+    if (++*turns % 500 == 0)
+        vx_print("gatecheck: still waiting for '%s'", what);
+    nap(20);
+}
+
 // Whether a file comes to hold `want`.
 static bool wait_text(struct ns *ns, const char *path, const char *want)
 {
     static char text[4096];
     size_t k = strlen(want);
-    for (unsigned tries = 0; tries < 500; tries++, nap(20)) {
+    for (unsigned turns = 0;; awaiting(want, &turns)) {
         size_t got = 0;
         if (ns_read_file(ns, path, text, sizeof text, &got))
             continue;
@@ -53,8 +63,6 @@ static bool wait_text(struct ns *ns, const char *path, const char *want)
                 return true;
         }
     }
-    vx_print("gatecheck: %s never said what was waited for", path);
-    return false;
 }
 
 static bool restarts(struct ns *ns)

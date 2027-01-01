@@ -2,5 +2,7 @@
 service check
 program testsvc
 arg gate-silent
+arg factotum
 use gate
+use factotum
 until

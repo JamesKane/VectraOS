@@ -14,6 +14,7 @@ int serve_command(int argc, char **argv);
 int serve_listen(const char *address, uint16_t *port);
 // Serves dir to the node on each connection to the socket, for ever. drop_on,
 // when not null, is a file whose read closes the connection unanswered: for the
-// test of a lost peer.
+// test of a lost peer. With release, no connection after that one is answered
+// until there is a file of that name.
 [[noreturn]] void serve_run(int listener, const uint8_t node[NOISE_KEY], const char *dir,
-                            const char *drop_on);
+                            const char *drop_on, const char *release);

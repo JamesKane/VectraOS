@@ -1,5 +1,5 @@
-# In factotum's place, under its name: it answers, then stops.
+# In factotum's place, under its name: it answers, then stops when asked to.
 service factotum
 program testsvc
-arg hang
+arg hang-asked
 export per-client

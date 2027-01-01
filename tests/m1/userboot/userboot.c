@@ -199,13 +199,26 @@ static void child_run(uint64_t child, void (*entry)(uint64_t), uint64_t arg)
     close(s);
 }
 
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. Said now and then, so that a run it ends
+// shows what never came. Always true, for a loop's condition.
+static bool still(const char *what)
+{
+    static uint64_t next;
+    if (counter() >= next) {
+        if (next)
+            say("userboot: still waiting for %s", what);
+        next = counter() + ticks(10000);
+    }
+    return true;
+}
+
 // Waits for the domain to be dead and returns why.
 static struct vx_result wait_dead(uint64_t domain)
 {
-    uint64_t end = counter() + ticks(10000);
     for (;;) {
         struct vx_result r = CALL(domain_info, domain, 0, 0, 0, 0, 0);
-        if (r.status != VX_OK || r.r2 != VX_CAUSE_LIVE || counter() > end)
+        if (r.status != VX_OK || r.r2 != VX_CAUSE_LIVE || !still("a domain to die"))
             return r;
         yield();
     }
@@ -255,12 +268,13 @@ THREAD_ENTRY static void spinner(uint64_t unused)
 }
 
 // Two fixed threads of one priority wait for each other: only on two cores at
-// once can both arrive. On one, the first runs out its wait alone, having no
-// quantum, and only the second sees the other.
+// once can both arrive, so with two cores or more each waits for good. On one,
+// the first runs out its wait alone, having no quantum, and only the second sees
+// the other, however long that wait is.
 THREAD_ENTRY static void partner(uint64_t i)
 {
     arrived[i] = 1;
-    uint64_t end = counter() + ticks(2000);
+    uint64_t end = support->cores >= 2 ? UINT64_MAX : counter() + ticks(2000);
     while (!arrived[i ^ 1] && counter() < end) {
     }
     if (arrived[i ^ 1])
@@ -270,12 +284,11 @@ THREAD_ENTRY static void partner(uint64_t i)
 
 static void wait_exit(uint64_t t, uint64_t code)
 {
-    uint64_t end = counter() + ticks(10000);
     struct vx_result r;
     do {
         r = CALL(thread_info, t, 0, 0, 0, 0, 0);
         yield();
-    } while (r.status == VX_OK && r.r1 != VX_THREAD_EXITED && counter() < end);
+    } while (r.status == VX_OK && r.r1 != VX_THREAD_EXITED && still("a thread to exit"));
     EXPECT(r.r1 == VX_THREAD_EXITED && r.r2 == code);
     close(t);
 }
@@ -551,8 +564,7 @@ static void check_kill(uint64_t report_memory, struct report *report)
         for (int k = 0; k < 6; k++)
             child_run(child, child_spins, 0);
         if (i % 3 == 0) {
-            uint64_t end = counter() + ticks(5000);
-            while (!report->value && counter() < end)
+            while (!report->value && still("a child's first spin"))
                 yield();
             EXPECT(report->value != 0);
         }
@@ -574,8 +586,11 @@ static void check_reap(uint64_t report_memory, struct report *report)
         (void)wait_dead(child);
         close(child);
         // Reclaim is a step a tick: give it time.
-        uint64_t end = counter() + ticks(round ? 10000 : 500);
-        while ((round == 0 || support->frames_free < free_before) && counter() < end)
+        // The first round only lets the pools settle; a fixed time there can make
+        // the check weaker, never fail it.
+        uint64_t end = counter() + ticks(500);
+        while (round ? support->frames_free < free_before && still("frames to come back")
+                     : counter() < end)
             yield();
         if (round == 0)
             free_before = support->frames_free; // the pools have grown
@@ -590,8 +605,7 @@ static void check_threads(uint64_t stacks_top)
     stop = 0;
     uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
     uint64_t t = thread(self, s, spinner, stacks_top, 0);
-    uint64_t end = counter() + ticks(5000);
-    while (!spins && counter() < end)
+    while (!spins && still("a thread to run"))
         yield();
     EXPECT(spins != 0);
     stop = 1;
@@ -607,7 +621,7 @@ static void check_throttle(uint64_t stacks_top)
     uint64_t t = thread(self, s, spinner, stacks_top, 0);
     uint64_t begin = counter(), end = begin + ticks(400);
     bool seen = false;
-    while (counter() < end) {
+    while (counter() < end || (!seen && still("the budget to throttle"))) {
         struct vx_result r = CALL(thread_info, t, 0, 0, 0, 0, 0);
         seen = seen || r.r1 == VX_THREAD_THROTTLED;
         yield();
@@ -811,8 +825,7 @@ static void check_shootdown(uint64_t report_memory, struct report *report)
         unmap((uintptr_t)here, 1);
         map(child, m, 1, at, VX_MAP_READ);
         child_run(child, child_hammers, at);
-        uint64_t end = counter() + ticks(5000);
-        while (report->value < 1000 && counter() < end)
+        while (report->value < 1000 && still("the reader on another core"))
             yield();
         EXPECT(report->value >= 1000);
         EXPECT(CALL(unmap, child, at, PAGE, 0, 0, 0).status == VX_OK);
@@ -914,8 +927,7 @@ static uint32_t state_of(uint64_t t)
 
 static void until(uint64_t t, uint32_t state)
 {
-    uint64_t end = counter() + ticks(60000);
-    while (state_of(t) != state && counter() < end)
+    while (state_of(t) != state && still("a thread to block"))
         yield();
     EXPECT(state_of(t) == state);
 }
@@ -962,8 +974,7 @@ static void check_many_waiters(uint64_t report_memory, struct report *report)
         close(c);
         close(s);
     }
-    uint64_t end = counter() + ticks(60000);
-    while (report->value < SLEEPERS && counter() < end)
+    while (report->value < SLEEPERS && still("the child's sleepers"))
         yield();
     EXPECT(report->value == SLEEPERS);
     EXPECT(CALL(domain_kill, child, 4, 0, 0, 0, 0).status == VX_OK);
@@ -1080,10 +1091,7 @@ static void check_line(void)
         reg[0x108 / 4] = reg[0xf0 / 4] + (uint32_t)(UINT64_C(10000000000000) / period_fs);
         reg[0x100 / 4] |= 1u << 2;
 #endif
-        uint64_t deadline = counter() / support->counter_hz * 1000000000 +
-                            counter() % support->counter_hz * 1000000000 / support->counter_hz +
-                            5000000000;
-        r = CALL(waitset_wait, set, (uintptr_t)event, 1, deadline, 0, 0);
+        r = CALL(waitset_wait, set, (uintptr_t)event, 1, 0, 0, 0); // for the alarm
         EXPECT(r.status == VX_OK && r.r1 == 1 && event[0] == 7 && event[1] == 1);
 #if defined(__aarch64__)
         reg[0x1c / 4] = 1; // the cause, then the line
@@ -1148,7 +1156,7 @@ static void check_ports(void)
     uint64_t revoked = child_new(512, shared);
     EXPECT(CALL(ports_grant, lease, revoked, 0x70, 2, 0, 0).status == VX_OK);
     child_run(revoked, child_reads_port, 0);
-    for (uint64_t end = counter() + ticks(5000); cell[0] != 1 && counter() < end;)
+    while (cell[0] != 1 && still("the child to read the port"))
         yield();
     EXPECT(cell[0] == 1); // it read the port
     EXPECT(CALL(lease_end, lease, 1, 0, 0, 0, 0).status == VX_OK);
@@ -1194,17 +1202,13 @@ static void run_program(const char *name, const void *elf, size_t size, struct h
         say("userboot: %s: %s answered %u", name, why, status);
         failed = true;
     } else {
-        const volatile struct vx_support *now = (const void *)VX_SUPPORT_PAGE;
-        uint64_t hz = now->counter_hz, at = counter();
-        uint64_t deadline = at / hz * 1000000000 + at % hz * 1000000000 / hz + 60000000000;
+        say("userboot: running %s", name); // a run that ends here hung in it
         struct vx_domain_status s;
-        status = vx_wait_dead(domain, deadline, &s);
+        status = vx_wait_dead(domain, 0, &s);
         if (status != VX_OK || s.cause != VX_CAUSE_EXIT || s.code != 0) {
             say("userboot: %s: status %u, cause %u, code %llx", name, status, s.cause,
                 (unsigned long long)s.code);
             failed = true;
-            if (s.cause == VX_CAUSE_LIVE)
-                vx_domain_kill(domain, 1);
         }
         vx_close(&domain);
     }

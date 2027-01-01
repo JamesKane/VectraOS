@@ -12,6 +12,7 @@ struct Tally {
     gone: u32;     // held calls dropped by a cancel or a session's end
     sessions: u32; // ended
     notes: u32;
+    waits: u32;    // calls ever held
 }
 
 protocol Talk {

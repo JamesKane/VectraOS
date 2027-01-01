@@ -66,10 +66,15 @@ static void asked(void *ctx, uint64_t bits)
 {
     (void)ctx;
 #if VX_DEBUG
-    if (bits & DRV_STALL && host.driver->stall)
+    // Said once done: a test waits for it before it relies on it.
+    if (bits & DRV_STALL && host.driver->stall) {
         host.driver->stall();
-    if (bits & DRV_STRAY && host.driver->stray)
+        vx_print("%s: told to stall", host.driver->name);
+    }
+    if (bits & DRV_STRAY && host.driver->stray) {
         host.driver->stray();
+        vx_print("%s: told to stray", host.driver->name);
+    }
     if (bits & DRV_HANG) {
         struct handle never = {};
         uint64_t seen;

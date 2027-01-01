@@ -39,7 +39,7 @@ struct peer {
     int fd, root;
     struct gc c;
     uint32_t msize;
-    const char *drop_on;
+    const char *drop_on, *dropped; // dropped: made when drop_on has struck
     struct fid fid[FIDS];
     size_t have;
     uint8_t in[GW_FRAME_MAX], stream[GW_FRAME_MAX + MSIZE];
@@ -269,6 +269,8 @@ static const char *serve(struct peer *p, const struct ninep_msg *m, struct ninep
             return "file does not exist";
         const char *slash = strrchr(f->path, '/');
         if (p->drop_on && !strcmp(slash ? slash + 1 : f->path, p->drop_on)) {
+            if (p->dropped)
+                write_file(p->dropped, "", 0); // before the node can dial again
             *keep = false;
             return nullptr;
         }
@@ -389,13 +391,15 @@ static bool request(struct peer *p, const struct gc_item *item)
     return true;
 }
 
-static void converse(int fd, int root, const uint8_t node[NOISE_KEY], const char *drop_on)
+static void converse(int fd, int root, const uint8_t node[NOISE_KEY], const char *drop_on,
+                     const char *dropped)
 {
     struct peer *p = xalloc(sizeof *p);
     memset(p, 0, sizeof *p);
     p->fd = fd;
     p->root = root;
     p->drop_on = drop_on;
+    p->dropped = dropped;
     gc_node(&p->c, p->in, sizeof p->in, now());
     for (;;) {
         uint8_t got[4096], control[GC_CONTROL];
@@ -464,8 +468,10 @@ int serve_listen(const char *address, uint16_t *port)
     return fd;
 }
 
-void serve_run(int listener, const uint8_t node[NOISE_KEY], const char *dir, const char *drop_on)
+void serve_run(int listener, const uint8_t node[NOISE_KEY], const char *dir, const char *drop_on,
+               const char *release)
 {
+    const char *dropped = release ? fmt("%s.dropped", release) : nullptr;
     signal(SIGPIPE, SIG_IGN);
     int root = open(dir, O_RDONLY | O_DIRECTORY);
     if (root < 0)
@@ -478,10 +484,12 @@ void serve_run(int listener, const uint8_t node[NOISE_KEY], const char *dir, con
         int fd = accept(listener, nullptr, nullptr);
         if (fd < 0)
             continue;
+        while (dropped && !access(dropped, F_OK) && access(release, F_OK))
+            usleep(10000);
         int pid = fork();
         if (!pid) {
             close(listener);
-            converse(fd, root, node, drop_on);
+            converse(fd, root, node, drop_on, dropped);
             _exit(0);
         }
         children += pid > 0;
@@ -519,5 +527,5 @@ int serve_command(int argc, char **argv)
     printf("vx: serving %s to %s on port %u; this host's key is %.*s\n", argv[2], argv[1], port,
            2 * NOISE_KEY, hex);
     fflush(stdout);
-    serve_run(listener, node, argv[2], nullptr);
+    serve_run(listener, node, argv[2], nullptr, nullptr);
 }

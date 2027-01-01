@@ -249,6 +249,8 @@ static enum node_error shorten(const char *text, size_t n)
     uint64_t at = launcher_now() + seconds * SUPER_SECOND;
     if (!warm.deadline || at >= warm.deadline)
         return NODE_ERROR_DENIED;
+    // Said before the clock runs: the reset may leave the writer no time to.
+    vx_print("launcher: to be confirmed within %llu s", (unsigned long long)seconds);
     arm(at);
     return NODE_OK;
 }

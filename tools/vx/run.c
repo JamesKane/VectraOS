@@ -140,8 +140,10 @@ struct scenario {
     bool faults;            // one of remote-loop §8's, which a push may owe (R11)
     bool one_sector;        // the run writes the older record copy and no more
     const char *expect[16]; // more that the log must hold
-    const char *arch;       // the one it is for, null for both
-    const char *cpu;        // null for the usual processor
+    // Both must be there, the second after the first; null: none.
+    const char *in_order[2];
+    const char *arch; // the one it is for, null for both
+    const char *cpu;  // null for the usual processor
     // Time counted in instructions, which makes the longest masked section a
     // property of the kernel and not of the emulator: it may not pass this. It
     // boots the first program alone. With the test programs in it, arm64 reads
@@ -319,7 +321,9 @@ static const struct scenario launcher_scenarios[] = {
      .system = "supervision",
      .expect = {"vx-check: m3.launcher.silent-killed pass", "testsvc: took its shutdown line",
                 "launcher: all is stopped", "vx-check: m3.launcher.child-crash-record pass",
-                "vx-check: m3.launcher.post-ends-with-server pass"}},
+                "vx-check: m3.launcher.post-ends-with-server pass"},
+     // The one that uses it starts only once the silent one was killed.
+     .in_order = {"launcher: mute never answered", "testsvc: muteuser starts"}},
     // The gate is on (test.unconfirmed). The refusal comes before the 30 s it
     // would take with no beat at all: beats were sent, and stopped with the
     // member.
@@ -328,9 +332,9 @@ static const struct scenario launcher_scenarios[] = {
      .cmdline = {"test.unconfirmed\n"},
      .slot = 'a',
      .system = "hung",
+     .until_seen = true,
      .expect = {"testsvc: stops answering",
-                "vectra: watchdog: not refreshed, no heartbeat from the supervisor",
-                "vx-check: m3.launcher.hung-remote-member pass"}},
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
     {.name = "launcher: bad manifest",
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -363,7 +367,8 @@ static const struct scenario launcher_scenarios[] = {
                 "vx-check: m5.net.hangup pass", "vx-check: m5.net.card pass",
                 "vx-check: m5.net.settings pass", "vx-check: m5.net.tcp6 pass",
                 "vx-check: m5.net.udp pass", "vx-check: m5.net.loopback pass",
-                "vx-check: m5.net.cs pass", "vx-check: m5.net.dns pass"}},
+                "vx-check: m5.net.cs pass", "vx-check: m5.net.dns pass",
+                "net: net0's driver is gone"}},
     // A node file reaches the one service whose manifest names it, and a
     // per-client server reads its caller's grant words (M05-1 S6, S8, S9).
     {.name = "launcher: node files and grant words",
@@ -398,7 +403,9 @@ static const struct scenario launcher_scenarios[] = {
      .system = "warm-deadline",
      .node_files = true,
      .resets = true,
-     .expect = {"vectra: warm boot 1", "vx-check: m5.warm.deadline-set pass",
+     // The launcher's line, not the program's: the reset may come before the
+     // program has said anything more.
+     .expect = {"vectra: warm boot 1", "launcher: to be confirmed within 3 s",
                 "launcher: not confirmed by the deadline: resetting"}},
     {.name = "launcher: warm boot, panic",
      .record = {ON_A},
@@ -429,6 +436,7 @@ static const struct scenario launcher_scenarios[] = {
      .slot = 'a',
      .system = "factotum-hung",
      .node_files = true,
+     .until_seen = true,
      .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
                 "vx-check: m5.gate.silent pass",
                 "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
@@ -438,6 +446,7 @@ static const struct scenario launcher_scenarios[] = {
      .slot = 'a',
      .system = "net-hung",
      .node_files = true,
+     .until_seen = true,
      .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
                 "vx-check: m5.gate.silent pass",
                 "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
@@ -1126,10 +1135,11 @@ static const char *exchange(uint16_t port)
     signal(SIGPIPE, SIG_IGN); // a guest that closes early is a failure, not our end
     size_t sent = 0, received = 0;
     const char *why = nullptr;
+    // No time of its own: this is a process the run ends with the machine.
     for (;;) {
         struct pollfd p = {.fd = s, .events = (short)(POLLIN | (sent < EXCHANGE ? POLLOUT : 0))};
-        if (poll(&p, 1, 30000) <= 0) {
-            why = "the guest stopped answering the host";
+        if (poll(&p, 1, -1) < 0) {
+            why = "the host could not wait for the guest";
             break;
         }
         if (p.revents & POLLOUT) {
@@ -1152,6 +1162,18 @@ static const char *exchange(uint16_t port)
 
 // What the last network run's host end found: null for all well.
 static const char *peer_failure;
+
+// Whether a check the log holds did not pass.
+static bool check_failed(const char *log)
+{
+    for (const char *at = strstr(log, "\nvx-check: "); at; at = strstr(at + 1, "\nvx-check: ")) {
+        const char *end = strchr(at + 1, '\n');
+        const char *fail = strstr(at + 1, " fail");
+        if (end && fail && fail < end)
+            return true;
+    }
+    return false;
+}
 
 static bool all_seen(const struct scenario *sc, const char *log)
 {
@@ -1322,12 +1344,20 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     unsigned limit = sc && (sc->loop || sc->update || sc->fault) ? 600 : 180;
     if (sc && sc->update == 3)
         limit = 900; // six resets and a warm boot
+    gate_until = (uint64_t)(start.tv_sec + limit - 10) * UINT64_C(1000000000);
     peer_failure =
         forwarded || (gated && !(sc && sc->import)) ? "the guest never listened" : nullptr;
-    bool exchanged = false;
+    bool exchanged = false, released = false;
     int host = 0; // the process that updates the node, or makes a fault
     int cut[2] = {-1, -1};
     size_t cut_seen = 0;
+    // LINK_DROPS's host is told of these, each time the log has one more.
+    struct {
+        const char *line;
+        char letter;
+        size_t seen;
+    } tell_of[] = {{"the last: no request in time", 't', 0},
+                   {"launcher: this boot is confirmed", 'c', 0}};
     if (monitor && pipe(cut))
         die("cannot make a pipe");
     for (;;) {
@@ -1370,9 +1400,21 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         }
         n += (size_t)got;
         log[n] = '\0';
+        if (sc && sc->until_seen && check_failed(log)) {
+            why = "a check did not pass";
+            break;
+        }
         if (sc && sc->until_seen && all_seen(sc, log)) {
             why = "seen";
             break;
+        }
+        for (size_t i = 0; monitor && sc->fault == LINK_DROPS && i < 2; i++) {
+            const char *at = strstr(log + tell_of[i].seen, tell_of[i].line);
+            if (!at)
+                continue;
+            tell_of[i].seen = (size_t)(at - log) + 1;
+            if (write(cut[1], &tell_of[i].letter, 1) != 1)
+                why = "the host could not be told";
         }
         // The update says it has done a step: the power is cut there.
         const char *here = monitor ? strstr(log + cut_seen, "esp: test: cut here") : nullptr;
@@ -1401,9 +1443,25 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                 _exit(failure ? 1 : 0);
             }
         }
-        if (forwarded && !exchanged && strstr(log, "netcheck: listening")) {
-            exchanged = true;
-            peer_failure = exchange(forwarded);
+        // A process of its own too: the console is read while it exchanges.
+        if (forwarded && looping < 0 && strstr(log, "netcheck: listening")) {
+            fflush(stdout);
+            fflush(stderr);
+            looping = fork();
+            if (looping < 0)
+                die("cannot fork");
+            if (!looping) {
+                close(fd[0]);
+                const char *failure = exchange(forwarded);
+                if (failure)
+                    fprintf(stderr, "vx: exchange: %s\n", failure);
+                _exit(failure ? 1 : 0);
+            }
+            peer_failure = "the host's side did not end";
+        }
+        if (sc && sc->import && !released && strstr(log, "importcheck: the peer was seen lost")) {
+            released = true;
+            import_release(c, arch);
         }
         if (sc && sc->update && !exchanged && strstr(log, "net: address ") &&
             strstr(log, "gate: listening")) {
@@ -1440,18 +1498,27 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             }
             peer_failure = "the host's side did not end";
         }
-        if (gated && !sc->update && !sc->loop && !sc->fault && !sc->import && !exchanged &&
+        // A process of its own too, so that the console is read while it works.
+        if (gated && !sc->update && !sc->loop && !sc->fault && !sc->import && looping < 0 &&
             strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
-            exchanged = true;
-            peer_failure = six.pid ? gate_peer6(c, arch, six.port) : nullptr;
-            if (!peer_failure && six.pid)
-                printf("vx: %s: gate answered over IPv6\n", arch);
-            if (!peer_failure)
-                peer_failure = gate_peer(c, arch, gated);
-            if (peer_failure) {
-                why = "the host's side failed";
-                break;
+            fflush(stdout);
+            fflush(stderr);
+            looping = fork();
+            if (looping < 0)
+                die("cannot fork");
+            if (!looping) {
+                close(fd[0]);
+                const char *failure = six.pid ? gate_peer6(c, arch, six.port) : nullptr;
+                if (!failure && six.pid)
+                    printf("vx: %s: gate answered over IPv6\n", arch);
+                if (!failure)
+                    failure = gate_peer(c, arch, gated);
+                if (failure)
+                    fprintf(stderr, "vx: gate: %s\n", failure);
+                fflush(stdout);
+                _exit(failure ? 1 : 0);
             }
+            peer_failure = "the host's side did not end";
         }
         const char *panic = strstr(log, "panic:");
         if (!(sc && sc->panics) && panic && strchr(panic, '\n')) {
@@ -1479,11 +1546,14 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         close(cut[1]);
     }
     if (looping > 0) {
-        // QEMU has gone: the host's side has nothing left to talk to.
+        // QEMU has gone: the host's side has nothing left to talk to. It is
+        // given what is left of the run's own limit to say so.
         int ended = 0;
-        for (unsigned i = 0; i < 100 && waitpid(looping, &ended, WNOHANG) != looping; i++)
+        pid_t done;
+        while (!(done = waitpid(looping, &ended, WNOHANG)) &&
+               !clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec - start.tv_sec < limit)
             usleep(100000);
-        if (waitpid(looping, &ended, WNOHANG) == 0) {
+        if (!done) {
             kill(looping, SIGKILL);
             waitpid(looping, &ended, 0);
         }
@@ -1757,6 +1827,11 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         adopted++;
     if (!failure && adopted != sc->adopts)
         failure = fmt("a unit was adopted %u times, not %u", adopted, sc->adopts);
+    if (!failure && sc->in_order[0]) {
+        const char *first = strstr(log, sc->in_order[0]);
+        if (!first || !strstr(first, sc->in_order[1]) || strstr(log, sc->in_order[1]) < first)
+            failure = fmt("the log lacks \"%s\" and then \"%s\"", sc->in_order[0], sc->in_order[1]);
+    }
     for (size_t i = 0; !failure && i < 16 && sc->expect[i]; i++) {
         if (!strstr(log, sc->expect[i]))
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);

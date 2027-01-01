@@ -99,12 +99,16 @@ static const char *bring_up(void)
 }
 
 // Whether a write was stopped in address's page. Records arrive after the
-// completion may have, and a burst leaves older ones first: all are taken, for
-// a tenth of a second.
+// completion may have, and a burst leaves older ones first: all are taken, until
+// it is among them. It is bound to come, however slow the machine: one that
+// never does holds the boot, whose log says what it waits for.
 static bool faulted(uint64_t address)
 {
     bool found = false;
-    for (uint64_t end = drv_now() + SECOND / 10; !found && drv_now() < end; drv_sleep_us(1000)) {
+    for (unsigned turns = 1; !found; turns++, drv_sleep_us(1000)) {
+        if (turns % 5000 == 0)
+            vx_print("virtio-blk: still waiting for the fault at %llx",
+                     (unsigned long long)address);
         struct vx_stream_fault fault[8];
         uint64_t n = 0;
         do {

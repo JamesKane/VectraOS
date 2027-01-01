@@ -2,5 +2,7 @@
 service check
 program testsvc
 arg gate-silent
+arg net
 use gate
+use net
 until

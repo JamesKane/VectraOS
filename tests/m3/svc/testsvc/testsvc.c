@@ -70,9 +70,19 @@ static void greeting(void *ctx, struct nodetree_text *out)
     nodetree_printf(out, "hello %llu", (unsigned long long)server.nonce);
 }
 
+static struct dispatch_timer hang_timer;
+
+static void hang(struct dispatch_timer *t);
+
 static enum node_error control(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
+    // From any client, and once this call has been answered: what asks has seen
+    // what it needed to see of the server first.
+    if (is(vx_arg(1), "hang-asked") && n == 4 && !memcmp(text, "hang", 4)) {
+        dispatch_timer_arm(&server.loop, &hang_timer, now(), 0, hang);
+        return NODE_OK;
+    }
     bool holder = !nodetree_session_grant(nodetree_caller(server.tree));
     if (holder && n == 3 && !memcmp(text, "bye", 3)) {
         vx_print("testsvc: took its shutdown line");
@@ -82,8 +92,6 @@ static enum node_error control(void *ctx, const char *text, size_t n)
 }
 
 // ---- the one that stops answering ----
-
-static struct dispatch_timer hang_timer;
 
 static void hang(struct dispatch_timer *t)
 {
@@ -152,16 +160,31 @@ static bool contains(const char *text, const char *want)
     return false;
 }
 
-// Waits for the launcher's status to hold a line beginning so.
-static bool wait_status(struct ns *ns, const char *want, uint64_t ms)
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. A turn of such a wait, which says now and then
+// what is still awaited, so that a run the runner ends shows it.
+static void awaiting(const char *what)
+{
+    static uint64_t next;
+    if (now() >= next) {
+        if (next)
+            vx_print("testsvc: still waiting for '%s'", what);
+        next = now() + 10000 * MS;
+    }
+    nap(20);
+}
+
+// Whether the launcher's status holds a line beginning so, as it is now.
+static bool has_status(struct ns *ns, const char *want)
 {
     static char status[4096];
-    for (uint64_t end = now() + ms * MS; now() < end; nap(20)) {
-        if (text_of(ns, "/svc/launcher/status", status, sizeof status) && contains(status, want))
-            return true;
-    }
-    vx_print("testsvc: never '%s'", want);
-    return false;
+    return text_of(ns, "/svc/launcher/status", status, sizeof status) && contains(status, want);
+}
+
+static void wait_status(struct ns *ns, const char *want)
+{
+    while (!has_status(ns, want))
+        awaiting(want);
 }
 
 static int32_t tell(struct ns *ns, const char *path, const char *line)
@@ -224,12 +247,39 @@ static void see_process(void *ctx, const char *name, enum node_kind kind)
 }
 
 // For what another program has yet to say.
-static bool log_comes_to_hold(struct ns *ns, const char *want)
+static void wait_log(struct ns *ns, const char *want)
 {
-    for (unsigned tries = 0; tries < 100; tries++, nap(50))
-        if (log_holds(ns, want))
-            return true;
-    return false;
+    while (!log_holds(ns, want))
+        awaiting(want);
+}
+
+// The generation of devmgr's latest "bound NAME" event, 0 if it has none.
+static uint64_t last_bound(struct ns *ns, const char *name)
+{
+    static char text[4096];
+    char want[48];
+    size_t n = vx_snprintf(want, sizeof want, "bound %s\n", name);
+    want[n] = '\0';
+    uint64_t latest = 0;
+    if (!text_of(ns, "/svc/devmgr/events", text, sizeof text))
+        return 0;
+    for (const char *c = text; *c;) {
+        uint64_t generation = 0;
+        while (*c >= '0' && *c <= '9')
+            generation = generation * 10 + (uint64_t)(*c++ - '0');
+        if (*c == ' ' && !strncmp(c + 1, want, n))
+            latest = generation;
+        while (*c && *c++ != '\n') {
+        }
+    }
+    return latest;
+}
+
+// A driver of the device started after the one whose event was `before`.
+static void wait_bound(struct ns *ns, const char *name, uint64_t before)
+{
+    while (last_bound(ns, name) <= before)
+        awaiting(name);
 }
 
 // ---- a disk, by its port (M4) ----
@@ -254,15 +304,14 @@ static bool transfer(struct port *p, uint32_t op, uint64_t sector, unsigned buff
 {
     struct queue_cqe done = {};
     return port_submit(p, op, sector, buffer, offset, length, sector + 1) &&
-           port_wait(p, &done, now() + 5 * SECOND_NS) && done.tag == sector + 1 && !done.status &&
-           done.count == length;
+           port_wait(p, &done, 0) && done.tag == sector + 1 && !done.status && done.count == length;
 }
 
 // The test disk among dev/block's names: opened, its first sector in buffer 0.
-static bool open_disk(struct ns *ns, struct port *p, char *name, uint8_t **at)
+static void open_disk(struct ns *ns, struct port *p, char *name, uint8_t **at)
 {
     static char names[4][32];
-    for (unsigned tries = 0; tries < 100; tries++, nap(50)) {
+    for (;; awaiting("the test disk")) {
         memset(names, 0, sizeof names);
         if (ns_list(ns, "/svc/devmgr/dev/block", see_name, names))
             continue;
@@ -276,13 +325,12 @@ static bool open_disk(struct ns *ns, struct port *p, char *name, uint8_t **at)
             if (port_buffer(p, 2, &buffer, at) == 0 && transfer(p, 1, 0, buffer, 0, 512) &&
                 !memcmp(*at, "VECTRA-DISK", 11)) {
                 memcpy(name, names[i], 32);
-                return true;
+                return;
             }
             port_close(p);
             vx_close(&service);
         }
     }
-    return false;
 }
 
 static void check_disk(struct ns *ns)
@@ -291,10 +339,7 @@ static void check_disk(struct ns *ns)
     static char name[32], line[48];
     uint8_t *at = nullptr;
     uint64_t sectors = 0, size = 0, flags = 0;
-    bool open = open_disk(ns, &p, name, &at);
-    EXPECT(open);
-    if (!open)
-        return;
+    open_disk(ns, &p, name, &at);
     EXPECT(port_info(&p, &sectors, &size, &flags) == 0 && sectors == 2048 && size == 512);
     // Written from one place in the buffer, read back to another, across a page.
     for (unsigned i = 0; i < 1024; i++)
@@ -303,7 +348,7 @@ static void check_disk(struct ns *ns)
     memset(at, 0, 1024);
     EXPECT(transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1 && at[1023] == (uint8_t)(1023 * 7 + 1));
     struct queue_cqe done = {};
-    EXPECT(port_submit(&p, 1, sectors, 0, 0, 512, 5) && port_wait(&p, &done, now() + SECOND_NS) &&
+    EXPECT(port_submit(&p, 1, sectors, 0, 0, 512, 5) && port_wait(&p, &done, 0) &&
            done.status == PORT_ERROR_INVALID);
     verdict("port.disk");
 
@@ -312,16 +357,16 @@ static void check_disk(struct ns *ns)
         EXPECT(port_submit(&p, 2, 16 + i, 0, 0, 512, i));
     (void)vx_log_write(1, "test: panic.now", 15);
     for (unsigned i = 0; i < PORT_DEPTH; i++)
-        EXPECT(port_wait(&p, &done, now() + 5 * SECOND_NS) && !done.status);
+        EXPECT(port_wait(&p, &done, 0) && !done.status);
 
 #if VX_DEBUG
     // A device that does not answer: the request fails at its deadline, the
     // device is reset and works again.
     vx_snprintf(line, sizeof line, "stall %s", name);
     EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
-    nap(100);
-    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 6) && port_wait(&p, &done, now() + 10 * SECOND_NS) &&
-           done.tag == 6 && done.status == PORT_ERROR_TIMED_OUT);
+    wait_log(ns, "virtio-blk: told to stall");
+    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 6) && port_wait(&p, &done, 0) && done.tag == 6 &&
+           done.status == PORT_ERROR_TIMED_OUT);
     EXPECT(transfer(&p, 1, 8, 0, 0, 512) && at[0] == 1);
     verdict("port.deadline");
 #endif
@@ -335,9 +380,8 @@ static void check_disk(struct ns *ns)
     if (!contains(trusted, line)) {
         vx_snprintf(line, sizeof line, "stray %s", name);
         EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
-        nap(100);
-        EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 8) &&
-               port_wait(&p, &done, now() + 10 * SECOND_NS) && done.tag == 8 &&
+        wait_log(ns, "virtio-blk: told to stray");
+        EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 8) && port_wait(&p, &done, 0) && done.tag == 8 &&
                done.status == PORT_ERROR_IO);
         EXPECT(transfer(&p, 1, 8, 0, 0, 512) && at[0] == 1);
         verdict("port.stray");
@@ -345,30 +389,36 @@ static void check_disk(struct ns *ns)
 #endif
 
     // The driver is ended and started again; the client comes back to it and
-    // finds what it wrote.
+    // finds what it wrote. The new driver is the one opened: the old one may
+    // still answer for a while.
+    uint64_t before = last_bound(ns, name);
     vx_snprintf(line, sizeof line, "restart %s", name);
     EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
     // With a session open on it: what is owed comes back, gone or done.
-    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 7) && port_wait(&p, &done, now() + 10 * SECOND_NS) &&
-           done.tag == 7 && (!done.status || done.status == PORT_ERROR_GONE));
+    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 7) && port_wait(&p, &done, 0) && done.tag == 7 &&
+           (!done.status || done.status == PORT_ERROR_GONE));
     port_close(&p);
-    EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
+    wait_bound(ns, name, before);
+    open_disk(ns, &p, name, &at);
+    EXPECT(transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
     port_close(&p);
     verdict("port.restart");
 
 #if VX_DEBUG
     // Killed with writes at its device, not asked to stop: each comes back, and
     // the next instance has the disk (drivers §5).
-    EXPECT(open_disk(ns, &p, name, &at));
+    open_disk(ns, &p, name, &at);
+    before = last_bound(ns, name);
     for (unsigned i = 0; i < PORT_DEPTH; i++)
         EXPECT(port_submit(&p, 2, 32 + i, 0, 0, 512, i));
     vx_snprintf(line, sizeof line, "kill %s", name);
     EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
     for (unsigned i = 0; i < PORT_DEPTH; i++)
-        EXPECT(port_wait(&p, &done, now() + 10 * SECOND_NS) &&
-               (!done.status || done.status == PORT_ERROR_GONE));
+        EXPECT(port_wait(&p, &done, 0) && (!done.status || done.status == PORT_ERROR_GONE));
     port_close(&p);
-    EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
+    wait_bound(ns, name, before);
+    open_disk(ns, &p, name, &at);
+    EXPECT(transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
     port_close(&p);
     verdict("port.kill");
 #endif
@@ -383,12 +433,9 @@ static void check_net(struct ns *ns)
     uint8_t *at = nullptr;
     uint64_t mac = 0, mtu = 0, link = 0;
     bool open = false;
-    for (unsigned tries = 0; !open && tries < 100; tries++, nap(50))
-        open = !ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) &&
-               !port_open(&p, vx_self(), service);
-    EXPECT(open);
-    if (!open)
-        return;
+    while (ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) ||
+           port_open(&p, vx_self(), service))
+        awaiting("net0");
     EXPECT(port_info(&p, &mac, &mtu, &link) == 0 && mac && mtu == 1514 && link == 1);
     EXPECT(port_buffer(&p, 2, &buffer, &at) == 0);
     // Receives first: three places of 2 KiB; the frame goes from the fourth.
@@ -405,9 +452,8 @@ static void check_net(struct ns *ns)
     memcpy(f + 38, (const uint8_t[]){10, 0, 2, 2}, 4);
     EXPECT(port_submit(&p, 2, 0, buffer, 3 * 2048, 60, 10));
     bool sent = false, answered = false;
-    uint64_t until = now() + 5 * SECOND_NS;
     struct queue_cqe done = {};
-    while (!(sent && answered) && port_wait(&p, &done, until)) {
+    while (!(sent && answered) && port_wait(&p, &done, 0)) {
         if (done.tag == 10) {
             sent = !done.status && done.count == 60;
         } else if (!done.status && done.count >= 42 && done.tag < 3) {
@@ -416,6 +462,9 @@ static void check_net(struct ns *ns)
             answered |=
                 r[12] == 0x08 && r[13] == 0x06 && r[21] == 2 && r[31] == 2 && !memcmp(r, f + 6, 6);
         }
+        // Posted again: whatever else the network says takes a place too.
+        if (done.tag < 3 && !done.status && !answered)
+            EXPECT(port_submit(&p, 1, 0, buffer, (uint32_t)done.tag * 2048, 2048, done.tag));
     }
     EXPECT(sent && answered);
     // A machine with no unit in front lists what is not confined (§3.8).
@@ -439,25 +488,18 @@ static void check_net(struct ns *ns)
     if (!open)
         return;
     EXPECT(port_buffer(&p, 1, &buffer, &at) == 0 && port_submit(&p, 1, 0, buffer, 0, 2048, 1));
+    uint64_t before = last_bound(ns, "net0");
     EXPECT(tell(ns, "/svc/devmgr/ctl", "hang net0") == 0);
-    EXPECT(port_wait(&p, &done, now() + 30 * SECOND_NS) && done.status == PORT_ERROR_GONE);
+    EXPECT(port_wait(&p, &done, 0) && done.status == PORT_ERROR_GONE);
     port_close(&p);
     vx_close(&service);
-    bool gone = false, back = false;
-    for (unsigned tries = 0; !gone && tries < 200; tries++, nap(100)) {
-        struct handle h = {};
-        gone = ns_connect(ns, "/svc/devmgr/dev/net/net0", &h) != 0;
-        vx_close(&h);
-    }
-    for (unsigned tries = 0; gone && !back && tries < 100; tries++, nap(100)) {
-        if (!ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) &&
-            !port_open(&p, vx_self(), service)) {
-            back = true;
-            port_close(&p);
-        }
-        vx_close(&service);
-    }
-    EXPECT(gone && back);
+    // A new driver is bound, and answers.
+    wait_bound(ns, "net0", before);
+    while (ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) ||
+           port_open(&p, vx_self(), service))
+        awaiting("net0");
+    port_close(&p);
+    vx_close(&service);
     verdict("port.hang");
 
     // Unplugged (§4.4): what was posted fails, the name goes and stays gone.
@@ -469,18 +511,18 @@ static void check_net(struct ns *ns)
     EXPECT(port_buffer(&p, 1, &buffer, &at) == 0);
     EXPECT(port_submit(&p, 1, 0, buffer, 0, 2048, 1));
     EXPECT(tell(ns, "/svc/devmgr/ctl", "unplug net0") == 0);
-    EXPECT(port_wait(&p, &done, now() + 5 * SECOND_NS) && done.status);
+    EXPECT(port_wait(&p, &done, 0) && done.status);
     port_close(&p);
     vx_close(&service);
     // The name goes once devmgr has heard of its driver's end.
-    gone = false;
-    for (unsigned tries = 0; !gone && tries < 100; tries++, nap(50)) {
+    for (;; awaiting("net0 to go")) {
         struct handle h = {};
-        gone = ns_connect(ns, "/svc/devmgr/dev/net/net0", &h) != 0;
+        bool gone = ns_connect(ns, "/svc/devmgr/dev/net/net0", &h) != 0;
         vx_close(&h);
+        if (gone)
+            break;
     }
-    EXPECT(gone);
-    char text[1024];
+    static char text[4096];
     EXPECT(text_of(ns, "/svc/devmgr/events", text, sizeof text) && contains(text, "removed net0"));
     verdict("port.unplug");
 #endif
@@ -504,11 +546,11 @@ static int up(void)
            contains(devices, "ids=1af4:"));
     verdict("devmgr.listed");
     // The test disk's driver, started by devmgr, has read it.
-    EXPECT(log_comes_to_hold(ns, "virtio-blk.read pass"));
+    wait_log(ns, "virtio-blk.read pass");
     // Behind a unit the driver then provokes its faults: wait for the last.
     if (text_of(ns, "/svc/devmgr/status", devices, sizeof devices) &&
         contains(devices, "dma=confined"))
-        EXPECT(log_comes_to_hold(ns, "iommu.recovered "));
+        wait_log(ns, "iommu.recovered ");
     verdict("devmgr.driver");
     check_disk(ns);
     check_net(ns);
@@ -526,10 +568,14 @@ static int up(void)
 
 static void check_silent(struct ns *ns)
 {
-    // The one that never answers holds its user, and nobody else.
-    EXPECT(wait_status(ns, "mute starting", 2000));
-    EXPECT(wait_status(ns, "muteuser absent", 1));
-    EXPECT(wait_status(ns, "bystander running", 1));
+    // The one that never answers holds its user, and nobody else. That its user
+    // starts only after it was killed is the runner's to see in the log: a slow
+    // machine may bring this program up after that. That no one else is held
+    // while it is silent is test_super's, on its own clock.
+    wait_status(ns, "bystander running");
+    static char status[4096];
+    EXPECT(text_of(ns, "/svc/launcher/status", status, sizeof status));
+    EXPECT(!contains(status, "mute starting") || contains(status, "muteuser absent"));
     verdict("launcher.silent-holds-its-users");
 }
 
@@ -554,7 +600,7 @@ static void check_restart(struct ns *ns)
     char first[64], second[64];
     EXPECT(text_of(ns, "/svc/echo/greeting", first, sizeof first) && contains(first, "hello "));
     EXPECT(tell(ns, "/svc/launcher/ctl", "kill echo") == 0);
-    EXPECT(wait_status(ns, "restarts 1\n", 5000));
+    wait_status(ns, "restarts 1\n");
     // The next batch with no side effect succeeds, against the new instance.
     EXPECT(text_of(ns, "/svc/echo/greeting", second, sizeof second) && contains(second, "hello "));
     EXPECT(!is(first, second));
@@ -565,19 +611,19 @@ static void check_restart(struct ns *ns)
         char want[32];
         size_t n = vx_snprintf(want, sizeof want, "echo running restarts %u", i - 1);
         want[n] = '\0';
-        EXPECT(wait_status(ns, want, 10000));
+        wait_status(ns, want);
         EXPECT(tell(ns, "/svc/launcher/ctl", "kill echo") == 0);
         n = vx_snprintf(want, sizeof want, i < 6 ? "restarts %u" : "echo failed restarts 5", i);
         want[n] = '\0';
         if (i == 6)
-            EXPECT(wait_status(ns, want, 10000));
+            wait_status(ns, want);
     }
     // It stays down, and its client is told rather than left waiting.
     nap(500);
-    EXPECT(wait_status(ns, "echo failed restarts 5", 1));
+    EXPECT(has_status(ns, "echo failed restarts 5"));
     EXPECT(!text_of(ns, "/svc/echo/greeting", second, sizeof second));
     EXPECT(tell(ns, "/svc/launcher/ctl", "restart echo") == 0);
-    EXPECT(wait_status(ns, "echo running", 5000));
+    wait_status(ns, "echo running");
     EXPECT(text_of(ns, "/svc/echo/greeting", second, sizeof second) && contains(second, "hello "));
     verdict("launcher.sixth-restart-fails");
 }
@@ -585,7 +631,7 @@ static void check_restart(struct ns *ns)
 static void check_crash(struct ns *ns)
 {
     static char text[8192];
-    EXPECT(wait_status(ns, "crasher exited", 5000));
+    wait_status(ns, "crasher exited");
     EXPECT(text_of(ns, "/svc/launcher/crash/1", text, sizeof text));
     EXPECT(contains(text, "crash=user") && contains(text, "program=testsvc"));
     EXPECT(contains(text, "exception=unmapped address=0x10 "));
@@ -647,7 +693,7 @@ static void check_srv(struct ns *ns)
     node_build(&b);
     node_build_export(&b, fid);
     const struct node_batch_reply *out = nullptr;
-    EXPECT(node_build_call(&b, client, &reply, &out, now() + 10000 * MS) == 0 && !out->failure);
+    EXPECT(node_build_call(&b, client, &reply, &out, 0) == 0 && !out->failure);
     struct handle service = out ? wire_take(&reply.handles, out->handle) : (struct handle){};
     wire_message_release(&reply);
     ns_close(f);
@@ -661,12 +707,12 @@ static void check_srv(struct ns *ns)
 static void check_after(struct ns *ns)
 {
     // The hardware service that does not start: retried, failed, no reset.
-    EXPECT(wait_status(ns, "hwfail failed restarts 5", 10000));
-    EXPECT(wait_status(ns, "bystander running", 1));
+    wait_status(ns, "hwfail failed restarts 5");
+    EXPECT(has_status(ns, "bystander running"));
     verdict("launcher.hardware-start-failure");
     // The silent one is killed at its deadline, and then its user starts.
-    EXPECT(wait_status(ns, "mute exited", 15000));
-    EXPECT(wait_status(ns, "muteuser running", 5000));
+    wait_status(ns, "mute exited");
+    wait_status(ns, "muteuser exited");
     verdict("launcher.silent-killed");
 }
 
@@ -749,17 +795,13 @@ static bool launch(struct ns *ns, struct vx_images *images, const char *what, st
     return status == VX_OK;
 }
 
-// How it ended, within a few seconds.
+// How it ended.
 static struct vx_exit end_of(struct kid *k)
 {
     struct vx_exit end = {};
     struct vx_domain_status s = {};
-    if (vx_wait_dead(k->domain, now() + 10000 * MS, &s) != VX_OK) {
-        vx_domain_kill(k->domain, 1);
-        vx_print("testsvc: a child did not end");
-    } else {
-        vx_exit_read(vx_self(), k->domain, k->status, &end);
-    }
+    EXPECT(vx_wait_dead(k->domain, 0, &s) == VX_OK);
+    vx_exit_read(vx_self(), k->domain, k->status, &end);
     vx_close(&k->domain);
     vx_close(&k->status);
     vx_close(&k->notes);
@@ -807,6 +849,16 @@ static struct listed find(struct ns *ns, const char *name)
     return l;
 }
 
+// The one process of that name, once the last to have it has gone from /proc.
+static struct listed find_one(struct ns *ns, const char *name)
+{
+    for (;; awaiting(name)) {
+        struct listed l = find(ns, name);
+        if (l.count == 1)
+            return l;
+    }
+}
+
 static _Atomic uint32_t noted_self;
 
 static void own_note(const char *note)
@@ -815,14 +867,11 @@ static void own_note(const char *note)
         atomic_fetch_add(&noted_self, 1);
 }
 
-static bool posted_appears(struct ns *ns)
+static void wait_posted(struct ns *ns)
 {
     struct ns_stat s;
-    for (uint64_t end = now() + 10000 * MS; now() < end; nap(20)) {
-        if (!ns_stat(ns, "/srv/kid", &s))
-            return true;
-    }
-    return false;
+    while (ns_stat(ns, "/srv/kid", &s))
+        awaiting("/srv/kid");
 }
 
 // The connection /srv/kid hands out, mounted at /kid.
@@ -841,7 +890,7 @@ static bool reach_posted(struct ns *ns)
     if (!ns_file_session(f, &client, &fid)) {
         node_build(&b);
         node_build_export(&b, fid);
-        if (!node_build_call(&b, client, &reply, &out, now() + 10000 * MS) && !out->failure)
+        if (!node_build_call(&b, client, &reply, &out, 0) && !out->failure)
             service = wire_take(&reply.handles, out->handle);
     }
     wire_message_release(&reply);
@@ -871,13 +920,13 @@ static void check_children(struct ns *ns)
     // One that handles no notes ends at the first, with the note as message;
     // `kill` ends one too.
     EXPECT(launch(ns, &images, "kid-deaf", &k));
-    struct listed l = find(ns, "kid");
-    EXPECT(l.count == 1 && to_process(ns, l.pid, "note", "go away"));
+    struct listed l = find_one(ns, "kid");
+    EXPECT(to_process(ns, l.pid, "note", "go away"));
     end = end_of(&k);
     EXPECT(end.cause == VX_EXIT_NOTE && is(end.message, "go away"));
     EXPECT(launch(ns, &images, "kid-deaf", &k));
-    l = find(ns, "kid");
-    EXPECT(l.count == 1 && to_process(ns, l.pid, "ctl", "kill"));
+    l = find_one(ns, "kid");
+    EXPECT(to_process(ns, l.pid, "ctl", "kill"));
     end = end_of(&k);
     EXPECT(end.cause == VX_CAUSE_KILLED);
     verdict("launcher.notes");
@@ -887,7 +936,7 @@ static void check_children(struct ns *ns)
     EXPECT(vx_notify(own_note) == VX_OK);
     struct kid deaf;
     EXPECT(launch(ns, &images, "kid-noted", &k));
-    EXPECT(posted_appears(ns));
+    wait_posted(ns);
     char greeted[64];
     EXPECT(reach_posted(ns) && text_of(ns, "/kid/greeting", greeted, sizeof greeted) &&
            contains(greeted, "hello "));
@@ -908,14 +957,14 @@ static void check_children(struct ns *ns)
     verdict("launcher.posted");
 
     EXPECT(launch(ns, &images, "kid-deaf", &deaf));
-    struct listed self = find(ns, "check");
-    EXPECT(self.count == 1 && to_process(ns, self.pid, "notepg", "interrupt"));
+    struct listed self = find_one(ns, "check");
+    EXPECT(to_process(ns, self.pid, "notepg", "interrupt"));
     end = end_of(&k);
     EXPECT(end.cause == VX_CAUSE_EXIT && end.code == 7);
     end = end_of(&deaf);
     EXPECT(end.cause == VX_EXIT_NOTE);
-    for (uint64_t until = now() + 5000 * MS; !atomic_load(&noted_self) && now() < until;)
-        nap(10);
+    while (!atomic_load(&noted_self))
+        awaiting("its own note");
     EXPECT(atomic_load(&noted_self) == 1);
     verdict("launcher.process-group");
 
@@ -948,25 +997,33 @@ static int checker(void)
     return failures ? 1 : 0;
 }
 
-// gate stops answering when a service it needs does (M05-1 §4.2): its status is
+// gate stops answering when a service it needs does (M05-1 §4.2). Its status is
+// read once it answers, then the service is asked to hang, and gate's status is
 // read until it answers no longer. The call that finds out takes ns's 30 s.
-static int gate_silent(void)
+static int gate_silent(const char *needed)
 {
     struct ns *ns = ns_from_startup();
     static char text[256];
-    if (!ns)
+    if (!ns || !needed)
         return 2;
-    bool answered = false;
-    for (unsigned i = 0; i < 100; i++, nap(200)) {
-        size_t got = 0;
-        if (ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got))
-            break;
-        answered = true;
-    }
     size_t got = 0;
-    bool silent = answered && ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got);
+    while (ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got))
+        awaiting("gate's status");
+    char path[64];
+    size_t n = vx_snprintf(path, sizeof path, "/svc/%s/ctl", needed);
+    path[n] = '\0';
+    int32_t asked = tell(ns, path, "hang");
+    if (asked) {
+        vx_print("testsvc: ask %s to hang: %d", needed, asked);
+        vx_print("vx-check: m5.gate.silent fail");
+        return 1;
+    }
+    while (!ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got))
+        awaiting("gate to stop answering");
+    bool silent = ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got) != 0;
     vx_print("vx-check: m5.gate.silent %s", silent ? "pass" : "fail");
-    return silent ? 0 : 1;
+    nap(0); // the runner ends the run: gate says its line in its own time
+    return 0;
 }
 
 int vx_main(void)
@@ -974,7 +1031,7 @@ int vx_main(void)
     const char *part = vx_arg(1);
     if (!part)
         return 2;
-    if (is(part, "echo") || is(part, "hang"))
+    if (is(part, "echo") || is(part, "hang") || is(part, "hang-asked"))
         return serve();
     if (is(part, "kid-fault")) {
         vx_free((void *)16); // faults inside liburt
@@ -984,15 +1041,16 @@ int vx_main(void)
         nap(0);
     if (is(part, "kid-noted"))
         return noted();
-    if (is(part, "linger")) {
-        // Long enough for beats to stop and the watchdog's gate to say so,
-        // and less than the 30 s in which it says so without any beat.
-        nap(16000);
-        vx_print("vx-check: m3.launcher.hung-remote-member pass");
+    if (is(part, "gate-silent"))
+        return gate_silent(vx_arg(2));
+    // Keeps the launch going: the runner ends it once the watchdog has refused.
+    if (is(part, "linger"))
+        nap(0);
+    // Says that it started, which the runner looks for after what it waited on.
+    if (is(part, "held")) {
+        vx_print("testsvc: muteuser starts");
         return 0;
     }
-    if (is(part, "gate-silent"))
-        return gate_silent();
     if (is(part, "mute") || is(part, "idle"))
         nap(0);
     if (is(part, "crash")) {

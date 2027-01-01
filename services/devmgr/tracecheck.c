@@ -46,8 +46,15 @@ bool trace_clock_check(struct handle lease)
         uint32_t rate = 10'000, stop = 0;
         trace_mark(&thread, "from");
         ok = vx_trap_call(trap, VX_TRAP_SAMPLER, &rate, sizeof rate) == VX_OK;
-        // Running, not sleeping: a sample is of the thread on the core.
-        for (uint64_t until = trace_ticks() + hz / 20; ok && trace_ticks() < until;) {
+        // Running, not sleeping: a sample is of the thread on the core. Until
+        // there is one, whatever its time: how long that takes is the machine's
+        // affair, and whether its time lies between the marks is what is tested.
+        for (uint64_t said = trace_ticks();
+             ok && !sampled((uint8_t *)(uintptr_t)at, cores, 0, UINT64_MAX);) {
+            if (trace_ticks() - said > 5 * hz) {
+                vx_print("devmgr: still waiting for a sample of the tracing thread");
+                said = trace_ticks();
+            }
         }
         ok = vx_trap_call(trap, VX_TRAP_SAMPLER, &stop, sizeof stop) == VX_OK && ok;
         trace_mark(&thread, "to");

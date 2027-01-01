@@ -39,17 +39,25 @@ static bool holds(const char *text, size_t n, const char *want)
     return false;
 }
 
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. A turn of such a wait, which says now and then
+// what is still awaited, so that a run the runner ends shows it.
+static void awaiting(const char *what, unsigned *turns)
+{
+    if (++*turns % 500 == 0)
+        vx_print("importcheck: still waiting for '%s'", what);
+    nap(20);
+}
+
 // Whether a file comes to hold `want`.
 static bool wait_text(struct ns *ns, const char *path, const char *want)
 {
     static char text[4096];
-    for (unsigned tries = 0; tries < 500; tries++, nap(20)) {
+    for (unsigned turns = 0;; awaiting(want, &turns)) {
         size_t got = 0;
         if (!ns_read_file(ns, path, text, sizeof text, &got) && holds(text, got, want))
             return true;
     }
-    vx_print("importcheck: %s never said \"%s\"", path, want);
-    return false;
 }
 
 // Follows the log until a line holds `want`.
@@ -169,6 +177,9 @@ static bool drops(struct ns *ns)
                      NODE_ERROR_DISCONNECTED);
     ok &= expect("while lost", ns_read_file(ns, "/n/host/sub/deep", text, sizeof text, &got),
                  NODE_ERROR_DISCONNECTED);
+    // The host answers no new connection until it has this line from the runner:
+    // however slow we are, what is above was read while the peer was lost.
+    vx_print("importcheck: the peer was seen lost");
     // Dialled again, by itself.
     ok &= wait_text(ns, "/svc/gate/status", "ready");
     ok &= is_text(ns, "/n/host/hello", "hello from the host\n");
@@ -185,8 +196,8 @@ static bool lets_go(struct ns *ns)
     struct ns_stat st;
     int32_t e = 0;
     // Torn down by gate's loop, just after the reply.
-    for (unsigned i = 0; i < 100 && (e = ns_stat(ns, "/n/host", &st)) != NODE_ERROR_NOT_FOUND; i++)
-        nap(20);
+    for (unsigned turns = 0; (e = ns_stat(ns, "/n/host", &st)) != NODE_ERROR_NOT_FOUND;)
+        awaiting("/n/host to go", &turns);
     ok &= expect("gone", e, NODE_ERROR_NOT_FOUND);
     ok &=
         expect("unimport twice", ns_write_file(ns, CTL, "unimport host", 13), NODE_ERROR_NOT_FOUND);

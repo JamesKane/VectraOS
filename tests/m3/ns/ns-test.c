@@ -18,6 +18,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define ALL_RIGHTS                                                                                 \
     (NODE_RIGHTS_READ | NODE_RIGHTS_WRITE | NODE_RIGHTS_CREATE | NODE_RIGHTS_REMOVE |              \
      NODE_RIGHTS_EXEC | NODE_RIGHTS_ATTACH)
@@ -50,7 +54,7 @@ static uint64_t now(void)
 
 static uint64_t soon(void)
 {
-    return now() + 20000 * MS;
+    return now() + NEVER_MS * MS;
 }
 
 static bool is(const char *a, const char *b)
