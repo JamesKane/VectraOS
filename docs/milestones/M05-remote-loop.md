@@ -149,6 +149,48 @@ What QEMU does not show: a reset does not lose writes that were not flushed
 (the host model does that); arm64's unit takes a refusing driver's mapping away,
 so the refused warm boot happens only on amd64; no watchdog reset.
 
+### Exit record (2027-01-01, QEMU only)
+
+Everything above is shown by the scenarios listed, on both architectures, debug
+build. The board was not used.
+
+Measured, reported and not judged. The host was also building and running other
+boots for some runs, and QEMU's user network is not a real link.
+
+| | |
+|---|---|
+| warm boot, request to new system ready | 4.9 to 7.0 s in the last full run (the platform §5 budget is 5 s, on the board) |
+| push of a kernel and boot image, about 16 MB | 13 to 23 MB/s |
+
+Moved out of M5:
+
+- `import` (9P): the design's one trigger is `/svc/gate/ctl`, which M5 does not
+  build, and no session request defines it. `export` is built, read-only.
+- `/data/lib/ndb/local` waits for the volume (M9).
+- A multicast filter in virtio-net, which IPv6 needs on hardware (M6).
+
+Differences from the design, to settle or to fold into its pages:
+
+- `update` is refused while the running slot is unproved, including after a
+  rollback; it would otherwise overwrite the only good slot.
+- `status` has `build=`, which `commit stamp=` names, and `abi=`, which a push
+  is checked against.
+- The SMMU's adoption with reserved streams is not built; nothing brings one up
+  before M6.
+- Of drivers §4.5's order: no bus-mastering sweep of functions with no driver,
+  no platform reset or power cut, no provider step.
+- On a unit with no IOMMU a driver's report that it reset its device releases
+  the device's DMA at shutdown.
+- A warm boot is refused where a redistributor cannot turn LPIs off.
+- `poweroff` stops everything but does not turn the machine off.
+- No command builds a real node's first image: its key, trust list and network
+  settings are made for test images only. M6 needs it.
+- A service cannot ask for a smaller budget than 32 MiB.
+
+Not shown by any test: the warm boot's cache, GIC and SMMU handling on
+hardware; a watchdog reset; a power cut that loses unflushed writes, outside the
+host model.
+
 ## Risks and unknowns
 
 - `net` is the largest new code here and the loop waits on it. Start it first; it
