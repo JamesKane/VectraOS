@@ -38,7 +38,7 @@ bool manifest_decode(const uint8_t *b, size_t n, struct manifest *out)
         f->size = get64(e + 24);
         memcpy(f->sha256, e + 32, 32);
         for (uint32_t j = 0; j < i; j++) {
-            if (memcmp(out->file[j].name, f->name, MANIFEST_NAME) == 0)
+            if (strncmp(out->file[j].name, f->name, MANIFEST_NAME) == 0) // up to the NUL
                 return false;
         }
     }

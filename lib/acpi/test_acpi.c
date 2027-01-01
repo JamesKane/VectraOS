@@ -162,10 +162,10 @@ static void test_amd64(void)
     set(e + 4, 0xFEC00000, 4);
     seal(madt, 44 + 36, 9);
 
-    uint8_t *dsdt = table("DSDT", 36 + 16, false);
+    uint8_t *dsdt = table("DSDT", 36 + 11, false); // the package ends the table
     static const uint8_t s5[] = {'_', 'S', '5', '_', 0x12, 0x06, 0x04, 0x0A, 0x05, 0x0A, 0x05};
     memcpy(dsdt + 36, s5, sizeof s5);
-    seal(dsdt, 52, 9);
+    seal(dsdt, 47, 9);
 
     uint8_t *fadt = table("FACP", 148, true);
     set(fadt + 40, at(dsdt), 4);

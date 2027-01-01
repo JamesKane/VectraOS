@@ -41,7 +41,9 @@ enum domain_phase : uint32_t {
 
 // A thread leaves. True if the caller must queue the job: the last thread of a
 // live domain ends it, and the last one a walk left behind wakes the job.
-[[nodiscard]] static inline bool domstate_count_out(mc_u32 *word)
+// *ended: this call ended the domain, so its cause and code are the caller's to
+// write, before the job is queued. Nobody else has them, as with domstate_kill.
+[[nodiscard]] static inline bool domstate_count_out(mc_u32 *word, bool *ended)
 {
     uint32_t s = mc_load(word, memory_order_relaxed), next;
     bool queue;
@@ -49,6 +51,7 @@ enum domain_phase : uint32_t {
         uint32_t count = DOMSTATE_COUNT(s) - 1;
         enum domain_phase phase = DOMSTATE_PHASE(s);
         queue = !count && (phase == DOMAIN_LIVE || phase == DOMAIN_WAITING);
+        *ended = !count && phase == DOMAIN_LIVE;
         if (queue)
             phase = phase == DOMAIN_LIVE ? DOMAIN_WALKING : DOMAIN_REAPING;
         next = DOMSTATE(phase, count);

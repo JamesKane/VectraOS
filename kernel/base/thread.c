@@ -262,12 +262,13 @@ void thread_finish(struct thread *t)
         t->in_domain.next->prev = t->in_domain.prev;
     }
     // The last thread of a live domain ends it, with its own code.
-    uint32_t word = mc_load(&d->state, memory_order_acquire);
-    if (DOMSTATE_PHASE(word) == DOMAIN_LIVE && DOMSTATE_COUNT(word) == 1) {
+    bool ended;
+    bool queue = domstate_count_out(&d->state, &ended);
+    if (ended) {
         d->cause = VX_CAUSE_EXIT;
         d->end_code = t->exit_code;
     }
-    if (domstate_count_out(&d->state))
+    if (queue)
         object_queue(&d->object, QUEUE_NOTIFY);
     {
         LOCKED(&t->watch_lock);

@@ -86,8 +86,9 @@ static bool short_char(int c)
     return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr("_-~!#$%&'()@^{}", c));
 }
 
-// Sets the 8.3 name; a long entry is needed unless the name is already one.
-static void make_short(struct node *nodes, int count, struct node *n)
+// Sets the 8.3 name before any number; a long entry is needed unless the name
+// is already one.
+static void make_basis(struct node *n)
 {
     memset(n->short_name, ' ', 11);
     const char *dot = strrchr(n->name, '.');
@@ -107,8 +108,15 @@ static void make_short(struct node *nodes, int count, struct node *n)
         if (short_char(upper(dot[1 + i])))
             n->short_name[e++] = (char)upper(dot[1 + i]);
     }
-    if (exact)
-        return;
+}
+
+// A long name's 8.3 name gets ~N, unique among the siblings' final ones: those
+// that are 8.3 already, wherever they stand, and those numbered before it.
+static void number_short(struct node *nodes, int count, struct node *n)
+{
+    size_t o = 0;
+    while (o < 6 && n->short_name[o] != ' ')
+        o++;
 
     // Append ~N, unique among the siblings made so far.
     for (int number = 1;; number++) {
@@ -123,6 +131,7 @@ static void make_short(struct node *nodes, int count, struct node *n)
         bool taken = false;
         for (int i = 0; i < count; i++) {
             if (&nodes[i] != n && nodes[i].parent == n->parent &&
+                (&nodes[i] < n || !nodes[i].long_entry) &&
                 !memcmp(nodes[i].short_name, n->short_name, 11))
                 taken = true;
         }
@@ -390,7 +399,11 @@ const char *image_write(uint8_t *image, const struct image_file *files, size_t n
     if (error)
         return error;
     for (int i = 1; i < count; i++)
-        make_short(nodes, i, &nodes[i]);
+        make_basis(&nodes[i]);
+    for (int i = 1; i < count; i++) {
+        if (nodes[i].long_entry)
+            number_short(nodes, count, &nodes[i]);
+    }
     if (!together_fits(nodes, count))
         return "entries that cannot share a block";
 

@@ -135,7 +135,7 @@ static bool run(const struct mc_model *m)
 // last thread ----
 
 static mc_u32 state, queued;
-static int reaps, threads_alive;
+static int reaps, threads_alive, ends;
 static bool mutate_pop;
 
 static void push(void)
@@ -148,19 +148,27 @@ static void domain_setup(void)
     reaps = 0;
     mc_store(&queued, 0, memory_order_relaxed);
     threads_alive = 1;
+    ends = 0;
     mc_store(&state, DOMSTATE(DOMAIN_LIVE, 1), memory_order_relaxed);
 }
 
 static void killer(void)
 {
-    if (domstate_kill(&state))
+    if (domstate_kill(&state)) {
+        ends++; // writes the cause and the code
         push();
+    }
 }
 
 static void leaving_thread(void)
 {
     threads_alive--;
-    if (domstate_count_out(&state))
+    bool ended;
+    bool queue = domstate_count_out(&state, &ended);
+    if (ended)
+        ends++;
+    MC_ASSERT(ends <= 1); // one writer of why the domain ended
+    if (queue)
         push();
 }
 
