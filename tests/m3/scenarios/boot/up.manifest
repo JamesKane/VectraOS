@@ -7,4 +7,5 @@ mount /proc proc
 mount /boot bootfs
 use log
 use devmgr
+grant devmgr ctl
 until
