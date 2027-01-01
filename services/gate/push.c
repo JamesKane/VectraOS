@@ -364,7 +364,8 @@ void transfer_request(struct conn *c, enum gc_op op, const struct gw_request *r)
     }
     }
     if (!ok) {
-        gate.alone = false;
+        if (gc_op_info(op)->alone) // else it is another's
+            gate.alone = false;
         refuse(GP_FAILED, "the launcher does not answer");
     }
 }

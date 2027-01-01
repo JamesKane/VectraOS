@@ -101,6 +101,7 @@ void conns_drop_all(void)
         close_conn(&conns[i]);
     if (writing.rpc.busy) {
         rpc_cancel(&writing.rpc);
+        fid_clunk(&links[LINK_NODE], writing.fid);
         gate.alone = false;
     }
 }
