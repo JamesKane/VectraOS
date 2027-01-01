@@ -33,13 +33,13 @@ static char *home(void)
     return fmt("%s/.config/vectra", user);
 }
 
-static void random_bytes(uint8_t *out, size_t n)
+void remote_random(uint8_t *out, size_t n)
 {
     if (getentropy(out, n))
         die("no random bytes: %s", strerror(errno));
 }
 
-static void host_key(uint8_t out[NOISE_KEY])
+void remote_key(uint8_t out[NOISE_KEY])
 {
     char *path = fmt("%s/key", home());
     size_t n = 0;
@@ -52,7 +52,7 @@ static void host_key(uint8_t out[NOISE_KEY])
         return;
     }
     make_dirs(path);
-    random_bytes(out, NOISE_KEY);
+    remote_random(out, NOISE_KEY);
     // Never over a key that is there, and never readable by another.
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0 || write(fd, out, NOISE_KEY) != NOISE_KEY || close(fd))
@@ -62,7 +62,7 @@ static void host_key(uint8_t out[NOISE_KEY])
 void remote_host_public(uint8_t out[32])
 {
     uint8_t key[NOISE_KEY];
-    host_key(key);
+    remote_key(key);
     crypto_x25519_public(out, key);
     crypto_wipe(key, sizeof key);
 }
@@ -104,7 +104,7 @@ void remote_node_set(const char *name, const char *address, const uint8_t key[32
 }
 
 // A node by name: its address and public key.
-static void find_node(const char *name, char **address, uint8_t key[NOISE_KEY])
+void remote_find(const char *name, char **address, uint8_t key[32])
 {
     char *path = fmt("%s/nodes", home());
     size_t n = 0;
@@ -184,8 +184,8 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
         die("the request is too long");
     bool has_data = op == GC_OP_STATUS || op == GC_OP_LOG || op == GC_OP_PANIC_RECORD;
 
-    host_key(key);
-    random_bytes(ephemeral, sizeof ephemeral);
+    remote_key(key);
+    remote_random(ephemeral, sizeof ephemeral);
     gc_host(&c, in, sizeof in, key, node, ephemeral, out, now());
     crypto_wipe(key, sizeof key);
     crypto_wipe(ephemeral, sizeof ephemeral);
@@ -278,7 +278,7 @@ int remote_command(int argc, char **argv)
         die("%s", usage);
     char *address;
     uint8_t node[NOISE_KEY];
-    find_node(argv[1], &address, node);
+    remote_find(argv[1], &address, node);
     signal(SIGPIPE, SIG_IGN);
     int fd = dial(address);
     int status = session(fd, node, op, request.word, request.count);
