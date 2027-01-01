@@ -104,6 +104,7 @@ enum gc_op : uint8_t {
     GC_OP_ROLLBACK,
     GC_OP_TRUST,
     GC_OP_UNTRUST,
+    GC_OP_EXPORT, // then 9P2000 both ways, as data records
     GC_OPS
 };
 

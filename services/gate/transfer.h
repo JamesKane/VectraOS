@@ -19,6 +19,7 @@ bool conn_room(const struct conn *c, size_t n);
 // Data from the host comes next: gives the connection this buffer for it.
 void conn_expect_data(struct conn *c, uint8_t *buffer, size_t capacity);
 void conn_read_more(struct conn *c);
+void conn_abort(struct conn *c); // closes at once
 
 // ---- push.c, for conn.c ----
 

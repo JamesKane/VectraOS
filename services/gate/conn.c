@@ -3,6 +3,7 @@
 // of net's, taken from /net/tcp/N/listen, with the state machine of
 // lib/gateconn over it. factotum answers its handshake; the key it then names
 // is looked up before any byte goes back.
+#include "export.h"
 #include "transfer.h"
 #include "update.h"
 
@@ -73,6 +74,7 @@ static void close_conn(struct conn *c)
     if (!c->used)
         return;
     transfer_closed(c);
+    export_closed(c);
     c->used = false;
     update_closed(c);
     rpc_cancel(&c->read);
@@ -147,6 +149,8 @@ static void wrote(struct rpc *r, int32_t result, const struct node_batch_reply *
         log_next(c);
     if (c->used)
         transfer_wrote(c);
+    if (c->used)
+        export_wrote(c);
     if (c->used && !c->length)
         update_drained(c);
 }
@@ -325,7 +329,7 @@ static void request(struct conn *c, const struct gc_item *item)
     peers[i].roles = e->roles;
     enum gc_op op;
     if (!gc_op_parse(&r, &op)) {
-        bool later = !strcmp(r.word[0], "export") || !strcmp(r.word[0], "import");
+        bool later = !strcmp(r.word[0], "import");
         answer(c, later ? GP_NOT_BUILT : GP_BAD,
                later ? "not built yet" : "no such operation, or wrong arguments");
         return;
@@ -350,6 +354,9 @@ static void request(struct conn *c, const struct gc_item *item)
     case GC_OP_RUN:
     case GC_OP_WARMBOOT:
         transfer_request(c, op, &r);
+        return;
+    case GC_OP_EXPORT:
+        export_request(c, &r);
         return;
     case GC_OP_TRUST:
     case GC_OP_UNTRUST:
@@ -449,14 +456,15 @@ static void input(struct conn *c, const uint8_t *data, size_t n)
             drop(c, item.why);
             return;
         case GC_DATA:
-            if (!update_data(c, item.data, item.length, false) &&
+            if (!export_data(c, item.data, item.length) &&
+                !update_data(c, item.data, item.length, false) &&
                 !transfer_data(c, item.data, item.length)) {
                 drop(c, "data nobody asked for");
                 return;
             }
             break;
         case GC_END:
-            if (!update_data(c, item.data, 0, true) && !transfer_end(c)) {
+            if (!export_end(c) && !update_data(c, item.data, 0, true) && !transfer_end(c)) {
                 drop(c, "data nobody asked for");
                 return;
             }
@@ -472,7 +480,7 @@ static void read_next(struct conn *c);
 
 static bool may_read(const struct conn *c)
 {
-    return !update_paused(c) && transfer_may_read(c);
+    return !update_paused(c) && transfer_may_read(c) && export_may_read(c);
 }
 
 static void received(struct rpc *r, int32_t result, const struct node_batch_reply *reply)
@@ -548,6 +556,11 @@ void conn_expect_data(struct conn *c, uint8_t *buffer, size_t capacity)
 {
     c->bulk = true;
     gc_buffer(&c->gc, buffer, capacity);
+}
+
+void conn_abort(struct conn *c)
+{
+    close_conn(c);
 }
 
 void conn_read_more(struct conn *c)

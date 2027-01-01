@@ -20,6 +20,7 @@ static const struct gc_op_info ops[GC_OPS] = {
     [GC_OP_ROLLBACK] = {"rollback", A, 0, 0, false, true},
     [GC_OP_TRUST] = {"trust", A, 3, 3, false, true},
     [GC_OP_UNTRUST] = {"untrust", A, 1, 1, false, true},
+    [GC_OP_EXPORT] = {"export", T, 1, 1, true, false},
 };
 
 const struct gc_op_info *gc_op_info(enum gc_op op)

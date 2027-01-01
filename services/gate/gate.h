@@ -18,7 +18,9 @@
 
 // ---- link.c: the sessions and the calls on them ----
 
+// After LINKS come the trees gate exports (export.c).
 enum link_name { LINK_NET, LINK_FACTOTUM, LINK_LOG, LINK_LAUNCHER, LINK_NODE, LINK_ESP, LINKS };
+#define EXPORTS 4
 
 struct link {
     const char *mount;
@@ -43,7 +45,7 @@ struct rpc {
     void *ctx;
 };
 
-extern struct link links[LINKS];
+extern struct link links[LINKS + EXPORTS];
 
 // The batch the next rpc_send sends.
 struct node_builder *rpc_build(void);

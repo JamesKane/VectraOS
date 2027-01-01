@@ -9,6 +9,7 @@
 //
 // Its endpoint is answered only while net and factotum answer it (§4.2): the
 // launcher's heartbeat stops if either hangs.
+#include "export.h"
 #include "update.h"
 
 #define PROBE_PERIOD (2 * GC_SECOND)
@@ -162,6 +163,7 @@ static void mend(void)
         if (!l->up)
             (void)link_attach(l, gate.ns);
     }
+    export_mend(gate.ns);
 }
 
 // ---- its own tree ----
@@ -221,6 +223,7 @@ int vx_main(void)
             vx_print("gate: refused '%s'", vx_arg(i));
     }
     read_trust();
+    export_init(gate.ns);
     char key[32] = {};
     size_t got = 0;
     gate.have_key = !ns_read_file(gate.ns, "/svc/factotum/status", key, sizeof key, &got) &&

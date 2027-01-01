@@ -8,9 +8,10 @@
 #define REPLY_ROOM 12288u  // of one call
 #define BULK_ROOM 40960u   // of one of net's, which may carry a push
 #define CLUNKS 4           // at once
-#define CLUNK_QUEUE 128
+#define CLUNK_QUEUE 384
+#define EXPORT_HALF (128u * 1024)
 
-struct link links[LINKS] = {
+struct link links[LINKS + EXPORTS] = {
     [LINK_NET] = {.mount = "/net"},     [LINK_FACTOTUM] = {.mount = "/svc/factotum"},
     [LINK_LOG] = {.mount = "/svc/log"}, [LINK_LAUNCHER] = {.mount = "/svc/launcher"},
     [LINK_NODE] = {.mount = "/node"},   [LINK_ESP] = {.mount = "/svc/esp"},
@@ -30,10 +31,11 @@ bool link_attach(struct link *l, struct ns *ns)
         if (vx_duplicate(member[i].service, VX_R_GRANT | VX_R_INSPECT | VX_R_BADGE_CALL,
                          &l->badge) != VX_OK)
             return false;
-        session_client_init(&l->client, &(struct session_client_config){.self = vx_self(),
-                                                                        .service = l->badge,
-                                                                        .protocol = &node_protocol,
-                                                                        .half = HALF});
+        session_client_init(&l->client, &(struct session_client_config){
+                                            .self = vx_self(),
+                                            .service = l->badge,
+                                            .protocol = &node_protocol,
+                                            .half = l < &links[LINKS] ? HALF : EXPORT_HALF});
         if (session_client_attach(&l->client, gate_now() + GC_SECOND) != VX_OK) {
             vx_close(&l->badge);
             return false;

@@ -106,7 +106,8 @@ static void test_trust(void)
 static void test_roles(void)
 {
     for (unsigned op = 0; op < GC_OPS; op++) {
-        bool reads = op == GC_OP_STATUS || op == GC_OP_LOG || op == GC_OP_PANIC_RECORD;
+        bool reads = op == GC_OP_STATUS || op == GC_OP_LOG || op == GC_OP_PANIC_RECORD ||
+                     op == GC_OP_EXPORT; // any listed key; the trees are read-only
         CHECK(gw_role_allows(GW_ROLE_TERMINAL, gc_op_info((enum gc_op)op)->role) == reads);
         CHECK(gw_role_allows(GW_ROLE_ADMIN, gc_op_info((enum gc_op)op)->role));
     }
