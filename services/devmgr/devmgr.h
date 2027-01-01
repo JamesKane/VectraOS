@@ -54,6 +54,8 @@ struct segment *segment_of(struct machine *m, uint16_t number);
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree);
 // ctl "restart NAME", NAME as under dev/<class>/.
 bool drivers_restart(const char *name);
+// Every driver quiesced and ended for good, for a warm boot or power off.
+void drivers_shutdown(void);
 #if VX_DEBUG
 // ctl "hang NAME" and "stall NAME", a test's: DRV_HANG and DRV_STALL (§5).
 bool drivers_fault(const char *name, uint64_t bit);

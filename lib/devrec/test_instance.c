@@ -13,6 +13,7 @@ static struct model {
     int streams_made, streams_ended;
     char order[64];
     unsigned n;
+    bool quiesced; // its driver reset the device, and said so
 } m;
 
 static void note(char c)
@@ -86,7 +87,8 @@ static void do_stream_end(void *)
     note('e');
     CHECK(m.stream);
     // I3: nothing is freed that the device could still write.
-    CHECK(m.confined_unit || m.answer == PCI_STOPPED_RESET);
+    CHECK(m.confined_unit || m.answer == PCI_STOPPED_RESET ||
+          (m.quiesced && m.answer == PCI_STOPPED_QUIET));
     m.stream = false;
     m.streams_ended++;
 }
@@ -144,6 +146,22 @@ static void test_will_not_stop(void)
     CHECK(order("xpe") && !i.frozen && !m.stream);
 }
 
+// At an ordered shutdown the driver says its device is reset: with that, quiet
+// is enough to let go; unsure is not.
+static void test_quiesced(void)
+{
+    struct devrec_instance i = fresh(false, PCI_STOPPED_QUIET);
+    CHECK(devrec_start(&i) == VX_OK && order("lwsvg"));
+    i.quiesced = m.quiesced = true;
+    devrec_end(&i);
+    CHECK(!i.stream && !i.frozen);
+    i = fresh(false, PCI_STOPPED_UNSURE);
+    CHECK(devrec_start(&i) == VX_OK && order("lwsvg"));
+    i.quiesced = m.quiesced = true;
+    devrec_end(&i);
+    CHECK(i.stream && i.frozen);
+}
+
 static void test_failures(void)
 {
     static const char *const want[] = {"lxp", "lwxp", "lwsxp", "lwsvxpe", "lwsvgxpe"};
@@ -180,6 +198,7 @@ static void test_unplug(void)
 int main(void)
 {
     test_unplug();
+    test_quiesced();
     test_restart();
     test_will_not_stop();
     test_failures();
