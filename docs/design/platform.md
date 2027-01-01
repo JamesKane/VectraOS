@@ -138,7 +138,7 @@ The `esp` service does it: the protocol, the order of writes and what a cut leav
 
 Errors: no room for a slot (install prevented this; fail, write nothing), source short or empty, read-back mismatch, trial running, no ESP.
 
-Over a remote session ([services §3.3](services.md)): `vx update NODE` builds, pushes the files into memory on the node with length and SHA-256 checked, runs `update` there, reboots, reconnects and commits.
+Over a remote session ([services §3.3](services.md)): `vx update NODE` builds, pushes the files into memory on the node with length and SHA-256 checked, runs `update` there, reboots, reconnects and commits (`mode=auto`: waits for the node's own commit; `mode=manual`: leaves the trial to `vx commit`). `--stage` stops after `update`.
 
 ### 3.6 Install
 
