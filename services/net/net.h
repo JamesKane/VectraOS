@@ -3,6 +3,7 @@
 // the stack, the conversations and the card.
 #pragma once
 #include <inet/dhcp.h>
+#include <inet/scope.h>
 #include <inet/tcp.h>
 #include <nodeserve/nodeserve.h>
 #include <ns/ns.h>

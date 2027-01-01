@@ -14,6 +14,9 @@
 #define TCP_RTO_MIN_NS UINT64_C(1000000000)
 #define TCP_RTO_MAX_NS UINT64_C(60000000000)
 #define TCP_RETRIES 8 // retransmissions before a connection is given up
+// Of a SYN-ACK: a call not answered is dropped after 7 s, not some minutes,
+// since it holds a place in the listener's backlog.
+#define TCP_SYN_RETRIES 2
 #define TCP_ACK_DELAY_NS UINT64_C(200000000)
 
 enum tcp_state : uint8_t {
@@ -69,6 +72,8 @@ struct tcp_conn {
     uint32_t timed_seq;
     uint64_t timed_at, srtt, rttvar, rto;
     uint64_t retransmit_at, ack_at; // INET_NEVER: not running
+    uint64_t challenge_window;      // this connection's own bound (RFC 5961 §7)
+    unsigned challenges;
 
     void *owner; // the caller's
     struct tcp_conn *listener;
@@ -96,8 +101,6 @@ struct tcp {
     uint8_t secret[32]; // for sequence numbers; random
     struct tcp_conn *conns;
     struct tcp_time_wait wait[TCP_TIME_WAITS];
-    uint64_t challenge_window;
-    unsigned challenges;
 };
 
 void tcp_init(struct tcp *t, struct inet *inet, const struct tcp_ops *ops,
@@ -119,6 +122,9 @@ size_t tcp_room(const struct tcp_conn *c);
 void tcp_close(struct tcp *t, struct tcp_conn *c, uint64_t now);
 // Resets the peer if there is one, and takes c off the stack. c may be reused.
 void tcp_release(struct tcp *t, struct tcp_conn *c, uint64_t now);
+// The call for `listener` that has waited longest for its handshake to end, for
+// a caller whose backlog is full to drop; null if there is none.
+struct tcp_conn *tcp_oldest_half_open(const struct tcp *t, const struct tcp_conn *listener);
 // A segment, as delivered for INET_PROTO_TCP.
 void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8_t *segment,
                size_t length, uint64_t now);

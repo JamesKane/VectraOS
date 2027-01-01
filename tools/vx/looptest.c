@@ -204,6 +204,16 @@ const char *loop_peer(struct config *c, const char *arch, uint16_t port)
         return failure;
     RUN(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
 
+    // One that is gone before its program is even started: nothing may be left
+    // running. The wait is for gate and the launcher to have dealt with it.
+    if ((failure = gate_drop_run(port)))
+        return failure;
+    sleep(2);
+    RUN(4, "leaving with 4", "run", "test", "pushed", "exit", "4");
+    // More runs than gate has fids for: none of them keeps one.
+    for (unsigned i = 0; i < 260; i++)
+        RUN(0, "leaving with 0", "run", "test", "pushed", "exit", "0");
+
     // A warm boot into a changed service, then into a changed kernel.
     RUN(0, "confirmed", "warmboot", "test", fmt("kernel=%s/kernel", dir),
         fmt("bootfs=%s/bootfs-service", dir));

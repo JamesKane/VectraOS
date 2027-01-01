@@ -288,6 +288,37 @@ static const char *replay(uint16_t port)
     return after == 0 ? nullptr : "a replayed request was answered";
 }
 
+// A run asked for and walked away from at once, before any reply.
+const char *gate_drop_run(uint16_t port)
+{
+    static struct gc g;
+    static uint8_t in[GW_FRAME_MAX], got[1024];
+    uint8_t key[NOISE_KEY], m1[GW_PREFIX + NOISE_MESSAGE1], record[256];
+    size_t n = 0;
+    char *have = read_file(fmt("%s/key", getenv("VX_HOME")), &n);
+    if (!have || n != NOISE_KEY)
+        return "the host has no key";
+    memcpy(key, have, NOISE_KEY);
+    message1(&g, in, sizeof in, key, m1);
+    int s = dial(port);
+    static const char *const words[] = {"run", "pushed", "hang"};
+    uint8_t body[64];
+    size_t body_length = gw_request_build(body, sizeof body, words, 3);
+    struct gc_item item;
+    ssize_t r =
+        put(s, m1, sizeof m1) ? take(s, got, sizeof got, GW_PREFIX + NOISE_MESSAGE2, 20) : -1;
+    const uint8_t *at = got;
+    size_t left = r > 0 ? (size_t)r : 0;
+    if (gc_input(&g, &at, &left, &item) != GC_OPEN) {
+        close(s);
+        return "no message 2 for a listed key";
+    }
+    size_t length = gc_send(&g, GW_REQUEST, body, body_length, record, sizeof record, now_ns());
+    bool sent = length && put(s, record, length);
+    close(s);
+    return sent ? nullptr : "a run could not be sent";
+}
+
 // One source past its bound loses its oldest; the rest are closed at their
 // deadline (§6).
 static const char *limits(uint16_t port)

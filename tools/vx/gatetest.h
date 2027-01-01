@@ -18,5 +18,7 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
 // The node as gate_files made it, named "test" at the forwarded port, and
 // VX_HOME set to the host's.
 void gate_node(struct config *c, const char *arch, uint16_t port);
+// On a connection made by hand: `run pushed hang`, then closed at once.
+const char *gate_drop_run(uint16_t port);
 // A public key for a second trust entry, as hex.
 void gate_done_key(char out[65]);

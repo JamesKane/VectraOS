@@ -133,7 +133,7 @@ Rules:
 - `data`: a read returns up to the requested bytes, 0 at peer's FIN; a write waits for send-buffer room. A bulk ring may be attached so a flowing stream needs no call per chunk (D67/D93).
 - Errors are a closed set of symbolic codes with a text; the text is also left in `err`.
 
-Grant scope words (proposed): `dial [proto!host!port-pattern]`, `listen [port-pattern]`, `inspect`, `admin` (ipifc, iproute). Default none `[changed: F-services-24]`.
+Grant scope words (proposed): `dial [proto!host!port-pattern]`, `listen [port-pattern]`, `inspect`, `admin` (ipifc, iproute). Default none `[changed: F-services-24]`. The word after `dial` or `listen` is its pattern unless it is one of those two words; it is never read as a scope of its own. A pushed program may wire each service once.
 
 Protocol requirements (RFC numbers are the standard; "had" = in the original):
 

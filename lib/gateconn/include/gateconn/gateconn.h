@@ -63,7 +63,7 @@ void gc_node(struct gc *c, uint8_t *buffer, size_t capacity, uint64_t now);
 void gc_host(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t key[NOISE_KEY],
              const uint8_t node_public[NOISE_KEY], const uint8_t ephemeral[NOISE_KEY],
              uint8_t out[GW_PREFIX + NOISE_MESSAGE1], uint64_t now);
-// Between messages only.
+// To a larger one. What has come of a record moves with it.
 void gc_buffer(struct gc *c, uint8_t *buffer, size_t capacity);
 
 // Takes from *data, moving it on, up to one event. Call until GC_MORE.

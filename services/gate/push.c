@@ -25,7 +25,7 @@ static struct {
     enum phase phase;
     enum gc_op op;
     struct rpc rpc;
-    uint32_t fid_ctl, fid_data;
+    uint32_t fid_ctl, fid_data, fid_exit;
     uint8_t pending[PENDING];
     size_t have, writing;
     bool ended; // the host's data is whole
@@ -39,7 +39,8 @@ static void release(void)
     rpc_cancel(&job.rpc);
     fid_clunk(&links[LINK_LAUNCHER], job.fid_ctl);
     fid_clunk(&links[LINK_LAUNCHER], job.fid_data);
-    job.fid_ctl = job.fid_data = 0;
+    fid_clunk(&links[LINK_LAUNCHER], job.fid_exit);
+    job.fid_ctl = job.fid_data = job.fid_exit = 0;
     job.phase = P_NONE;
     job.conn = nullptr;
 }
@@ -165,7 +166,7 @@ static void exited(struct rpc *r, int32_t result, const struct node_batch_reply 
         return;
     }
     size_t n = 0;
-    const uint8_t *text = read_result(reply, r->ops - 2, &n); // before the clunk
+    const uint8_t *text = read_result(reply, r->ops - 1, &n);
     uint64_t code = 0, cause = 0;
     size_t at = 5;
     for (; at < n && text[at] >= '0' && text[at] <= '9'; at++)
@@ -202,12 +203,13 @@ static void output(struct rpc *r, int32_t result, const struct node_batch_reply 
         return;
     }
     job.phase = P_EXIT;
-    uint32_t fid = fid_new(&links[LINK_LAUNCHER]);
+    // Clunked by release, which is what frees the number.
+    job.fid_exit = fid_new(&links[LINK_LAUNCHER]);
     struct node_builder *b = rpc_build();
-    node_build_walk(b, 0, fid, "push/exit");
-    node_build_read(b, fid, 0, 256, 0);
-    node_build_clunk(b, fid);
-    if (!fid || !rpc_send(&job.rpc, LINK_LAUNCHER, gate_now() + CALL_WAIT, exited, nullptr))
+    node_build_walk(b, 0, job.fid_exit, "push/exit");
+    node_build_read(b, job.fid_exit, 0, 256, 0);
+    if (!job.fid_exit ||
+        !rpc_send(&job.rpc, LINK_LAUNCHER, gate_now() + CALL_WAIT, exited, nullptr))
         report(NODE_ERROR_IO, 0, "");
 }
 
@@ -238,13 +240,7 @@ static void started(struct rpc *r, int32_t result, const struct node_batch_reply
     conn_answer(c, GP_OK, "");
     if (job.conn != c)
         return; // it went
-    job.fid_data = fid_new(&links[LINK_LAUNCHER]);
-    // The walk and the first read in one; the read waits from then on.
-    struct node_builder *b = rpc_build();
-    node_build_walk(b, 0, job.fid_data, "push/out");
-    node_build_read(b, job.fid_data, 0, OUTPUT, NODE_IO_FLAGS_WAIT);
-    if (!job.fid_data || !rpc_send(&job.rpc, LINK_LAUNCHER, 0, output, nullptr))
-        report(NODE_ERROR_IO, 0, "");
+    more_output();
 }
 
 // ---- warmboot ----
@@ -329,7 +325,19 @@ void transfer_request(struct conn *c, enum gc_op op, const struct gw_request *r)
     case GC_OP_RUN:
         for (unsigned i = 1; ok && i < r->count; i++)
             ok = append(text, &n, r->word[i], '\0');
-        ok = ok && ask("push/run", &job.fid_ctl, text, n, started);
+        if (ok) {
+            job.fid_data = fid_new(&links[LINK_LAUNCHER]);
+            job.fid_ctl = fid_new(&links[LINK_LAUNCHER]);
+            struct node_builder *b = rpc_build();
+            // out is opened first (a read of nothing), so that the program is
+            // never without the file whose end kills it.
+            node_build_walk(b, 0, job.fid_data, "push/out");
+            node_build_read(b, job.fid_data, 0, 0, 0);
+            node_build_walk(b, 0, job.fid_ctl, "push/run");
+            node_build_write(b, job.fid_ctl, 0, text, n, 0);
+            ok = job.fid_data && job.fid_ctl &&
+                 rpc_send(&job.rpc, LINK_LAUNCHER, gate_now() + CALL_WAIT, started, nullptr);
+        }
         break;
     case GC_OP_WARMBOOT:
         gate.alone = true;
@@ -339,7 +347,8 @@ void transfer_request(struct conn *c, enum gc_op op, const struct gw_request *r)
         ok = false; // conn.c sends nothing else here
     }
     if (!ok) {
-        gate.alone = false;
+        if (gc_op_info(op)->alone) // else it is another's
+            gate.alone = false;
         refuse(GP_FAILED, "the launcher does not answer");
     }
 }

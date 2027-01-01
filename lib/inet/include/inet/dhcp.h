@@ -39,16 +39,19 @@ struct dhcp {
     struct inet *inet;
     struct dhcp_ops ops;
     struct dhcp_lease lease, offer;
-    uint32_t xid, seed;
+    uint32_t xid;
+    uint8_t secret[32]; // what the ids and jitter are drawn from
+    uint64_t drawn;
     unsigned tries, probes;
     uint32_t offer_renew, offer_rebind;       // the server's times, while checking
     uint64_t next;                            // when to act again
     uint64_t asked, renew_at, rebind_at, end; // of the lease
 };
 
-// seed should differ between machines and boots: it draws the ids and jitter.
-void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops, uint32_t seed,
-                uint64_t now);
+// secret is random, fresh at each start: the transaction ids must not be told
+// from the ones before, which everyone on the link has seen.
+void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops,
+                const uint8_t secret[32], uint64_t now);
 // A datagram that came to DHCP_CLIENT_PORT.
 void dhcp_input(struct dhcp *d, const struct inet_udp *udp, uint64_t now);
 void dhcp_tick(struct dhcp *d, uint64_t now);

@@ -64,68 +64,17 @@ static uint64_t arrivals;
 
 // ---- scope (services §3.1) ----
 
-enum scope { SCOPE_DIAL, SCOPE_LISTEN, SCOPE_INSPECT };
-
-// '*' alone, or at the end of a part, stands for the rest of that part.
-static bool matches(const char *pattern, const char *end, const char *s)
+static const char *grant_word(const void *session, size_t *at)
 {
-    while (pattern < end && *pattern != '*' && *pattern == *s)
-        pattern++, s++;
-    return pattern < end && *pattern == '*' ? pattern + 1 == end : pattern == end && !*s;
+    return nodeserve_word(&net.serve, session, at);
 }
 
-// proto!host!port, each part by itself.
-static bool dial_matches(const char *pattern, uint32_t address, uint16_t port)
+// The one place the grant words (inet/scope.h) are judged, for the caller whose
+// request is running. No words, no scope; the endpoint's holder has no grant and
+// needs none.
+static bool permitted(uint64_t grant, enum inet_scope what, uint32_t address, uint16_t port)
 {
-    char host[16], number[8];
-    size_t h = vx_snprintf(host, sizeof host, "%u.%u.%u.%u", address >> 24, address >> 16 & 255,
-                           address >> 8 & 255, address & 255);
-    size_t n = vx_snprintf(number, sizeof number, "%u", port);
-    host[h] = number[n] = '\0';
-    const char *part[3] = {"tcp", host, number};
-    for (unsigned i = 0; i < 3; i++) {
-        const char *end = pattern;
-        while (*end && *end != '!')
-            end++;
-        if (!matches(pattern, end, part[i]) || (i < 2 ? !*end : *end))
-            return false;
-        pattern = end + 1;
-    }
-    return true;
-}
-
-// The one place the grant words `dial [proto!host!port]`, `listen [port]` and
-// `inspect` are judged, for the caller whose request is running. No words, no
-// scope; the endpoint's holder has no grant and needs none.
-static bool permitted(uint64_t grant, enum scope what, uint32_t address, uint16_t port)
-{
-    static const char *const names[] = {"dial", "listen", "inspect"};
-    if (!grant)
-        return true;
-    const struct nodetree_session *session = nodetree_caller(net.tree);
-    size_t at = 0;
-    const char *word = nodeserve_word(&net.serve, session, &at);
-    while (word) {
-        bool ours = !strcmp(word, names[what]);
-        word = nodeserve_word(&net.serve, session, &at);
-        if (!ours)
-            continue;
-        // A pattern follows, or nothing that narrows it.
-        bool another =
-            !word || !strcmp(word, "dial") || !strcmp(word, "listen") || !strcmp(word, "inspect");
-        if (another || what == SCOPE_INSPECT)
-            return true;
-        if (what == SCOPE_DIAL && dial_matches(word, address, port))
-            return true;
-        if (what == SCOPE_LISTEN) {
-            char number[8];
-            size_t n = vx_snprintf(number, sizeof number, "%u", port);
-            number[n] = '\0';
-            if (matches(word, word + strlen(word), number))
-                return true;
-        }
-    }
-    return false;
+    return !grant || inet_scope_permits(grant_word, nodetree_caller(net.tree), what, address, port);
 }
 
 // ---- the table ----
@@ -269,8 +218,16 @@ struct tcp_conn *conv_accept(struct tcp_conn *listener)
     unsigned waiting = 0;
     for (unsigned i = 0; i < CONVS; i++)
         waiting += convs[i].kind == PENDING && convs[i].parent == l;
-    if (l->kind != LISTENING || waiting >= BACKLOG)
+    if (l->kind != LISTENING)
         return nullptr;
+    // A full backlog gives up the oldest handshake not yet finished: SYNs that
+    // are never answered cannot shut the listener.
+    if (waiting >= BACKLOG) {
+        struct tcp_conn *old = tcp_oldest_half_open(&net.tcp, listener);
+        if (!old)
+            return nullptr;
+        unused(old->owner);
+    }
     struct conv *c = take();
     if (!c || !buffers(c)) {
         if (c)
@@ -402,7 +359,7 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
     }
     if (c->kind != IDLE)
         return NODE_ERROR_EXISTS;
-    if (!permitted(c->grant, SCOPE_DIAL, address, port))
+    if (!permitted(c->grant, INET_SCOPE_DIAL, address, port))
         return NODE_ERROR_DENIED;
     if (!net.started || !net.inet.address) {
         c->err = "no address";
@@ -439,7 +396,7 @@ static enum node_error announce(struct conv *c, const char *s, const char *end_o
         return NODE_ERROR_INVALID;
     if (c->kind != IDLE)
         return NODE_ERROR_EXISTS;
-    if (!permitted(c->grant, SCOPE_LISTEN, address, port))
+    if (!permitted(c->grant, INET_SCOPE_LISTEN, address, port))
         return NODE_ERROR_DENIED;
     // One interface: its address is the only one there is to honour.
     if (address && (!net.started || address != net.inet.address)) {
@@ -509,7 +466,7 @@ static enum node_error open_seen(void *ctx, void **open)
 {
     struct conv *c = ctx;
     if (!owns(c) &&
-        !permitted(nodetree_session_grant(nodetree_caller(net.tree)), SCOPE_INSPECT, 0, 0))
+        !permitted(nodetree_session_grant(nodetree_caller(net.tree)), INET_SCOPE_INSPECT, 0, 0))
         return NODE_ERROR_DENIED;
     *open = (void *)(uintptr_t)(c->generation + 1);
     return NODE_OK;

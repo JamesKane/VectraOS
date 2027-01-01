@@ -325,6 +325,61 @@ static void test_forged(void)
     CHECK(server->state == TCP_CLOSED && server->error == TCP_RESET);
 }
 
+// A SYN from A's `port` to B, which nothing will follow.
+static void syn(uint16_t port)
+{
+    uint8_t s[20] = {(uint8_t)(port >> 8), (uint8_t)port, 17019 >> 8, 17019 & 0xff};
+    s[12] = 5 << 4, s[13] = 0x02;
+    uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+    s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
+    tcp_input(&b.tcp, A, B, s, sizeof s, now);
+    b.sent = 0;
+}
+
+static void test_half_open(void)
+{
+    start();
+    tcp_conn_init(&listener, nullptr, 0, nullptr, 0);
+    CHECK(tcp_listen(&b.tcp, &listener, 17019));
+    CHECK(!tcp_oldest_half_open(&b.tcp, &listener));
+    syn(40000);
+    syn(40001);
+    CHECK(tcp_oldest_half_open(&b.tcp, &listener) == &b.accepted[0]);
+    uint64_t began = now;
+    while (b.accepted[1].state != TCP_CLOSED && now < began + 60 * S) {
+        now = tcp_deadline(&b.tcp);
+        tcp_tick(&b.tcp, now);
+        b.sent = 0;
+    }
+    CHECK(now - began <= 8 * S && b.accepted[0].state == TCP_CLOSED);
+    CHECK(!tcp_oldest_half_open(&b.tcp, &listener));
+}
+
+// Using up one connection's challenges leaves another's.
+static void test_challenge_apart(void)
+{
+    start();
+    open_pair();
+    static struct tcp_conn second;
+    static uint8_t tx[CAP], rx[CAP];
+    tcp_conn_init(&second, tx, CAP, rx, CAP);
+    CHECK(tcp_connect(&a.tcp, &second, 50001, B, 17019, now));
+    drain();
+    CHECK(second.state == TCP_ESTABLISHED && b.accepted[1].state == TCP_ESTABLISHED);
+    b.sent = 0;
+    for (int i = 0; i < 50; i++)
+        syn(50000); // on an open connection: challenged
+    for (int way = 0; way < 2; way++) {
+        uint8_t s[20] = {50001 >> 8, 50001 & 0xff, 17019 >> 8, 17019 & 0xff};
+        s[12] = 5 << 4, s[13] = 0x02;
+        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+        s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
+        b.sent = 0;
+        tcp_input(&b.tcp, A, B, s, sizeof s, now);
+        CHECK(b.sent == 1);
+    }
+}
+
 static void test_damage(void)
 {
     start();
@@ -357,6 +412,8 @@ int main(void)
     test_no_one();
     test_shut_window();
     test_forged();
+    test_half_open();
+    test_challenge_apart();
     test_damage();
     return TEST_RESULT();
 }

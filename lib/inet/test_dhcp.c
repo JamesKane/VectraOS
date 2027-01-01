@@ -55,7 +55,8 @@ static void start(void)
     struct dhcp_ops d = {changed, nullptr};
     frames = arps = changes = 0;
     have = false;
-    dhcp_start(&dhcp, &stack, &d, 1234, 0);
+    static const uint8_t secret[32] = {12, 34};
+    dhcp_start(&dhcp, &stack, &d, secret, 0);
 }
 
 // The type of the last message sent, and its transaction.
@@ -155,6 +156,43 @@ static void test_nak_and_conflict(void)
     CHECK(dhcp.state == DHCP_SELECTING);
 }
 
+// Only the server that was asked, or that gave the lease, is believed in a NAK,
+// and no id follows from the one before.
+static void test_forgery(void)
+{
+    start();
+    uint32_t first, xid;
+    CHECK(message(&first) == 1);
+    answer(2, 100, 0);
+    uint8_t m[300];
+    size_t n = reply(m, 6, dhcp.xid, 0);
+    CHECK(m[243] == 54);
+    m[248] ^= 1; // another server's id
+    struct inet_udp udp = {DHCP_SERVER_PORT, DHCP_CLIENT_PORT, m, n};
+    dhcp_input(&dhcp, &udp, 0);
+    CHECK(dhcp.state == DHCP_REQUESTING);
+    answer(6, 0, 0);
+    CHECK(dhcp.state == DHCP_SELECTING && message(&xid) == 1 && xid != first);
+    // Not the next of a generator whose output is its state (xorshift).
+    uint32_t next = first;
+    for (int i = 0; i < 16; i++) {
+        next ^= next << 13, next ^= next >> 17, next ^= next << 5;
+        CHECK(next != xid);
+    }
+    start();
+    lease(1000);
+    dhcp_tick(&dhcp, 500 * S);
+    dhcp_tick(&dhcp, 875 * S);
+    CHECK(dhcp.state == DHCP_REBINDING);
+    n = reply(m, 6, dhcp.xid, 0);
+    m[248] ^= 1;
+    udp.length = n;
+    dhcp_input(&dhcp, &udp, 875 * S);
+    CHECK(dhcp.state == DHCP_REBINDING && stack.address == MINE);
+    answer(6, 0, 875 * S);
+    CHECK(dhcp.state == DHCP_SELECTING && !stack.address);
+}
+
 static void test_retries(void)
 {
     start();
@@ -198,6 +236,7 @@ int main(void)
 {
     test_life();
     test_nak_and_conflict();
+    test_forgery();
     test_retries();
     test_damage();
     return TEST_RESULT();

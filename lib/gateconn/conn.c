@@ -30,6 +30,10 @@ void gc_host(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t key[N
 
 void gc_buffer(struct gc *c, uint8_t *buffer, size_t capacity)
 {
+    // A record may be partly here, if the peer sent on without waiting.
+    if (buffer != c->reader.buffer && c->reader.prefix_have == GW_PREFIX && c->reader.have &&
+        c->reader.have <= capacity)
+        memcpy(buffer, c->reader.buffer, c->reader.have);
     c->reader.buffer = buffer;
     c->reader.capacity = capacity;
     if (c->state == GC_RUNNING || c->state == GC_WANT_REPLY)

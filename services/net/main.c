@@ -128,8 +128,10 @@ void net_link(const uint8_t mac[INET_MAC], bool up)
         tcp_init(&net.tcp, &net.inet, &(struct tcp_ops){.accept = accept_call, .event = changed},
                  secret);
     }
-    dhcp_start(&net.dhcp, &net.inet, &(struct dhcp_ops){.changed = leased}, net_random(),
-               net_now());
+    uint8_t seed[32];
+    if (vx_random_read(seed, sizeof seed) != VX_OK)
+        vx_exits(2, "net: no randomness");
+    dhcp_start(&net.dhcp, &net.inet, &(struct dhcp_ops){.changed = leased}, seed, net_now());
     net.started = true;
 }
 

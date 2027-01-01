@@ -99,6 +99,23 @@ static void test_data_from_host(void)
     CHECK(item.length == sizeof big && !memcmp(item.data, big, sizeof big));
 }
 
+// The buffer is changed with a record partly in.
+static void test_buffer_mid_record(void)
+{
+    begin(GC_REQUEST_BUFFER);
+    const char *words[] = {"update", "build=1"};
+    request(words, 2);
+    static uint8_t body[600], other[GW_FRAME_MAX];
+    for (size_t i = 0; i < sizeof body; i++)
+        body[i] = (uint8_t)i;
+    size_t length = gc_send(&host, GW_DATA, body, sizeof body, wire, sizeof wire, S);
+    struct gc_item item;
+    CHECK(length && feed(&node, wire, 100, 100, &item) == GC_MORE);
+    gc_buffer(&node, other, sizeof other);
+    CHECK(feed(&node, wire + 100, length - 100, 100, &item) == GC_DATA);
+    CHECK(item.length == sizeof body && !memcmp(item.data, body, sizeof body));
+}
+
 static void test_violations(void)
 {
     struct gc_item item;
@@ -176,6 +193,7 @@ int main(void)
 {
     test_operation();
     test_data_from_host();
+    test_buffer_mid_record();
     test_violations();
     test_time();
     test_ops();
