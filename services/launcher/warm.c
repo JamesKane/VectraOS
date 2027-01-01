@@ -201,13 +201,19 @@ void launcher_boot_confirmed(void)
     if (warm.deadline)
         vx_print("launcher: this boot is confirmed");
     warm.confirmed = true;
-    // The kernel too: a committed trial's panic is a confirmed boot's (kernel
-    // §4.5). It ignores this after a warm boot, which is never committed.
+    warm.deadline = 0;
+    dispatch_timer_cancel(&L.loop, &warm.timer);
+}
+
+void launcher_boot_committed(void)
+{
+    launcher_boot_confirmed();
+    // The slot record says so: the kernel too, and a panic now is a confirmed
+    // boot's (kernel §4.5). A confirm with no record behind it (a warm boot's,
+    // or one written to the machine file) only ends the deadline.
     enum vx_status status = vx_boot_confirm();
     if (status != VX_OK)
         vx_print("launcher: the kernel was not told of the commit: %u", status);
-    warm.deadline = 0;
-    dispatch_timer_cancel(&L.loop, &warm.timer);
 }
 
 bool launcher_confirmed(void)

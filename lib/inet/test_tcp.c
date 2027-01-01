@@ -408,6 +408,35 @@ static void test_keepalive_peer_window_shut(void)
     CHECK(now - began <= (TCP_KEEPALIVE_PROBES + 2) * TCP_KEEPALIVE_NS);
 }
 
+// A close with nothing buffered against a shut window, whose reopening is lost:
+// the FIN still arrives.
+static void test_close_peer_window_shut(void)
+{
+    start();
+    open_pair();
+    static uint8_t data[CAP];
+    CHECK(tcp_write(&a.tcp, &client, data, sizeof data, now) == CAP);
+    for (int i = 0; i < 20; i++) { // b does not read
+        drain();
+        advance();
+    }
+    CHECK(!client.tx_len && !client.snd_wnd);
+    tcp_close(&a.tcp, &client, now);
+    drain();
+    CHECK(client.state == TCP_FIN_WAIT_1);
+    size_t got = 0, n;
+    loss = 100; // the window update
+    while ((n = tcp_read(&b.tcp, &b.accepted[0], data, sizeof data, now)))
+        got += n;
+    drain();
+    loss = 0;
+    CHECK(got == CAP);
+    uint64_t began = now;
+    while (client.state == TCP_FIN_WAIT_1 && now < began + 600 * S && advance())
+        drain();
+    CHECK(client.state == TCP_FIN_WAIT_2 && b.accepted[0].state == TCP_CLOSE_WAIT);
+}
+
 // Segments made up by one who does not know where the connection stands.
 static void test_forged(void)
 {
@@ -540,6 +569,7 @@ int main(void)
         test_keepalive();
         test_keepalive_own_window_shut();
         test_keepalive_peer_window_shut();
+        test_close_peer_window_shut();
         test_half_open();
         test_challenge_apart();
         test_damage();

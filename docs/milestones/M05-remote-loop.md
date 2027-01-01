@@ -224,6 +224,10 @@ Differences from the design, to settle or to fold into its pages:
 - On a unit with no IOMMU a driver's report that it reset its device releases
   the device's DMA at shutdown.
 - A warm boot is refused where a redistributor cannot turn LPIs off.
+- `net` reads a card's link state once, when it opens the port: no driver
+  reports a change yet, so routing ignores it (a card whose driver has gone
+  still ranks last). A report of link changes is M6's, with the board's two
+  ports.
 - `poweroff` stops everything but does not turn the machine off.
 - No command builds a real node's first image: its key, trust list and network
   settings are made for test images only. M6 needs it.
