@@ -13,6 +13,7 @@
 #include <image/image.h>
 #include <sha256/sha256.h>
 #include <slot/slot.h>
+#include "gatetest.h"
 #include "vx.h"
 
 static const char *find_first(const char *variable, const char *const *paths)
@@ -142,6 +143,8 @@ struct scenario {
     bool resets;     // it is to reset the machine, which ends the run
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
+    // A node with a key that trusts the host, which vx talks to (M05-1).
+    bool gate;
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -307,6 +310,17 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vx-check: m5.node.key pass", "vx-check: m5.node.not-given pass",
                 "vx-check: m5.node.trust-written pass", "vx-check: m5.grant.none pass",
                 "vx-check: m5.grant.words-after-restart pass"}},
+    // The remote loop's front door (M05-1): vx on the host, through hostfwd,
+    // against gate and factotum (tools/vx/gatetest.c).
+    {.name = "launcher: gate",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "gate",
+     .gate = true,
+     .expect = {"vx-check: m5.gate.no-grant pass", "vx-check: m5.gate.host-done pass",
+                "vx-check: m5.gate.restarts pass", "factotum: ready, with the node key",
+                "gate: refused"}},
 };
 
 struct slot_data {
@@ -315,6 +329,23 @@ struct slot_data {
     uint8_t manifest[MANIFEST_SIZE_MAX];
     size_t manifest_size;
 };
+
+static bool has_directive(const uint8_t *text, size_t n)
+{
+    bool start = true, comment = false;
+    for (size_t i = 0; i < n; i++) {
+        if (text[i] == '\n') {
+            start = true;
+            comment = false;
+        } else if (start && text[i] == '#') {
+            comment = true;
+            start = false;
+        } else if (!comment && text[i] != ' ') {
+            return true;
+        }
+    }
+    return false;
+}
 
 // The manifests in a directory, as "manifests/<name>": a file is "manifest" in
 // a service's own directory, or "<name>.manifest" in a scenario's.
@@ -330,7 +361,9 @@ static void add_manifests(struct config *c, struct bootimg_file *files, size_t *
         const char *name = fmt("manifests/%.*s", (int)(strlen(found.v[i]) - 9), found.v[i]);
         files[*count] = (struct bootimg_file){.name = name};
         files[*count].data = load(fmt("%s/%s", root, found.v[i]), &files[*count].size);
-        ++*count;
+        // One of comments alone takes a service out of the scenario.
+        if (has_directive(files[*count].data, files[*count].size))
+            ++*count;
     }
 }
 
@@ -538,6 +571,8 @@ static const char *make_image(struct config *c, const char *arch, const struct s
 
     if (sc && sc->node_files)
         add_node_files(files, &count);
+    if (sc && sc->gate)
+        gate_files(c, arch, files, &count);
 
     uint8_t *image = xalloc(IMAGE_SIZE);
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
@@ -695,9 +730,11 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "pcie-root-port,id=rp1,chassis=2");
     push(&a, "-netdev");
     uint16_t forwarded = sc && sc->network ? free_port() : 0;
+    uint16_t gated = sc && sc->gate ? free_port() : 0;
     push(&a, forwarded ? fmt("user,id=net0,guestfwd=tcp:10.0.2.100:7-cmd:/bin/cat,"
                              "hostfwd=tcp:127.0.0.1:%u-:7",
                              forwarded)
+             : gated   ? fmt("user,id=net0,hostfwd=tcp:127.0.0.1:%u-:17019", gated)
                        : "user,id=net0");
     push(&a, "-device");
     push(&a, "virtio-net-pci,netdev=net0,bus=rp1,disable-legacy=on,iommu_platform=on");
@@ -729,7 +766,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     const char *why = "QEMU exited";
-    peer_failure = forwarded ? "the guest never listened" : nullptr;
+    peer_failure = forwarded || gated ? "the guest never listened" : nullptr;
     bool exchanged = false;
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -753,6 +790,14 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         if (forwarded && !exchanged && strstr(log, "netcheck: listening")) {
             exchanged = true;
             peer_failure = exchange(forwarded);
+        }
+        if (gated && !exchanged && strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
+            exchanged = true;
+            peer_failure = gate_peer(c, arch, gated);
+            if (peer_failure) {
+                why = "the host's side failed";
+                break;
+            }
         }
         const char *panic = strstr(log, "panic:");
         if (!(sc && sc->panics) && panic && strchr(panic, '\n')) {
@@ -884,6 +929,9 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     if (!failure && sc->panics && !strstr(log, "panic:"))
         failure = "nothing panicked";
     if (!failure && sc->network)
+        failure = peer_failure;
+    // What the host saw goes before what the cut run then lacks.
+    if (sc->gate && peer_failure)
         failure = peer_failure;
     if (!failure && sc->one_sector)
         failure = wrote_one_sector(c, arch);

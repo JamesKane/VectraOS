@@ -215,6 +215,15 @@ int wait_any(int *status)
     return pid;
 }
 
+int wait_child(int pid)
+{
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid)
+        return -1;
+    forget(pid);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
 void kill_child(int pid)
 {
     kill(pid, SIGKILL);
