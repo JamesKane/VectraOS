@@ -147,9 +147,11 @@ struct scenario {
     // A boot of the system's own userboot, with the manifests of services/ and
     // of tests/m3/scenarios/<this> or tests/m5/scenarios/<this>.
     const char *system;
-    bool node_files; // the image has vectra\node (M05-1 §3.4)
-    bool fails;      // the system is to stop with an error: expect says which
-    bool resets;     // it is to reset the machine, which ends the run
+    enum fault fault; // made by the host, whose end ends the run (remote-loop §8)
+    bool fixed_nic;   // the card has no reset of its own (amd64)
+    bool node_files;  // the image has vectra\node (M05-1 §3.4)
+    bool fails;       // the system is to stop with an error: expect says which
+    bool resets;      // it is to reset the machine, which ends the run
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
@@ -398,6 +400,81 @@ static const struct scenario launcher_scenarios[] = {
      .mark = "first\n",
      .update = 2,
      .expect = {"esp: update stage: ok"}},
+    // The fault list (remote-loop §8), those not shown above or by the slot
+    // scenarios. The host's side of each is in tools/vx/gatetest.c.
+    {.name = "fault: power cut at each step of update",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'b',
+     .system = "powercut",
+     .gate = true,
+     .mark = "first\n",
+     .fault = POWER_CUT,
+     .expect = {"esp: test: cut here, after step 1", "esp: test: cut here, after step 6"}},
+    {.name = "fault: a boot image without gate, forced in",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'a',
+     .system = "update",
+     .gate = true,
+     .fault = NO_GATE,
+     .expect = {"vectra: slot b", "launcher: not confirmed by the deadline: resetting"}},
+    {.name = "fault: kernel panics after the supervisor starts",
+     .record = {RECORD(2, SLOT_B, SLOT_A, SLOT_TRIAL, 1)},
+     .cmdline = {"\n", "test.panic=driven\n"},
+     .slot = 'a',
+     .system = "latepanic",
+     .gate = true,
+     .panics = true,
+     .fault = LATE_PANIC,
+     .expect = {"faultcheck: the kernel is to panic", "panic: test.panic: driven"}},
+    {.name = "fault: NIC driver hangs",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "nichang",
+     .gate = true,
+     .fault = NIC_HANGS,
+     .expect = {"devmgr: virtio-net is silent: ended", "faultcheck: the card is back"}},
+    {.name = "fault: NIC driver refuses quiesce",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "nicrefuse",
+     .gate = true,
+     .fault = NIC_REFUSES,
+     .expect = {"devmgr: virtio-net did not stop", "vectra: warm boot 1"}},
+    // Nothing can stop its DMA: no unit, and no reset. The kernel refuses the
+    // warm boot, and the machine is reset instead (R8; drivers §4.5).
+    {.name = "fault: NIC driver refuses quiesce, card not resettable",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "nicrefuse",
+     .gate = true,
+     .fault = NIC_STUCK,
+     .fixed_nic = true,
+     .arch = "amd64",
+     .expect = {"devmgr: virtio-net may still write",
+                "launcher: the system is stopped: resetting"}},
+    {.name = "fault: link dropped during push and commit",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'b',
+     .system = "linkdrop",
+     .gate = true,
+     .mark = "first\n",
+     .fault = LINK_DROPS,
+     .expect = {"launcher: this boot is confirmed"}},
+    // No volume exists in M5 to be locked: the nearest is a node with no disk
+    // service at all (R4, R5).
+    {.name = "fault: no disk service",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "nodisk",
+     .gate = true,
+     .fault = NO_DISK},
     {.name = "launcher: gate",
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -930,7 +1007,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     // What an update scenario pushes: this system without the first one's mark.
     const char *update_dir = fmt("%s/%s/update-%s", c->build_dir, c->variant, arch);
     char *update_stamp = nullptr;
-    if (sc && sc->update) {
+    if (sc && (sc->update || sc->fault)) {
         struct remote_file file[REMOTE_SLOT_FILES];
         update_stamp = update_files(c, arch, sc->system, file);
         for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
@@ -945,7 +1022,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                                   "-net",     "none", "-m",      "512",   "-drive"};
     push(&a, qemu);
     // A reset ends the run, except where the next boot is what is looked at.
-    if (!(sc && sc->update) && (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
+    if (!(sc && (sc->update || sc->fault)) &&
+        (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
         push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
@@ -978,7 +1056,15 @@ static const char *run(struct config *c, const char *arch, const struct scenario
              : gated   ? fmt("user,id=net0,hostfwd=tcp:127.0.0.1:%u-:17019", gated)
                        : "user,id=net0");
     push(&a, "-device");
-    push(&a, "virtio-net-pci,netdev=net0,bus=rp1,disable-legacy=on,iommu_platform=on");
+    push(&a, fmt("virtio-net-pci,netdev=net0,%sdisable-legacy=on,iommu_platform=on",
+                 sc && sc->fixed_nic ? "" : "bus=rp1,"));
+    uint16_t monitor = sc && sc->fault ? free_port() : 0;
+    if (monitor) {
+        push(&a, "-chardev");
+        push(&a, fmt("socket,id=mon,host=127.0.0.1,port=%u,server=on,wait=off", monitor));
+        push(&a, "-mon");
+        push(&a, "chardev=mon");
+    }
     // The boot disk, which firmware boots from and the system's driver then has
     // for the ESP service: confined like the others. Last, so that it is the
     // third disk function devmgr meets.
@@ -1017,10 +1103,14 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     // The remote loop's host, a process of its own: the console is read while
     // it works, which is through two warm boots.
     int looping = -1;
-    unsigned limit = sc && (sc->loop || sc->update) ? 600 : 180;
+    unsigned limit = sc && (sc->loop || sc->update || sc->fault) ? 600 : 180;
     peer_failure = forwarded || gated ? "the guest never listened" : nullptr;
     bool exchanged = false;
-    int host = 0; // the process that updates the node
+    int host = 0; // the process that updates the node, or makes a fault
+    int cut[2] = {-1, -1};
+    size_t cut_seen = 0;
+    if (monitor && pipe(cut))
+        die("cannot make a pipe");
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (now.tv_sec - start.tv_sec >= limit) {
@@ -1061,6 +1151,33 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         }
         n += (size_t)got;
         log[n] = '\0';
+        // The update says it has done a step: the power is cut there.
+        const char *here = monitor ? strstr(log + cut_seen, "esp: test: cut here") : nullptr;
+        if (here && strchr(here, '\n')) {
+            cut_seen = (size_t)(here - log) + 1;
+            if (!monitor_command(monitor, "system_reset") || write(cut[1], "r", 1) != 1) {
+                why = "the power could not be cut";
+                break;
+            }
+        }
+        if (sc && sc->fault && !exchanged && strstr(log, "net: address ") &&
+            strstr(log, "gate: listening")) {
+            exchanged = true;
+            fflush(stdout);
+            host = fork();
+            if (host < 0)
+                die("cannot fork");
+            if (!host) {
+                close(fd[0]);
+                const char *failure = fault_peer(c, arch, sc->fault, gated, monitor, update_dir,
+                                                 update_stamp, cut[0]);
+                if (failure)
+                    fprintf(stderr, "vx: fault: %s\n", failure);
+                fflush(stdout);
+                fflush(stderr);
+                _exit(failure ? 1 : 0);
+            }
+        }
         if (forwarded && !exchanged && strstr(log, "netcheck: listening")) {
             exchanged = true;
             peer_failure = exchange(forwarded);
@@ -1098,8 +1215,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             }
             peer_failure = "the host's side did not end";
         }
-        if (gated && !sc->update && !sc->loop && !exchanged && strstr(log, "net: address ") &&
-            strstr(log, "gatecheck: the host may begin")) {
+        if (gated && !sc->update && !sc->loop && !sc->fault && !exchanged &&
+            strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
             peer_failure = gate_peer(c, arch, gated);
             if (peer_failure) {
@@ -1123,6 +1240,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     }
     kill_child(pid);
     close(fd[0]);
+    if (monitor) {
+        close(cut[0]);
+        close(cut[1]);
+    }
     if (looping > 0) {
         // QEMU has gone: the host's side has nothing left to talk to.
         int ended = 0;
@@ -1297,8 +1418,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         last = at;
     const char *failure = last ? judge(last) : "no kernel came up";
     // An update ends with the host, not with the system.
-    if (sc->update && last)
-        failure = strstr(log, "panic:") ? "it panicked" : peer_failure;
+    if ((sc->update || sc->fault) && last)
+        failure = !sc->panics && strstr(log, "panic:") ? "it panicked" : peer_failure;
     // One that is to stop with an error fails its userboot.exit check.
     if (sc->fails && last && !strstr(log, "panic:") && strstr(last, "vx-check: end"))
         failure = nullptr;
@@ -1378,8 +1499,13 @@ int boot(struct config *c, const char *arch)
         report_budgets(arch, log);
         printf("vx: %s boot passed\n", arch);
         int status = 0;
-        for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++)
-            status |= scenario_run(c, arch, &launcher_scenarios[i]);
+        for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++) {
+            const char *only = getenv("VX_SCENARIO");
+            if (only && !strstr(launcher_scenarios[i].name, only))
+                continue;
+            if (!launcher_scenarios[i].arch || !strcmp(launcher_scenarios[i].arch, arch))
+                status |= scenario_run(c, arch, &launcher_scenarios[i]);
+        }
         return status;
     }
     // A run that ended some other way says why itself.

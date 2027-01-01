@@ -1,0 +1,6 @@
+# A kernel that panics after the supervisor has started (remote-loop §8). The
+# panic happens only where the command line arms it: slot b's.
+service check
+program faultcheck
+arg panic
+use log

@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include <bootimg/bootimg.h>
 #include <gateconn/gateconn.h>
 #include <slot/slot.h>
 
@@ -522,4 +523,344 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         HAS("trust=1");
     }
     return nullptr;
+}
+
+// ---- faults (remote-loop §8) ----
+
+bool monitor_command(uint16_t port, const char *command)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {
+        .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(port)};
+    if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a)) {
+        close(s);
+        return false;
+    }
+    char *line = fmt("%s\n", command);
+    bool sent = write(s, line, strlen(line)) == (ssize_t)strlen(line);
+    // The prompt comes twice: as it greets, and when the command is done. What
+    // is typed comes back with an escape sequence for every character, so only
+    // the tail is kept.
+    char out[512] = {};
+    size_t n = 0;
+    uint64_t until = now_ns() + 10 * GC_SECOND;
+    unsigned prompts = 0;
+    bool failed = false;
+    while (sent && prompts < 2 && now_ns() < until) {
+        if (n > sizeof out / 2) {
+            memmove(out, out + n - 8, 8);
+            n = 8;
+        }
+        struct pollfd p = {.fd = s, .events = POLLIN};
+        if (poll(&p, 1, 100) <= 0)
+            continue;
+        ssize_t got = read(s, out + n, sizeof out / 2 - 1);
+        if (got <= 0)
+            break;
+        size_t from = n > 5 ? n - 5 : 0; // a prompt may be split
+        n += (size_t)got;
+        out[n] = '\0';
+        for (const char *at = out + from; (at = strstr(at, "(qemu)")); at++)
+            prompts++;
+        failed = failed || strstr(out + from, "Error");
+    }
+    close(s);
+    return sent && prompts >= 2 && !failed;
+}
+
+// `vx log` until a line holds `want`; a log that ends is asked for again.
+static bool log_until(struct config *c, const char *home, const char *want, unsigned seconds)
+{
+    static struct command k;
+    uint64_t until = now_ns() + seconds * GC_SECOND;
+    do {
+        start(c, &k, home, (const char *const[]){"log", "test", nullptr});
+        bool seen = follow(&k, want, 20);
+        close(k.fd);
+        kill_child(k.pid);
+        (void)wait_child(k.pid);
+        if (seen)
+            return true;
+        usleep(500000);
+    } while (now_ns() < until);
+    fprintf(stderr, "vx: fault: the log never said \"%s\"\n", want);
+    return false;
+}
+
+static void end_command(struct command *k)
+{
+    close(k->fd);
+    kill_child(k->pid);
+    (void)wait_child(k->pid);
+}
+
+// Starts a command that is to wait before it goes on (remote_pause).
+static bool start_paused(struct config *c, struct command *k, const char *home, const char *release,
+                         const char *const *words)
+{
+    unlink(release);
+    setenv("VX_PAUSE", release, 1);
+    start(c, k, home, words);
+    unsetenv("VX_PAUSE");
+    if (follow(k, "vx: paused", 60))
+        return true;
+    fprintf(stderr, "vx: fault: `vx %s` did not pause:\n%s\n", words[0], k->out);
+    return false;
+}
+
+#define LINK(state)                                                                                \
+    do {                                                                                           \
+        if (!monitor_command(monitor, "set_link net0 " state))                                     \
+            return "the monitor did not set the link " state;                                      \
+    } while (0)
+
+// The connection is cut part way through a push: nothing is installed, and the
+// next push works.
+static const char *drop_push(struct config *c, const char *arch, const char *host, uint16_t monitor)
+{
+    const char *program = fmt("%s/%s/%s-user/pushed/pushed", c->build_dir, c->variant, arch);
+    size_t size = 0;
+    const char *data = read_file(program, &size);
+    if (!data)
+        return "no program to push";
+    // Large enough to be part way when the link goes: the ELF file, then zeros.
+    size_t large = size + (2u << 20);
+    uint8_t *padded = xalloc(large);
+    memcpy(padded, data, size);
+    const char *path = fmt("%s/%s/fault-%s/large", c->build_dir, c->variant, arch),
+               *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch);
+    make_dirs(path);
+    write_file(path, padded, large);
+    free(padded);
+    static struct command k;
+    if (!start_paused(c, &k, host, release,
+                      (const char *const[]){"push", "test", fmt("bin/pushed=%s", path), nullptr}))
+        return "a push could not be held part way";
+    LINK("off");
+    write_file(release, "", 0);
+    sleep(2);
+    end_command(&k);
+    if (strstr(k.out, "pushed "))
+        return "a push ended though its link was down";
+    sleep(3);
+    LINK("on");
+    // The node hears of the end once TCP gets through again.
+    uint64_t since = now_ns(), until = since + 180 * GC_SECOND;
+    for (;;) {
+        start(c, &k, host, (const char *const[]){"run", "test", "pushed", nullptr});
+        int status = finish(&k, 20);
+        if (status == 1 && strstr(k.out, "push it first"))
+            break;
+        if (!status || now_ns() > until) {
+            fprintf(stderr, "vx: fault: after the dropped push, `run` said:\n%s\n", k.out);
+            return "the dropped push did not leave the node as it was";
+        }
+        usleep(500000);
+    }
+    RUN(host, 3, "leaving with 3", "run", "test", program, "exit", "3");
+    printf("vx: fault: pushed again %.1f s after the link came back\n",
+           (double)(now_ns() - since) / 1e9);
+    return nullptr;
+}
+
+// The link goes as a commit is sent: lost on the way there, the trial stands and
+// a second commit works; lost on the way back, the trial is committed and the
+// host learns it from `status`.
+static const char *drop_commit(struct config *c, const char *arch, const char *host,
+                               uint16_t monitor, const char *dir, const char *stamp)
+{
+    const char *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch),
+               *commit = fmt("stamp=%s", stamp), *status;
+    static struct command k;
+    RUN(host, 0, "staged", "update", "test", "tries=3", fmt("from=%s", dir));
+    RUN(host, 0, "ok", "reboot", "test");
+    STATUS("slot=b", 90);
+    HAS("trial=1");
+
+    const char *const words[] = {"commit", "test", commit, nullptr};
+    if (!start_paused(c, &k, host, release, words))
+        return "a commit could not be held";
+    LINK("off");
+    write_file(release, "", 0);
+    sleep(15); // gate gives a request 10 s
+    end_command(&k);
+    LINK("on");
+    STATUS("state=trial", 60);
+    HAS("confirmed=0");
+
+    if (!start_paused(c, &k, host, release, words))
+        return "a second commit could not be held";
+    // What the node sends is held back from here on: the request reaches it.
+    if (!monitor_command(monitor, "object_add filter-buffer,id=hold,netdev=net0,queue=rx,"
+                                  "interval=1000000000"))
+        return "the monitor did not hold the node's packets";
+    write_file(release, "", 0);
+    sleep(8);
+    bool answered = strstr(k.out, "ok:") || strstr(k.out, "ok\n");
+    end_command(&k);
+    if (!monitor_command(monitor, "object_del hold"))
+        return "the monitor did not let the node's packets go";
+    if (answered)
+        return "the commit's reply arrived: nothing was dropped";
+    STATUS("state=committed", 90);
+    HAS("confirmed=1");
+    return nullptr;
+}
+
+// Power is cut after step N of an update, six times over (M05-3 §4.1).
+static const char *power_cuts(struct config *c, const char *host, const char *dir,
+                              const char *stamp, int reset)
+{
+    const char *from = fmt("from=%s", dir), *build = fmt("build=%s", stamp), *status;
+    static struct command k;
+    STATUS("slot-a manifest=ok", 90);
+    for (unsigned n = 1; n <= 6; n++) {
+        start(c, &k, host,
+              (const char *const[]){"update", "test", fmt("tries=%u", n), from, nullptr});
+        struct pollfd p = {.fd = reset, .events = POLLIN};
+        char byte;
+        if (poll(&p, 1, 90000) <= 0 || read(reset, &byte, 1) != 1) {
+            end_command(&k);
+            fprintf(stderr, "%s\n", k.out);
+            return "the update never came to the step to cut at";
+        }
+        end_command(&k);
+        STATUS("slot-a manifest=ok", 120);
+        if (n < 6) {
+            // The running slot comes up, and no trial stands.
+            HAS("slot=a");
+            HAS("trial=0");
+            HAS("state=committed");
+            HAS("spare=0");
+            HAS(n == 1 || n == 5 ? "slot-b manifest=ok" : "slot-b manifest=bad");
+        } else {
+            HAS("slot=b");
+            HAS("trial=1");
+            HAS("state=trial");
+            HAS(build);
+        }
+        printf("vx: fault: cut after step %u: came up as it should\n", n);
+        fflush(stdout);
+    }
+    RUN(host, 0, "ok", "commit", "test", fmt("stamp=%s", stamp));
+    STATUS("state=committed", 30);
+    return nullptr;
+}
+
+// The same update but for gate, which its boot image then lacks.
+static const char *without_gate(const char *dir)
+{
+    const char *other = fmt("%s-nogate", dir);
+    for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
+        size_t size = 0;
+        const char *data = read_file(fmt("%s/%s", dir, remote_slot_files[i]), &size);
+        if (!data)
+            die("cannot read the update");
+        const char *path = fmt("%s/%s", other, remote_slot_files[i]);
+        make_dirs(path);
+        if (strcmp(remote_slot_files[i], "bootfs.img") != 0) {
+            write_file(path, data, size);
+            continue;
+        }
+        static struct bootimg_file files[256];
+        size_t n = 0;
+        struct bootimg_entry e;
+        for (uint32_t k = 0; bootimg_entry(data, size, k, &e) && n < 256; k++) {
+            char *name = fmt("%.*s", (int)e.name_length, e.name);
+            // Its manifest too: with that left in, the launcher refuses the
+            // image at once, and no deadline is needed.
+            if (strcmp(name, "bin/gate") != 0 && strcmp(name, "manifests/gate") != 0)
+                files[n++] = (struct bootimg_file){name, e.data, e.size};
+        }
+        size_t length = bootimg_write(nullptr, 0, files, n);
+        uint8_t *image = xalloc(length);
+        bootimg_write(image, length, files, n);
+        write_file(path, image, length);
+        free(image);
+    }
+    return other;
+}
+
+const char *fault_peer(struct config *c, const char *arch, enum fault fault, uint16_t port,
+                       uint16_t monitor, const char *dir, const char *stamp, int reset)
+{
+    signal(SIGPIPE, SIG_IGN);
+    const char *host = home_of(c, arch, "host"), *status;
+    const char *program = fmt("%s/%s/%s-user/pushed/pushed", c->build_dir, c->variant, arch);
+    gate_node(c, arch, port);
+    static struct command k;
+
+    switch (fault) {
+    case POWER_CUT:
+        return power_cuts(c, host, dir, stamp, reset);
+    case NO_GATE: {
+        const char *from = fmt("from=%s", without_gate(dir));
+        STATUS("slot=a", 60);
+        start(c, &k, host, (const char *const[]){"update", "test", "tries=1", from, nullptr});
+        if (finish(&k, 60) == 0 || !strstr(k.out, "lacks bin/gate")) {
+            fprintf(stderr, "%s\n", k.out);
+            return "vx sent a boot image without gate";
+        }
+        setenv("VX_FORCE_REMOTE_SET", "1", 1);
+        RUN(host, 0, "staged", "update", "test", "tries=1", from);
+        unsetenv("VX_FORCE_REMOTE_SET");
+        RUN(host, 0, "ok", "reboot", "test");
+        // Nothing answers until the trial's deadline resets the machine.
+        STATUS("state=failed", 300);
+        HAS("slot=a");
+        return nullptr;
+    }
+    case LATE_PANIC:
+        STATUS("state=failed", 200);
+        HAS("slot=a");
+        HAS("trial=0");
+        return nullptr;
+    case NIC_HANGS:
+        STATUS("build=", 60);
+        RUN(host, 0, "done", "trust", "test",
+            "0000000000000000000000000000000000000000000000000000000000000001", "terminal", "go");
+        if (!log_until(c, host, "faultcheck: the card is back", 120))
+            return "the card did not come back";
+        STATUS("build=", 60);
+        RUN(host, 3, "leaving with 3", "run", "test", program, "exit", "3");
+        return nullptr;
+    case NIC_REFUSES:
+    case NIC_STUCK: {
+        STATUS("warm 0", 60);
+        RUN(host, 0, "done", "trust", "test",
+            "0000000000000000000000000000000000000000000000000000000000000001", "terminal", "go");
+        if (!log_until(c, host, "faultcheck: the card will refuse", 60))
+            return "the card was not told to refuse";
+        start(c, &k, host,
+              (const char *const[]){"warmboot", "test", fmt("kernel=%s/kernel.elf", dir),
+                                    fmt("bootfs=%s/bootfs.img", dir), nullptr});
+        int ended = finish(&k, 150);
+        printf("%s", k.out);
+        if (fault == NIC_REFUSES) {
+            if (ended || !strstr(k.out, "confirmed"))
+                return "the warm boot did not go through";
+            STATUS("warm 1", 30);
+        } else {
+            if (!ended || !strstr(k.out, "did not come back"))
+                return "the warm boot was not refused";
+            STATUS("warm 0", 60);
+            HAS("slot=a");
+        }
+        return nullptr;
+    }
+    case LINK_DROPS: {
+        STATUS("slot=a", 60);
+        const char *failure = drop_push(c, arch, host, monitor);
+        return failure ? failure : drop_commit(c, arch, host, monitor, dir, stamp);
+    }
+    case NO_DISK:
+        STATUS("build=", 60);
+        if (strstr(status, "running="))
+            return "there is an ESP service: this was to be a node without one";
+        RUN(host, 3, "leaving with 3", "run", "test", program, "exit", "3");
+        return nullptr;
+    case NO_FAULT:
+        break;
+    }
+    return "no such fault";
 }

@@ -20,5 +20,24 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
 void gate_node(struct config *c, const char *arch, uint16_t port);
 // On a connection made by hand: `run pushed hang`, then closed at once.
 const char *gate_drop_run(uint16_t port);
+// The fault a scenario makes from the host (remote-loop §8).
+enum fault {
+    NO_FAULT,
+    POWER_CUT,   // at each step of an update (M05-3 §4.1)
+    NO_GATE,     // a trial whose boot image lacks gate
+    LATE_PANIC,  // a trial that panics once the supervisor runs
+    NIC_HANGS,   // its driver falls silent
+    NIC_REFUSES, // its driver answers no quiesce; the card can be reset
+    NIC_STUCK,   // and one whose card cannot be
+    LINK_DROPS,  // during a push, and during a commit
+    NO_DISK,     // no ESP service
+};
+// The host's side of one, against gate's port and QEMU's monitor. `dir` and
+// `stamp` are an update of the scenario's system. `reset` is readable each time
+// the harness has cut the power.
+const char *fault_peer(struct config *c, const char *arch, enum fault fault, uint16_t port,
+                       uint16_t monitor, const char *dir, const char *stamp, int reset);
+// One command to QEMU's monitor. False: it was not taken.
+bool monitor_command(uint16_t port, const char *command);
 // A public key for a second trust entry, as hex.
 void gate_done_key(char out[65]);

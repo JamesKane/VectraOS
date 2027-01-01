@@ -1,0 +1,8 @@
+# A NIC driver that hangs (remote-loop §8): devmgr ends it and starts it again,
+# and the session is had again (tools/vx/gatetest.c).
+service check
+program faultcheck
+arg hang
+use log
+use devmgr
+grant devmgr ctl
