@@ -378,14 +378,17 @@ static void forbid_windows(const struct bootinfo *info)
     window_forbid(info->watchdog_refresh, PAGE_SIZE);
     if (info->console.kind == CONSOLE_PL011 || info->console.kind == CONSOLE_16550_MMIO)
         window_forbid(info->console.base / PAGE_SIZE * PAGE_SIZE, PAGE_SIZE);
+    static struct window_config config[BOOTINFO_ECAMS];
+    static struct vx_range undecoded[2 * BOOTINFO_ECAMS];
     for (uint32_t i = 0; i < info->ecams; i++) {
-        uint64_t base = info->ecam[i].base; // of bus 0, decoded or not
-        window_forbid(base, (uint64_t)info->ecam[i].first_bus << 20);
-        window_decoded(base + ((uint64_t)info->ecam[i].first_bus << 20),
-                       (uint64_t)(info->ecam[i].last_bus - info->ecam[i].first_bus + 1) << 20);
-        window_forbid(base + ((uint64_t)(info->ecam[i].last_bus + 1) << 20),
-                      (uint64_t)(255 - info->ecam[i].last_bus) << 20);
+        config[i] = (struct window_config){info->ecam[i].base, info->ecam[i].first_bus,
+                                           info->ecam[i].last_bus};
+        window_decoded(config[i].base + ((uint64_t)config[i].first_bus << 20),
+                       (uint64_t)(config[i].last_bus - config[i].first_bus + 1) << 20);
     }
+    uint32_t n = window_undecoded(config, info->ecams, undecoded);
+    for (uint32_t i = 0; i < n; i++)
+        window_forbid(undecoded[i].base, undecoded[i].length);
 }
 
 void kernel_main(const struct bootinfo *info)
