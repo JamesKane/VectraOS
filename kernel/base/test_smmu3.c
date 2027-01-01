@@ -526,6 +526,19 @@ static void test_bring_up(void)
     CHECK(!translate(5, 0x100000, false, &pa));
 }
 
+// Before a warm boot: aborting, off, and no interrupt.
+static void test_stop(void)
+{
+    start();
+    struct smmu3 *other;
+    model_reset();
+    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_OK);
+    CHECK(model.regs[0x20 / 4] & 1);
+    CHECK(smmu3_stop(other));
+    CHECK(model.regs[0x20 / 4] == 0 && model.regs[0x50 / 4] == 0);
+    CHECK(model.regs[0x44 / 4] & 1u << 20);
+}
+
 int main(void)
 {
     test_translation();
@@ -534,5 +547,6 @@ int main(void)
     test_doorbell();
     test_backlog();
     test_bring_up();
+    test_stop();
     return TEST_RESULT();
 }
