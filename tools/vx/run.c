@@ -791,7 +791,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             exchanged = true;
             peer_failure = exchange(forwarded);
         }
-        if (gated && !exchanged && strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
+        if (gated && !exchanged && strstr(log, "net: address ") &&
+            strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
             peer_failure = gate_peer(c, arch, gated);
             if (peer_failure) {
