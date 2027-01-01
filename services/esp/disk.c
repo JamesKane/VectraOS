@@ -20,8 +20,10 @@ struct unit {
     uint64_t blocks, tag;
 };
 
-static struct unit found, trying;
-static bool have;
+// One holds the boot disk once it is found, the other whatever is being looked
+// at. A unit is never moved: its port stays where it was opened.
+static struct unit units[2];
+static const struct unit *boot_unit; // null until found
 
 // Small reads, widened: the map follows a file's chain a block of the FAT at a
 // time, in both FATs by turns. Any write empties them, so that what is read back
@@ -50,7 +52,8 @@ static bool request(struct unit *u, uint32_t op, uint64_t block, uint32_t bytes)
     if (!port_submit(&u->port, op, block, u->buffer, 0, bytes, tag) ||
         !port_wait(&u->port, &done, esp_now() + WAIT) || done.tag != tag ||
         done.status == PORT_ERROR_GONE) {
-        if (u != &found)
+        // Of a disk only being looked at, no answer is a no.
+        if (u != boot_unit)
             return false;
         // What the device has or has not done is not known.
         vx_exits(1, "esp: the disk does not answer");
@@ -183,34 +186,34 @@ bool disk_find(struct ns *ns, const uint8_t partition[16], struct esp_disk *disk
     static uint8_t buffer[ESP_PROBE_BYTES];
     names.count = 0;
     *why = "no boot disk found";
+    boot_unit = nullptr;
     if (ns_list(ns, "/dev/block", see, &names))
         return false;
     unsigned matches = 0;
     for (unsigned i = 0; i < names.count; i++) {
-        struct unit *u = have ? &trying : &found;
+        struct unit *u = boot_unit == &units[0] ? &units[1] : &units[0];
         if (!open_unit(ns, names.name[i], u))
             continue;
         struct esp_disk d = {disk_read, disk_write, disk_flush, u, u->block_size, u->blocks};
         struct esp_place at;
-        // Not `found` yet as far as a failed request goes: it is asked, no more.
         if (!esp_probe(&d, partition, buffer, &at)) {
             shut(u);
             continue;
         }
         matches++;
-        if (have) {
+        if (boot_unit) {
             shut(u);
             continue;
         }
-        have = true;
+        boot_unit = u;
         *disk = d;
         *place = at;
     }
     if (matches > 1) {
-        shut(&found);
-        have = false;
+        shut(boot_unit == &units[0] ? &units[0] : &units[1]);
+        boot_unit = nullptr;
         *why = "two disks have the boot partition";
         return false;
     }
-    return have;
+    return boot_unit;
 }
