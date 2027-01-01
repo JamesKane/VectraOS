@@ -897,6 +897,11 @@ static struct lock *fault_lock(struct stream *s)
 
 uint32_t stream_faults(struct stream *s, struct vx_stream_fault *out, uint32_t max)
 {
+    // The unit's interrupt may not have been taken yet: what it has queued is
+    // read here, so that a driver that has seen a DMA finish finds the record of
+    // its fault, and does not meet it later with other requests at the device.
+    if (s->unit && s->unit->ops->drain)
+        s->unit->ops->drain(s->unit->self);
     LOCKED(fault_lock(s));
     uint32_t n = 0;
     for (; n < max && s->fault_count; n++, s->fault_count--) {

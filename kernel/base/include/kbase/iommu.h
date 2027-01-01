@@ -62,6 +62,9 @@ struct iommu_ops {
     // Under the unit's lock, into a reserved slot: a sync is queued; its number.
     uint64_t (*flush)(void *self);
     enum iommu_sync (*flushed)(void *self, uint64_t seq);
+    // With no lock held: what the unit has queued of faults goes to
+    // iommu_fault, as far as a bounded step reaches. May be null.
+    void (*drain)(void *self);
 };
 
 struct iommu_unit {

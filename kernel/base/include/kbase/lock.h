@@ -11,6 +11,7 @@ enum lock_rank : uint8_t {
     RANK_DOMAIN = 30,
     RANK_STREAM = 35,
     RANK_MEMORY = 40,
+    RANK_EVENTS = 42, // an IOMMU's fault queue, taken before its unit's lock
     RANK_IOMMU = 45,
     RANK_SOURCE = 50,
     RANK_CALL = 55,
