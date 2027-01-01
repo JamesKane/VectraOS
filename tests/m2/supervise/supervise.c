@@ -8,6 +8,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 // Where a child touches memory it was not given: the same in every child.
 #define HOLE UINT64_C(0x20000000)
 #define NOWHERE UINT64_C(0x21000000)
@@ -96,7 +100,7 @@ static int child(const char *name)
     // Not before the supervisor has bound and watched this domain: they run at
     // one priority, so this one may be first to the processor.
     uint64_t bits;
-    if (vx_signal_wait(vx_startup_handle(GO), 1, now() + 20000 * MS, 0, &bits) != VX_OK)
+    if (vx_signal_wait(vx_startup_handle(GO), 1, now() + NEVER_MS * MS, 0, &bits) != VX_OK)
         return 98;
     if (is(name, "exits")) {
         for (uint64_t end = now() + 5 * MS; now() < end;) {
@@ -165,7 +169,7 @@ static struct handle start(const char *name, uint64_t cookie, bool bound)
 static void ended(struct handle domain, uint64_t cookie, uint32_t cause, uint64_t code)
 {
     VX_INCOMING(in);
-    enum vx_status status = vx_recv(ends, &in, now() + 20000 * MS, 0);
+    enum vx_status status = vx_recv(ends, &in, now() + NEVER_MS * MS, 0);
     EXPECT(status == VX_OK);
     if (status != VX_OK)
         return;
@@ -186,7 +190,7 @@ static void ended(struct handle domain, uint64_t cookie, uint32_t cause, uint64_
 // The next fault call: its token, and the thread.
 static bool fault(struct vx_incoming *in, uint64_t cookie, uint64_t address, struct handle *thread)
 {
-    enum vx_status status = vx_recv(faults, in, now() + 20000 * MS, 0);
+    enum vx_status status = vx_recv(faults, in, now() + NEVER_MS * MS, 0);
     EXPECT(status == VX_OK);
     if (status != VX_OK)
         return false;
@@ -206,7 +210,7 @@ static void verdict(struct vx_incoming *in, enum vx_verdict tag, uint64_t word)
 static enum vx_status parked_regs(struct handle stop, void *regs)
 {
     enum vx_status status;
-    uint64_t end = now() + 5000 * MS;
+    uint64_t end = now() + NEVER_MS * MS;
     while ((status = vx_debug_get_regs(stop, regs)) == VX_BUSY && now() < end)
         vx_yield();
     return status;
@@ -358,7 +362,7 @@ static void check_faults(void)
     // The call it died in is withdrawn.
     uint64_t token = in.token.value;
     VX_INCOMING(gone);
-    EXPECT(vx_recv(faults, &gone, now() + 1000 * MS, 0) == VX_OK);
+    EXPECT(vx_recv(faults, &gone, now() + NEVER_MS * MS, 0) == VX_OK);
     EXPECT(gone.msg.tag == VX_TAG_CALL_GONE && gone.msg.word[0] == token);
     const struct vx_msg retry = {.tag = VX_VERDICT_RETRY};
     EXPECT(vx_reply(&in.token, &retry) == VX_REVOKED);

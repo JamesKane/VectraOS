@@ -18,6 +18,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define ALL_RIGHTS                                                                                 \
     (NODE_RIGHTS_READ | NODE_RIGHTS_WRITE | NODE_RIGHTS_CREATE | NODE_RIGHTS_REMOVE |              \
      NODE_RIGHTS_EXEC | NODE_RIGHTS_ATTACH)
@@ -50,7 +54,7 @@ static uint64_t now(void)
 
 static uint64_t soon(void)
 {
-    return now() + 20000 * MS;
+    return now() + NEVER_MS * MS;
 }
 
 static bool is(const char *a, const char *b)
@@ -841,10 +845,11 @@ static void check_restart(void)
     EXPECT(vx_domain_kill(running.domain, 1) == VX_OK);
     reap(&running);
     EXPECT(ns_bulk_next(bulk, soon(), &completion) == NODE_ERROR_STALE);
-    EXPECT(ns_bulk_close(bulk) == 0);
     int32_t result = finish_read(session, &call, text, &got);
     EXPECT(result == -(int32_t)VX_CANCELED || result == -(int32_t)VX_REVOKED);
     running = start_server("2");
+    // Closed once a server is there: its clunk would else wait out ns's 30 s.
+    EXPECT(ns_bulk_close(bulk) == 0);
     // The next batch with no side effect just succeeds.
     EXPECT(holds(ns, "/svc/t/greeting", "hello from 2"));
     // What was open on the old one says so.

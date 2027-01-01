@@ -1,5 +1,5 @@
-# In net's place, under its name: it answers, then stops.
+# In net's place, under its name: it answers, then stops when asked to.
 service net
 program testsvc
-arg hang
+arg hang-asked
 export per-client

@@ -14,6 +14,9 @@
 
 #define PAGE 4096u
 #define SECOND UINT64_C(1000000000)
+// For what is bound to happen: beyond the runner's own limit, which is the only
+// watchdog.
+#define NEVER_S UINT64_C(3600)
 #define CANARY 66u // the canaries' exit code: their code ran
 
 #if defined(__aarch64__)
@@ -97,7 +100,7 @@ static enum vx_status launch(struct vx_images *images, const char *name, struct 
 static struct vx_domain_status end_of(struct handle domain)
 {
     struct vx_domain_status s = {};
-    enum vx_status status = vx_wait_dead(domain, now() + 30 * SECOND, &s);
+    enum vx_status status = vx_wait_dead(domain, now() + NEVER_S * SECOND, &s);
     if (status != VX_OK) {
         vx_domain_kill(domain, 1);
         s.cause = VX_CAUSE_LIVE;
@@ -433,7 +436,7 @@ static void check_shared(void)
     EXPECT(library_pages > 256); // the table is in it
     for (int i = 0; i < 2; i++) {
         uint64_t bits;
-        EXPECT(vx_signal_wait(two[i].ready, 1, now() + 30 * SECOND, 0, &bits) == VX_OK);
+        EXPECT(vx_signal_wait(two[i].ready, 1, now() + NEVER_S * SECOND, 0, &bits) == VX_OK);
     }
     // Both alive, both have read all of the table: neither pays for it.
     for (int i = 0; i < 2; i++) {
@@ -482,7 +485,7 @@ static void measure(void)
         struct vx_domain_status s = {};
         uint64_t at = 0;
         EXPECT(vx_launch(vx_self(), &p, &domain, &why) == VX_OK);
-        EXPECT(vx_wait_dead(domain, now() + 30 * SECOND, &s) == VX_OK && s.code == 0);
+        EXPECT(vx_wait_dead(domain, now() + NEVER_S * SECOND, &s) == VX_OK && s.code == 0);
         EXPECT(vx_map(vx_self(), status, 0, PAGE, 0, VX_MAP_READ, &at) == VX_OK);
         if (at) {
             const struct vx_status_page *page = (const void *)(uintptr_t)at;

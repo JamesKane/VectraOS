@@ -12,6 +12,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define PEER_ENDPOINT ((enum vx_startup_type)100)
 #define PEER_BADGE ((enum vx_startup_type)101)
 
@@ -41,7 +45,7 @@ static uint64_t now(void)
 
 static uint64_t soon(void)
 {
-    return now() + 10000 * MS;
+    return now() + NEVER_MS * MS;
 }
 
 static struct session_client client, other;
@@ -296,13 +300,16 @@ static void check_in_flight(void)
     struct talk_tally after = settled(&client, before.gone + 1, 0);
     EXPECT(after.gone == before.gone + 1 && after.held == 0);
     vx_print("session-test: a held call cancelled and dropped by the server");
-    // A deadline is a cancel too.
+    // A deadline is a cancel too. It can pass before the server has the call,
+    // which is then never held and never gone: the server's count of the waits
+    // it was given says which.
     struct wire_call late;
     EXPECT(!talk_wait_start(&client.wire, &(struct talk_wait_request){.number = 5}, now() + 5 * MS,
                             &late));
     EXPECT(wait_finish(&client, &late, nullptr) == -(int32_t)VX_TIMED_OUT);
-    after = settled(&client, before.gone + 2, 0);
-    EXPECT(after.gone == before.gone + 2 && after.held == 0);
+    uint32_t given = tally(&client).waits - before.waits;
+    after = settled(&client, before.gone + 1 + given, 0);
+    EXPECT(given <= 1 && after.gone == before.gone + 1 + given && after.held == 0);
 }
 
 // ---- the dispatcher, and events ----

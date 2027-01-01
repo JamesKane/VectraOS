@@ -69,15 +69,43 @@ static bool text_of(struct ns *ns, const char *path, char *out, size_t size)
     return !result;
 }
 
+// What is bound to happen is waited for, however slow the machine: the runner's
+// own limit is the only watchdog. A turn of such a wait, which says now and then
+// what is still awaited, so that a run the runner ends shows it.
+static void awaiting(const char *what, unsigned *turns)
+{
+    if (++*turns % 200 == 0)
+        vx_print("netcheck: still waiting for '%s'", what);
+    nap(50);
+}
+
 static bool wait_text(struct ns *ns, const char *path, const char *want)
 {
     static char text[512];
-    for (unsigned tries = 0; tries < 400; tries++, nap(50)) {
+    for (unsigned turns = 0;; awaiting(want, &turns)) {
         if (text_of(ns, path, text, sizeof text) && contains(text, want))
             return true;
     }
-    vx_print("netcheck: %s never said '%s': %s", path, want, text);
-    return false;
+}
+
+// The generation of devmgr's latest "bound net0" event, 0 if it has none.
+static uint64_t last_bound(struct ns *ns)
+{
+    static char text[4096];
+    static const char want[] = " bound net0\n";
+    uint64_t latest = 0;
+    if (!text_of(ns, "/svc/devmgr/events", text, sizeof text))
+        return 0;
+    for (const char *c = text; *c;) {
+        uint64_t generation = 0;
+        while (*c >= '0' && *c <= '9')
+            generation = generation * 10 + (uint64_t)(*c++ - '0');
+        if (!strncmp(c, want, sizeof want - 1))
+            latest = generation;
+        while (*c && *c++ != '\n') {
+        }
+    }
+    return latest;
 }
 
 // ---- a conversation ----
@@ -205,14 +233,9 @@ static void echo(struct ns *ns)
     EXPECT(field(ns, &c, "local", "10.0.2.15!"));
     EXPECT(field(ns, &c, "remote", ECHO));
     EXPECT(command(&c, "connect " ECHO) == NODE_ERROR_EXISTS);
-    // Keep-alive on a short interval: the connection outlasts several, since the
-    // host answers the probes.
     EXPECT(command(&c, "ttl 3") == NODE_ERROR_UNSUPPORTED);
     EXPECT(command(&c, "keepalive 5") == NODE_ERROR_INVALID);
-    EXPECT(command(&c, "keepalive") == 0);
-    EXPECT(command(&c, "keepalive 100") == 0);
-    nap(700);
-    EXPECT(field(ns, &c, "status", "Established"));
+    EXPECT(command(&c, "keepalive") == 0); // the usual, long one
 
     // Both ways, a piece at a time.
     static uint8_t out[4096];
@@ -276,9 +299,20 @@ static void refused(struct ns *ns)
 }
 
 // A connect held for an answer that is long in coming is aborted by a second
-// write to ctl, which is taken as a command of its own.
+// write to ctl, which is taken as a command of its own. The answer never comes:
+// the listener's queue of calls not yet taken is full, and it drops the rest. A
+// dialler gives up on that only after minutes.
+enum { CALLS_KEPT = 8 };
+
 static void hangup(struct ns *ns)
 {
+    static struct conv l, kept[CALLS_KEPT];
+    EXPECT(made(ns, "/net/tcp/clone", &l));
+    EXPECT(l.ctl && command(&l, "announce *!9") == 0);
+    for (unsigned i = 0; i < CALLS_KEPT; i++) {
+        EXPECT(made(ns, "/net/tcp/clone", &kept[i]));
+        EXPECT(kept[i].ctl && command(&kept[i], "connect 10.0.2.15!9") == 0);
+    }
     struct conv c;
     EXPECT(made(ns, "/net/tcp/clone", &c));
     struct wire_client *client = nullptr;
@@ -288,32 +322,36 @@ static void hangup(struct ns *ns)
     static struct node_builder b;
     static uint8_t data[WIRE_MAX] __attribute__((aligned(8)));
     struct wire_message reply = {.data = data, .capacity = sizeof data};
-    static const char line[] = "connect 10.0.2.98!7";
+    static const char line[] = "connect 10.0.2.15!9";
     node_build(&b);
     node_build_write(&b, fid, 0, line, sizeof line - 1, NODE_IO_FLAGS_WAIT);
     struct wire_call call = {};
     EXPECT(node_build_start(&b, client, 0, &call) == 0);
-    nap(100);
+    char path[64];
+    size_t length = vx_snprintf(path, sizeof path, "/net/tcp/%u/status", c.n);
+    path[length] = '\0';
+    EXPECT(wait_text(ns, path, "Syn_sent"));
     const struct node_batch_reply *out = nullptr;
     EXPECT(node_batch_finish(client, &call, &reply, &out) == -(int32_t)VX_WOULD_BLOCK);
-    EXPECT(field(ns, &c, "status", "Syn_sent"));
     EXPECT(command(&c, "hangup") == 0);
     int32_t result;
-    for (unsigned tries = 0;
-         (result = node_batch_finish(client, &call, &reply, &out)) == -(int32_t)VX_WOULD_BLOCK &&
-         tries < 100;
-         tries++)
-        nap(10);
+    for (unsigned turns = 0;
+         (result = node_batch_finish(client, &call, &reply, &out)) == -(int32_t)VX_WOULD_BLOCK;)
+        awaiting("the hung up connect", &turns);
     EXPECT(!result && out && out->failure && out->failure->code == NODE_ERROR_IO);
     wire_message_release(&reply);
     EXPECT(field(ns, &c, "status", "Closed"));
     EXPECT(field(ns, &c, "err", "hung up"));
     drop(&c);
+    drop(&l);
+    for (unsigned i = 0; i < CALLS_KEPT; i++)
+        drop(&kept[i]);
     verdict("hangup");
 }
 
 // The card's driver is restarted under a connection: net opens its port again,
-// and the connection goes on.
+// and the connection goes on. That net saw the old one go is the runner's to see
+// in its line: the link is down for too short a time to be sure of reading it.
 static void card(struct ns *ns)
 {
     struct conv c;
@@ -326,8 +364,10 @@ static void card(struct ns *ns)
         out[i] = pattern(i);
     uint64_t at = 0;
     EXPECT(write_all(&c, out, sizeof out) && read_pattern(&c, &at, sizeof out));
+    uint64_t before = last_bound(ns);
     EXPECT(ns_write_file(ns, "/svc/devmgr/ctl", "restart net0", 12) == 0);
-    EXPECT(wait_text(ns, "/net/ipifc/0/status", "link=down"));
+    for (unsigned turns = 0; last_bound(ns) <= before;)
+        awaiting("the card's new driver", &turns);
     EXPECT(wait_text(ns, "/net/ipifc/0/status", "link=up"));
     for (uint32_t i = 0; i < sizeof out; i++)
         out[i] = pattern(sizeof out + i);
@@ -601,6 +641,13 @@ static void loopback(struct ns *ns)
     EXPECT(made(ns, path, &called));
     if (called.data) {
         EXPECT(field(ns, &called, "remote", own));
+        // Keep-alive on a short interval: the connection outlasts several,
+        // since its other end answers the probes. Both ends are this machine's,
+        // so no probe waits on another's clock: net delivers what it sent
+        // itself before it next looks at its timers.
+        EXPECT(command(&c, "keepalive 100") == 0);
+        nap(700);
+        EXPECT(field(ns, &c, "status", "Established"));
         EXPECT(write_all(&c, (const uint8_t *)"six", 3));
         EXPECT(!ns_read(called.data, 0, text, sizeof text, NODE_IO_FLAGS_WAIT, &n) && n == 3);
         drop(&called);
@@ -612,9 +659,14 @@ static void loopback(struct ns *ns)
 
 // ---- a DNS server for ndb to ask, on this machine ----
 
-// The reply to a query, with the question echoed: A 192.0.2.7 and AAAA
-// 2001:db8::7 for any name but no.test (no such name). Over UDP, big.test is
-// truncated.
+// The last byte of what the server answers with. Changed before each request, so
+// that an answer says when it was asked for: one from ndb's cache is an old one,
+// however often and however late a slow machine makes ndb ask.
+static _Atomic uint8_t dns_byte = 7;
+
+// The reply to a query, with the question echoed: A 192.0.2.N and AAAA
+// 2001:db8::N, N being dns_byte, for any name but no.test (no such name). Over
+// UDP, big.test is truncated.
 static size_t dns_answer(const uint8_t *q, size_t n, uint8_t *r, bool udp)
 {
     size_t end = 12;
@@ -632,8 +684,9 @@ static size_t dns_answer(const uint8_t *q, size_t n, uint8_t *r, bool udp)
     if (none || (udp && big) || (type != 1 && type != 28))
         return end;
     r[7] = 1;
-    static const uint8_t four[4] = {192, 0, 2, 7};
-    static const uint8_t sixteen[16] = {0x20, 0x01, 0x0d, 0xb8, [15] = 7};
+    const uint8_t last = dns_byte;
+    const uint8_t four[4] = {192, 0, 2, last};
+    const uint8_t sixteen[16] = {0x20, 0x01, 0x0d, 0xb8, [15] = last};
     uint8_t *a = r + end;
     const uint8_t fixed[] = {
         0xc0, 12, 0, (uint8_t)type, 0, 1, 0, 0, 0, 60, 0, (uint8_t)(type == 1 ? 4 : 16)};
@@ -642,35 +695,68 @@ static size_t dns_answer(const uint8_t *q, size_t n, uint8_t *r, bool udp)
     return end + sizeof fixed + (type == 1 ? 4 : 16);
 }
 
-static struct conv server_udp, server_tcp;
+// A server of one protocol, in a thread of its own and with a namespace of its
+// own, whose conversations are that session's. It answers whatever ndb asks,
+// when ndb asks: a retry of ndb's is one query more, and no test's business.
+struct server {
+    struct ns *ns;
+    bool udp;
+    struct conv l;
+    struct vx_thread thread;
+};
 
-// Takes one call on the announced conversation and answers the query in it.
-static void serve_one(struct ns *ns, bool udp)
+static int serve(void *arg)
 {
-    struct conv *l = udp ? &server_udp : &server_tcp, called;
+    struct server *s = arg;
     char path[64];
-    size_t length = vx_snprintf(path, sizeof path, "/net/%s/%u/listen", udp ? "udp" : "tcp", l->n);
+    size_t length =
+        vx_snprintf(path, sizeof path, "/net/%s/%u/listen", s->udp ? "udp" : "tcp", s->l.n);
     path[length] = '\0';
-    EXPECT(made(ns, path, &called));
-    if (!called.data)
-        return;
-    static uint8_t q[600], r[700];
-    uint32_t n = 0, w = 0;
-    EXPECT(!ns_read(called.data, 0, q, sizeof q, NODE_IO_FLAGS_WAIT, &n) && n > 14);
-    size_t skip = udp ? 0 : 2;
-    size_t size = n > skip ? dns_answer(q + skip, n - skip, r + skip, udp) : 0;
-    EXPECT(size);
-    if (!udp) {
-        r[0] = (uint8_t)(size >> 8);
-        r[1] = (uint8_t)size;
+    for (;;) {
+        struct conv called;
+        if (!made(s->ns, path, &called)) {
+            drop(&called);
+            nap(50); // net is gone, at the end of the run
+            continue;
+        }
+        uint8_t q[600], r[700];
+        uint32_t n = 0, w = 0;
+        size_t skip = s->udp ? 0 : 2;
+        if (!ns_read(called.data, 0, q, sizeof q, NODE_IO_FLAGS_WAIT, &n) && n > skip + 12) {
+            size_t size = dns_answer(q + skip, n - skip, r + skip, s->udp);
+            if (!s->udp) {
+                r[0] = (uint8_t)(size >> 8);
+                r[1] = (uint8_t)size;
+            }
+            // An answer nobody waits for any more may be refused.
+            if (size)
+                (void)ns_write(called.data, 0, r, (uint32_t)(size + skip), NODE_IO_FLAGS_WAIT, &w);
+        }
+        drop(&called);
     }
-    EXPECT(!ns_write(called.data, 0, r, (uint32_t)(size + skip), NODE_IO_FLAGS_WAIT, &w));
-    drop(&called);
 }
 
-// One request of cs or dns, answering the queries it makes of us, and its answer.
-static int32_t ask(struct ns *ns, const char *file, const char *request, unsigned queries,
-                   bool then_tcp, char *out, size_t size)
+// A second namespace with net alone, and the server's conversation in it.
+static bool start_server(struct ns *ns, struct server *s, bool udp)
+{
+    static struct ns_member member[16];
+    uint32_t members = ns_members(ns, member, 16);
+    struct handle service = {};
+    for (uint32_t i = 0; i < members && i < 16; i++) {
+        if (!strcmp(member[i].path, "/net") && !service.value)
+            EXPECT(vx_duplicate(member[i].service, VX_R_GRANT | VX_R_INSPECT | VX_R_BADGE_CALL,
+                                &service) == VX_OK);
+    }
+    s->udp = udp;
+    s->ns = ns_new(&(struct ns_config){.self = vx_self()});
+    return s->ns && service.value && !ns_mount(s->ns, service, "", "/net", NS_REPLACE, 0) &&
+           made(s->ns, udp ? "/net/udp/clone" : "/net/tcp/clone", &s->l) &&
+           !command(&s->l, "announce 127.0.0.1!53") &&
+           vx_thread_spawn(&s->thread, serve, s, nullptr) == VX_OK;
+}
+
+// One request of cs or dns, and its answer.
+static int32_t ask(struct ns *ns, const char *file, const char *request, char *out, size_t size)
 {
     struct ns_file *f;
     out[0] = '\0';
@@ -679,10 +765,6 @@ static int32_t ask(struct ns *ns, const char *file, const char *request, unsigne
         return e;
     uint32_t n = 0;
     e = ns_write(f, 0, request, (uint32_t)strlen(request), 0, &n);
-    for (unsigned i = 0; !e && i < queries; i++)
-        serve_one(ns, true);
-    if (!e && then_tcp)
-        serve_one(ns, false);
     if (!e) {
         e = ns_read(f, 0, out, (uint32_t)size - 1, NODE_IO_FLAGS_WAIT, &n);
         out[e ? 0 : n] = '\0';
@@ -701,41 +783,40 @@ static bool is(const char *got, const char *want)
 
 static void names(struct ns *ns)
 {
-    EXPECT(made(ns, "/net/udp/clone", &server_udp));
-    EXPECT(made(ns, "/net/tcp/clone", &server_tcp));
-    if (!server_udp.ctl || !server_tcp.ctl)
+    static struct server udp, tcp;
+    EXPECT(start_server(ns, &udp, true));
+    EXPECT(start_server(ns, &tcp, false));
+    if (failures)
         return;
-    EXPECT(command(&server_udp, "announce 127.0.0.1!53") == 0);
-    EXPECT(command(&server_tcp, "announce 127.0.0.1!53") == 0);
     static char out[512];
     // The database alone.
-    EXPECT(!ask(ns, "/net/cs", "net!localhost!http", 0, false, out, sizeof out));
+    EXPECT(!ask(ns, "/net/cs", "net!localhost!http", out, sizeof out));
     EXPECT(is(out, "tcp/clone ::1!80\ntcp/clone 127.0.0.1!80\n"));
-    EXPECT(!ask(ns, "/net/cs", "tcp!10.0.2.2!echo", 0, false, out, sizeof out));
+    EXPECT(!ask(ns, "/net/cs", "tcp!10.0.2.2!echo", out, sizeof out));
     EXPECT(is(out, "tcp/clone 10.0.2.2!7\n"));
-    EXPECT(!ask(ns, "/net/cs", "udp!*!domain", 0, false, out, sizeof out));
+    EXPECT(!ask(ns, "/net/cs", "udp!*!domain", out, sizeof out));
     EXPECT(is(out, "udp/clone *!53\n"));
-    EXPECT(ask(ns, "/net/cs", "tcp!localhost!nosuch", 0, false, out, sizeof out) ==
-           NODE_ERROR_NOT_FOUND);
-    EXPECT(ask(ns, "/net/cs", "tcp!localhost", 0, false, out, sizeof out) == NODE_ERROR_INVALID);
+    EXPECT(ask(ns, "/net/cs", "tcp!localhost!nosuch", out, sizeof out) == NODE_ERROR_NOT_FOUND);
+    EXPECT(ask(ns, "/net/cs", "tcp!localhost", out, sizeof out) == NODE_ERROR_INVALID);
     verdict("cs");
     // Asking a server: the database's for our network (the scenario's), which is
     // us. IPv6 first, there being a way out.
-    EXPECT(!ask(ns, "/net/cs", "net!host.test!http", 2, false, out, sizeof out));
+    EXPECT(!ask(ns, "/net/cs", "net!host.test!http", out, sizeof out));
     EXPECT(is(out, "tcp/clone 2001:db8::7!80\ntcp/clone 192.0.2.7!80\n"));
-    EXPECT(!ask(ns, "/net/dns", "Host.Test ip", 0, false, out, sizeof out)); // cached
+    dns_byte = 8;
+    EXPECT(!ask(ns, "/net/dns", "Host.Test ip", out, sizeof out)); // cached
     EXPECT(is(out, "host.test ip 192.0.2.7\n"));
-    EXPECT(!ask(ns, "/net/dns", "other.test ipv6", 1, false, out, sizeof out));
-    EXPECT(is(out, "other.test ipv6 2001:db8::7\n"));
-    EXPECT(ask(ns, "/net/dns", "no.test ip", 1, false, out, sizeof out) == NODE_ERROR_NOT_FOUND);
+    EXPECT(!ask(ns, "/net/dns", "other.test ipv6", out, sizeof out));
+    EXPECT(is(out, "other.test ipv6 2001:db8::8\n"));
+    EXPECT(ask(ns, "/net/dns", "no.test ip", out, sizeof out) == NODE_ERROR_NOT_FOUND);
     // Truncated: again over TCP.
-    EXPECT(!ask(ns, "/net/dns", "big.test ip", 1, true, out, sizeof out));
-    EXPECT(is(out, "big.test ip 192.0.2.7\n"));
+    EXPECT(!ask(ns, "/net/dns", "big.test ip", out, sizeof out));
+    EXPECT(is(out, "big.test ip 192.0.2.8\n"));
     // refresh forgets the cache: it is asked again.
-    EXPECT(!ask(ns, "/net/cs", "refresh", 0, false, out, sizeof out));
-    EXPECT(!ask(ns, "/net/dns", "host.test ip", 1, false, out, sizeof out));
-    drop(&server_udp);
-    drop(&server_tcp);
+    EXPECT(!ask(ns, "/net/cs", "refresh", out, sizeof out));
+    dns_byte = 9;
+    EXPECT(!ask(ns, "/net/dns", "host.test ip", out, sizeof out));
+    EXPECT(is(out, "host.test ip 192.0.2.9\n"));
     verdict("dns");
 }
 
@@ -766,14 +847,11 @@ static void count_conv(void *ctx, const char *name, enum node_kind kind)
 // The conversations with a directory: those some client holds.
 static bool wait_convs(struct ns *ns, const char *dir, unsigned least, unsigned most)
 {
-    unsigned n = 0;
-    for (unsigned tries = 0; tries < 600; tries++, nap(50)) {
-        n = 0;
+    for (unsigned turns = 0;; awaiting(dir, &turns)) {
+        unsigned n = 0;
         if (!ns_list(ns, dir, count_conv, &n) && n >= least && n <= most)
             return true;
     }
-    vx_print("netcheck: %s has %u conversations", dir, n);
-    return false;
 }
 
 // Run as `arg fill`, twice over: a client holds all it may, until netcheck
@@ -810,9 +888,18 @@ static void limits(struct ns *ns)
         EXPECT(made(ns, "/net/udp/clone", &c[i]));
         EXPECT(c[i].ctl && command(&c[i], "connect 127.0.0.1!9") == 0);
         EXPECT(c[i].data && !ns_write(c[i].data, 0, "x", 1, 0, &n));
-        nap(5);
     }
-    nap(200);
+    // net has taken in all it sent itself once a connection made after it is up:
+    // they go by one queue, in order. The fillers' conversations have to be gone
+    // for there to be room for one.
+    EXPECT(wait_convs(ns, "/net/tcp", 0, 0));
+    struct conv listener, dialler;
+    EXPECT(made(ns, "/net/tcp/clone", &listener));
+    EXPECT(listener.ctl && command(&listener, "announce *!7") == 0);
+    EXPECT(made(ns, "/net/tcp/clone", &dialler));
+    EXPECT(dialler.ctl && command(&dialler, "connect 10.0.2.15!7") == 0);
+    drop(&dialler);
+    drop(&listener);
     EXPECT(take(ns, "/net/udp/clone", &more) == NODE_ERROR_NO_SPACE);
     for (unsigned i = 0; i < 23; i++)
         drop(&c[i]);

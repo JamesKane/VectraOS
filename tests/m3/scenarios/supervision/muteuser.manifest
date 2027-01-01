@@ -1,4 +1,5 @@
 service muteuser
 program testsvc
-arg idle
+arg held
 use mute
+until

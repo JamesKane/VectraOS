@@ -13,6 +13,8 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline beyond the runner's own limit, which is the only watchdog.
+#define NEVER_MS UINT64_C(3600000)
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
 #define RW (VX_MAP_READ | VX_MAP_WRITE)
 
@@ -150,7 +152,7 @@ static void bench_ipc(void)
     EXPECT(vx_endpoint_create(&e) == VX_OK);
     struct handle domain = start_peer("peer-server", PEER_ENDPOINT, e, VX_R_ENDPOINT_REPLY);
     struct vx_msg m = {.words = 1}, reply;
-    EXPECT(vx_ipc_call(e, &m, &reply, now() + 5000 * MS, 0) == VX_OK); // it is up
+    EXPECT(vx_ipc_call(e, &m, &reply, now() + NEVER_MS * MS, 0) == VX_OK); // it is up
     uint64_t best = UINT64_MAX;
     for (unsigned round = 0; round < ROUNDS; round++) {
         uint64_t bad = 0, begin = counter();

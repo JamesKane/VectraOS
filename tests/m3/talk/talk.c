@@ -38,6 +38,7 @@ static void wait_for(void *ctx, const struct talk_wait_request *request,
         *w = (struct talk_waiting){.server = t, .number = request->number, .used = true};
         session_hold(ctx, &w->held, &responder->base, waiting_gone);
         t->counts.held++;
+        t->counts.waits++;
         return;
     }
     talk_wait_fail(responder, TALK_ERROR_REFUSED);

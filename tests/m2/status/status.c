@@ -13,6 +13,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
 #define RW (VX_MAP_READ | VX_MAP_WRITE)
 #define BINDINGS_MAX 16 // M01-1 §6
@@ -55,7 +59,7 @@ static uint64_t now(void)
 
 static uint64_t late(void)
 {
-    return now() + 20000 * MS;
+    return now() + NEVER_MS * MS;
 }
 
 static enum vx_status raw(uint32_t op, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3)
@@ -390,14 +394,20 @@ static void check_call_arguments(void)
     EXPECT_STATUS(VX_OK, vx_recv(e, &in, 1, 0));
     EXPECT_STATUS(VX_TIMED_OUT, vx_reply_recv(&in.token, &hello, e, &in, now() + MS, 0));
     EXPECT_STATUS(VX_OK, vx_close(&pending));
-    // A call whose deadline passes, taken and not.
-    EXPECT_STATUS(VX_OK, vx_call_start(e, &hello, now() + 2 * MS, &pending));
-    EXPECT_STATUS(VX_OK, vx_recv(e, &in, 1, 0));
-    for (uint64_t end = now() + 3 * MS; now() < end;)
+    // A call whose deadline passes, taken and not. A machine can be slow enough
+    // that it passes before the receive: the call is then the untaken kind,
+    // which is right too. The taken one's rules are test_ipc's, on its own clock.
+    uint64_t deadline = now() + 2 * MS;
+    EXPECT_STATUS(VX_OK, vx_call_start(e, &hello, deadline, &pending));
+    enum vx_status taken = vx_recv(e, &in, 1, 0);
+    EXPECT(taken == VX_OK || (taken == VX_WOULD_BLOCK && now() >= deadline));
+    while (now() <= deadline)
         vx_yield();
     EXPECT_STATUS(VX_TIMED_OUT, vx_call_result(pending, &reply));
-    EXPECT_STATUS(VX_REVOKED, vx_reply(&in.token, &hello));
-    EXPECT(!in.token.value);
+    if (taken == VX_OK) {
+        EXPECT_STATUS(VX_REVOKED, vx_reply(&in.token, &hello));
+        EXPECT(!in.token.value);
+    }
     EXPECT_STATUS(VX_OK, vx_recv(e, &in, 1, 0)); // call gone
     EXPECT_STATUS(VX_OK, vx_close(&pending));
     struct handle thread = idle_sched(); // any handle: flags are checked after it
@@ -440,12 +450,16 @@ static void check_log_and_random(struct handle log)
     EXPECT(got == 4);
     for (unsigned i = 0; i < BINDINGS_MAX; i++)
         EXPECT_STATUS(VX_OK, vx_log_watch(log, s[i], 0));
-    // What was owed is raised from a queue: let it, then take it.
-    for (uint64_t end = now() + 5 * MS; now() < end;)
-        vx_yield();
+    // What was owed is raised from a queue. A witness that watches a line of its
+    // own has been raised once the queue has gone past it.
+    EXPECT_STATUS(VX_OK, vx_log_watch(log, s[BINDINGS_MAX], 1));
+    vx_print("status-test: a line for the witness");
+    EXPECT_STATUS(VX_OK, vx_signal_wait(s[BINDINGS_MAX], 1, late(), 0, &got));
     (void)vx_signal_wait(s[0], ~0ull, 1, 0, &got);
     vx_print("status-test: and one they do not see");
-    EXPECT_STATUS(VX_TIMED_OUT, vx_signal_wait(s[0], ~0ull, now() + 5 * MS, 0, &got));
+    EXPECT_STATUS(VX_OK, vx_signal_wait(s[BINDINGS_MAX], 1, late(), 0, &got));
+    EXPECT_STATUS(VX_WOULD_BLOCK, vx_signal_wait(s[0], ~0ull, 1, 0, &got));
+    EXPECT_STATUS(VX_OK, vx_log_watch(log, s[BINDINGS_MAX], 0));
     for (unsigned i = 0; i <= BINDINGS_MAX; i++)
         vx_close(&s[i]);
     vx_close(&memory);
@@ -821,6 +835,16 @@ static enum vx_status drain(enum maker what, struct handle e, struct handle sign
         deep[i] = 1;
 }
 
+// Lets this core run what it has queued. Each sleep ends in a timer tick here,
+// and a tick with reclaim queued runs a step of it: so many steps however slow
+// the machine, where a span of time says nothing of how many.
+static void let_reclaim(void)
+{
+    static uint32_t word = 1; // in .data: already paid for
+    for (int i = 0; i < 100; i++)
+        EXPECT(vx_addr_wait(&word, 1, now() + MS, 0, 0) == VX_TIMED_OUT);
+}
+
 // Spends the budget until not the smallest object can be made.
 static void exhaust(struct handle e, struct handle signal)
 {
@@ -832,13 +856,12 @@ static void exhaust(struct handle e, struct handle signal)
     for (enum maker w = MAKE_MEMORY; w < MAKERS; w++)
         EXPECT_STATUS(VX_BUDGET, drain(w, e, signal));
     // A refused fill, or a counter's refused page, gives its memory object
-    // back from a queue, later: take that too, until rounds a pause apart find
-    // nothing. With doorbells alone: they are as small as any object, and a
+    // back from a queue, later: take that too, until rounds with reclaim between
+    // find nothing. With doorbells alone: they are as small as any object, and a
     // refusal of one leaves nothing to come back. After this nothing is owed,
     // and what is left pays for no object, so no refusal below owes any either.
     for (unsigned quiet = 0; quiet < 4;) {
-        for (uint64_t end = now() + 25 * MS; now() < end;)
-            vx_yield();
+        let_reclaim();
         bool made = false;
         while (make(MAKE_DOORBELL, e, signal) == VX_OK)
             made = true;
@@ -894,11 +917,10 @@ static int spent(void)
     // A registration is smaller than any object: what is left goes to them.
     // A refused fill's memory can still come back after exhaust() has stopped
     // looking (its queue is one core's, behind whatever else is on it), so this
-    // too goes on until rounds a pause apart find no room.
+    // too goes on until rounds with reclaim between find no room.
     unsigned filling = 0;
     for (unsigned quiet = 0; quiet < 4;) {
-        for (uint64_t end = now() + 25 * MS; now() < end;)
-            vx_yield();
+        let_reclaim();
         bool made = false;
         while (filling < SOURCES_PER_SET &&
                vx_waitset_watch(filled, watched[filling], 1, filling, 0) == VX_OK) {
@@ -975,8 +997,7 @@ static int cramped(void)
     // Room for a few calls, less than a frame: the doorbells go from a queue.
     for (unsigned i = 0; i < SPARES; i++)
         EXPECT_STATUS(VX_OK, vx_close(&spare[i]));
-    for (uint64_t end = now() + 100 * MS; now() < end;)
-        vx_yield();
+    let_reclaim();
     unsigned n = FILLERS;
 
     // recv: no slot for the token, and the call stays.

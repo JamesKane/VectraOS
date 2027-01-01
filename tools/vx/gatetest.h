@@ -12,6 +12,9 @@ void gate_files(struct config *c, const char *arch, bool import, struct image_fi
                 size_t count);
 // The public key of the node that gate_files last made.
 void gate_node_public(uint8_t out[32]);
+// When the host's side gives up, by CLOCK_MONOTONIC in nanoseconds: shortly
+// before the run's own limit. Nothing it does has a time of its own.
+extern uint64_t gate_until;
 // The host's side, against the port forwarded to gate. Null: all was well.
 const char *gate_peer(struct config *c, const char *arch, uint16_t port);
 // `vx status` through a port relayed to gate's link-local IPv6 address.
@@ -25,12 +28,12 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
 void gate_node(struct config *c, const char *arch, uint16_t port);
 // On a connection made by hand: `run pushed hang`, then closed at once.
 const char *gate_drop_run(uint16_t port);
-// `vx <words...>` as the host: it must exit with `status` and say `want` within
-// `seconds`. Null: it did.
+// `vx <words...>` as the host: it must exit with `status` and say `want`. Null:
+// it did.
 const char *gate_command(struct config *c, const char *arch, const char *const *words, int status,
-                         const char *want, unsigned seconds);
-// The node's status once it says `want`, asked again for `seconds`; else null.
-const char *gate_status(struct config *c, const char *arch, const char *want, unsigned seconds);
+                         const char *want);
+// The node's status once it says `want`, asked again until it does; else null.
+const char *gate_status(struct config *c, const char *arch, const char *want);
 // Trial modes, rollback, `reboot other`, the whole of `update` by the base's
 // client, and a warm boot from a trial (tools/vx/trialtest.c), from the update
 // in `dir`, whose build is `stamp`.
@@ -50,7 +53,8 @@ enum fault {
 };
 // The host's side of one, against gate's port and QEMU's monitor. `dir` and
 // `stamp` are an update of the scenario's system. `reset` is readable each time
-// the harness has cut the power.
+// the harness has cut the power, and for LINK_DROPS each time the log holds
+// another line it waits for (run.c).
 const char *fault_peer(struct config *c, const char *arch, enum fault fault, uint16_t port,
                        uint16_t monitor, const char *dir, const char *stamp, int reset);
 // One command to QEMU's monitor. False: it was not taken.

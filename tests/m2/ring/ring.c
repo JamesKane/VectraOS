@@ -12,6 +12,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
 #define RW (VX_MAP_READ | VX_MAP_WRITE)
 #define RING_AT(i) ((i) * PAGE) // two rings, a page each: requests and replies
@@ -191,7 +195,7 @@ static bool channel_open(struct channel *c)
 static void channel_close(struct channel *c, enum vx_cause cause)
 {
     struct vx_domain_status s = {};
-    uint64_t end = now() + 10000 * MS;
+    uint64_t end = now() + NEVER_MS * MS;
     while (vx_domain_info(c->domain, &s) == VX_OK && s.cause == VX_CAUSE_LIVE && now() < end)
         vx_yield();
     EXPECT(s.cause == cause);
@@ -231,7 +235,7 @@ static enum vx_status exchange(struct channel *c, uint64_t count, uint64_t kill_
         if (!moved && got < count) {
             // Room to send is work only while there is something to send.
             struct ring *wait[2] = {&c->in, &c->out};
-            status = ringbell_wait(&c->bell, wait, sent < count ? 2 : 1, now() + 10000 * MS);
+            status = ringbell_wait(&c->bell, wait, sent < count ? 2 : 1, now() + NEVER_MS * MS);
         }
     }
     *replied = got;
@@ -298,7 +302,7 @@ static void check_killed_asleep(void)
     struct vx_thread t;
     EXPECT(vx_thread_spawn(&t, kill_later, &l, nullptr) == VX_OK);
     struct ring *wait = &c.in;
-    EXPECT(ringbell_wait(&c.bell, &wait, 1, now() + 10000 * MS) == VX_REVOKED);
+    EXPECT(ringbell_wait(&c.bell, &wait, 1, now() + NEVER_MS * MS) == VX_REVOKED);
     EXPECT(vx_thread_join(&t) == 0);
     channel_close(&c, VX_CAUSE_KILLED);
 }
@@ -313,7 +317,7 @@ static void check_drain(void)
         EXPECT(send(&c.bell, &c.out, i, i));
     EXPECT(send(&c.bell, &c.out, QUIT, 7));
     struct vx_domain_status s = {};
-    uint64_t end = now() + 10000 * MS;
+    uint64_t end = now() + NEVER_MS * MS;
     while (vx_domain_info(c.domain, &s) == VX_OK && s.cause == VX_CAUSE_LIVE && now() < end)
         vx_yield();
     struct ring *wait = &c.in;
@@ -336,7 +340,7 @@ static void check_broken(void)
     struct ring *wait = &c.in;
     enum vx_status status;
     // A wake may find nothing yet; the damaged cursor is what ends it.
-    while ((status = ringbell_wait(&c.bell, &wait, 1, now() + 10000 * MS)) == VX_OK) {
+    while ((status = ringbell_wait(&c.bell, &wait, 1, now() + NEVER_MS * MS)) == VX_OK) {
         struct message m;
         if (receive(&c.bell, &c.in, &m))
             break;
@@ -363,7 +367,7 @@ static void sleep_on(struct local *l, struct ring *r)
         return;
     uint32_t expected;
     const void *word = ring_wait_word(r, &expected);
-    enum vx_status status = vx_addr_wait(word, expected, now() + 10000 * MS, 0, 0);
+    enum vx_status status = vx_addr_wait(word, expected, now() + NEVER_MS * MS, 0, 0);
     EXPECT(status == VX_OK || status == VX_WOULD_BLOCK);
     l->sleeps++;
     ring_wait_end(r);

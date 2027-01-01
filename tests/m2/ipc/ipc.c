@@ -11,6 +11,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define US UINT64_C(1000)
 #define PEER_ENDPOINT ((enum vx_startup_type)100)
 
@@ -42,7 +46,7 @@ static uint64_t now(void)
 // to come back down. A leak would keep them up.
 static void settled(uint64_t pages)
 {
-    uint64_t end = now() + 20000 * MS;
+    uint64_t end = now() + NEVER_MS * MS;
     struct vx_domain_status s = {};
     while (vx_domain_info(vx_self(), &s) == VX_OK && s.pages > pages && now() < end)
         vx_yield();
@@ -247,6 +251,16 @@ static void check_full_table(void)
     EXPECT(vx_close(&signal) == VX_OK);
 }
 
+// Lets this core run what it has queued. Each sleep ends in a timer tick here,
+// and a tick with reclaim queued runs a step of it: so many steps however slow
+// the machine, where a span of time says nothing of how many.
+static void let_reclaim(void)
+{
+    static uint32_t word = 1; // in .data: already paid for
+    for (int i = 0; i < 100; i++)
+        EXPECT(vx_addr_wait(&word, 1, now() + MS, 0, 0) == VX_TIMED_OUT);
+}
+
 static void check_budget(void)
 {
     static struct handle memory[64], endpoint[VX_HANDLES_MAX];
@@ -256,7 +270,7 @@ static void check_budget(void)
             m++;
     }
     // A refused fill gives its memory back from a queue, later: take that too,
-    // until rounds a pause apart find nothing. An endpoint is smaller than a
+    // until rounds with reclaim between find nothing. An endpoint is smaller than a
     // call, and its refusal leaves nothing to come back.
     enum vx_status status = VX_OK;
     for (unsigned quiet = 0; quiet < 4;) {
@@ -264,8 +278,7 @@ static void check_budget(void)
         while (n < VX_HANDLES_MAX && (status = vx_endpoint_create(&endpoint[n])) == VX_OK)
             n++;
         quiet = n == before ? quiet + 1 : 0;
-        for (uint64_t end = now() + 25 * MS; now() < end;)
-            vx_yield();
+        let_reclaim();
     }
     EXPECT(status == VX_BUDGET && n);
     struct vx_msg msg = word_msg(1);
@@ -433,7 +446,7 @@ static struct handle start_peer(const char *name, struct handle endpoint, uint32
 static void wait_dead(struct handle domain)
 {
     struct vx_domain_status s;
-    EXPECT(vx_wait_dead(domain, now() + 20000 * MS, &s) == VX_OK && s.cause == VX_CAUSE_KILLED);
+    EXPECT(vx_wait_dead(domain, now() + NEVER_MS * MS, &s) == VX_OK && s.cause == VX_CAUSE_KILLED);
 }
 
 // The peer calls through a badge until it dies; this side serves it.
@@ -515,7 +528,7 @@ static void kill_servers(void)
         struct reaper r = {start_peer("peer-server", e, VX_R_ENDPOINT_REPLY), 0};
         struct vx_msg m = word_msg(1), reply;
         // It is up once it answers.
-        EXPECT(vx_ipc_call(e, &m, &reply, now() + 5000 * MS, 0) == VX_OK);
+        EXPECT(vx_ipc_call(e, &m, &reply, now() + NEVER_MS * MS, 0) == VX_OK);
         r.after = next_random(&seed) % 2000 * US + 1;
         struct vx_thread t;
         EXPECT(vx_thread_spawn(&t, reap_later, &r, nullptr) == VX_OK);

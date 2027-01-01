@@ -161,12 +161,15 @@ void find_files(struct list *out, const char *dir, const char *suffix)
 }
 
 static volatile sig_atomic_t children[256];
+static volatile sig_atomic_t workers[256]; // forks of vx: asked, not killed
 
 static void interrupted(int sig)
 {
     for (int i = 0; i < 256; i++) {
         if (children[i])
             kill(children[i], SIGKILL);
+        if (workers[i])
+            kill(workers[i], SIGTERM);
     }
     _exit(128 + sig);
 }
@@ -176,17 +179,43 @@ static void forget(int pid)
     for (int i = 0; i < 256; i++) {
         if (children[i] == pid)
             children[i] = 0;
+        if (workers[i] == pid)
+            workers[i] = 0;
     }
+}
+
+static void handle_interrupts(void)
+{
+    signal(SIGINT, interrupted);
+    signal(SIGTERM, interrupted);
+}
+
+int fork_worker(void)
+{
+    handle_interrupts();
+    fflush(stdout);
+    fflush(stderr);
+    int pid = fork();
+    if (pid < 0)
+        die("cannot fork");
+    if (!pid) {
+        // The parent's children are not this one's to end.
+        for (int i = 0; i < 256; i++)
+            children[i] = workers[i] = 0;
+        return 0;
+    }
+    for (int i = 0; i < 256; i++) {
+        if (!workers[i]) {
+            workers[i] = pid;
+            break;
+        }
+    }
+    return pid;
 }
 
 int spawn(char *const argv[], int out_fd, int err_fd)
 {
-    static bool handling;
-    if (!handling) {
-        signal(SIGINT, interrupted);
-        signal(SIGTERM, interrupted);
-        handling = true;
-    }
+    handle_interrupts();
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     if (out_fd >= 0)

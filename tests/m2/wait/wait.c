@@ -11,6 +11,10 @@
 #include <urt/runtime.h>
 
 #define MS UINT64_C(1000000)
+// A deadline for what is bound to happen: a timer is armed, as the calls under
+// test expect, but beyond the runner's own limit, which is the only watchdog.
+// A slow machine ends no wait.
+#define NEVER_MS UINT64_C(3600000)
 #define PEER_DOORBELL ((enum vx_startup_type)100)
 #define PEER_COUNTER ((enum vx_startup_type)101)
 #define PEER_MEMORY ((enum vx_startup_type)102)
@@ -44,7 +48,7 @@ static uint64_t now(void)
 // Long enough that only a lost wake meets it.
 static uint64_t late(void)
 {
-    return now() + 20000 * MS;
+    return now() + NEVER_MS * MS;
 }
 
 static uint64_t soon(void)
