@@ -88,6 +88,10 @@ const char *image_path(const struct config *c, const char *arch, const char *env
                        const struct module *m);
 
 int boot(struct config *c, const char *arch);
+// The scenarios that are the faults of remote-loop §8, alone (R11).
+int boot_faults(struct config *c, const char *arch);
+// The root of the tree, which ./vx runs vx in.
+const char *tree_root(void);
 // The files of a slot as built from this tree, with the manifests of the system,
 // or of a boot scenario of that name. Returns the build's stamp.
 struct remote_file;

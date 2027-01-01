@@ -14,6 +14,7 @@
 #include <sha256/sha256.h>
 
 #include "export.h"
+#include "ops.h"
 #include "remote.h"
 #include "serve.h"
 #include "vx.h"
@@ -30,7 +31,7 @@ static const char usage[] = "usage: vx key\n"
                             "       vx export NODE TREE ls|cat|stat [PATH]\n"
                             "       vx serve NODE DIR [ADDRESS:]PORT";
 
-static char *home(void)
+char *remote_home(void)
 {
     const char *set = getenv("VX_HOME");
     if (set && *set)
@@ -49,7 +50,7 @@ void remote_random(uint8_t *out, size_t n)
 
 void remote_key(uint8_t out[NOISE_KEY])
 {
-    char *path = fmt("%s/key", home());
+    char *path = fmt("%s/key", remote_home());
     size_t n = 0;
     char *have = read_file(path, &n);
     if (have) {
@@ -93,7 +94,7 @@ static char *field(const char *line, size_t length, const char *name)
 
 void remote_node_set(const char *name, const char *address, const uint8_t key[32])
 {
-    char *path = fmt("%s/nodes", home());
+    char *path = fmt("%s/nodes", remote_home());
     size_t n = 0;
     char *old = read_file(path, &n);
     char hex[2 * NOISE_KEY];
@@ -114,7 +115,7 @@ void remote_node_set(const char *name, const char *address, const uint8_t key[32
 // A node by name: its address and public key.
 void remote_find(const char *name, char **address, uint8_t key[32])
 {
-    char *path = fmt("%s/nodes", home());
+    char *path = fmt("%s/nodes", remote_home());
     size_t n = 0;
     char *text = read_file(path, &n);
     for (char *at = text; at && *at;) {
@@ -234,6 +235,8 @@ static void send_some(int fd, struct gc *c, struct sender *s, const struct io *i
         s->broken = true; // it has said why, or will not
 }
 
+static char last_reply[256]; // what the last request was answered
+
 // One request and what comes back, to stdout. 0 when the node said yes and the
 // data, if any, was whole.
 static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const char *const *words,
@@ -303,6 +306,7 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
                 break;
             case GC_REPLY:
                 status = (int)item.status;
+                snprintf(last_reply, sizeof last_reply, "%.*s", (int)item.length, item.data);
                 if (item.length)
                     fprintf(status ? stderr : stdout, "%.*s%s", (int)item.length, item.data,
                             item.data[item.length - 1] == '\n' ? "" : "\n");
@@ -386,9 +390,17 @@ static const char *digest(const struct remote_file *f)
 int remote_update(const char *node, const char *const *settings, unsigned count,
                   const struct remote_file *file, unsigned files)
 {
-    for (unsigned i = 0; i < files; i++)
+    const struct remote_file *kernel = nullptr, *bootfs = nullptr;
+    for (unsigned i = 0; i < files; i++) {
+        if (!strcmp(file[i].name, "kernel.elf"))
+            kernel = &file[i];
         if (!strcmp(file[i].name, "bootfs.img"))
-            remote_set_check(file[i].data, file[i].size);
+            bootfs = &file[i];
+    }
+    // What costs nothing to refuse first, then the faults (R11).
+    if (bootfs)
+        remote_set_check(bootfs->data, bootfs->size);
+    faults_gate(node, kernel, bootfs);
     const char *word[GW_WORDS_MAX] = {"update"};
     unsigned n = 1;
     bool tries = false, mode = false;
@@ -420,16 +432,19 @@ int remote_update_loader(const char *node, const struct remote_file *loader)
 const char *const remote_slot_files[REMOTE_SLOT_FILES] = {"boot.efi", "kernel.elf", "bootfs.img",
                                                           "cmdline"};
 
-// `update NODE from=DIR ...` and `update-loader NODE from=FILE`: what is
-// already built is pushed. -1: to be built first.
+// `update NODE from=DIR ...` (with --stage, staged alone) and `update-loader NODE from=FILE`: what
+// is already built is pushed. -1: to be built first.
 static int from_disk(int argc, char **argv)
 {
     bool loader = !strcmp(argv[0], "update-loader");
     const char *from = nullptr;
     const char *settings[4];
     unsigned count = 0;
+    bool stage = false;
     for (int i = 2; i < argc; i++) {
-        if (!strncmp(argv[i], "from=", 5))
+        if (!strcmp(argv[i], "--stage"))
+            stage = true;
+        else if (!strncmp(argv[i], "from=", 5))
             from = argv[i] + 5;
         else if (count < 4)
             settings[count++] = argv[i];
@@ -448,7 +463,7 @@ static int from_disk(int argc, char **argv)
     }
     if (loader)
         return count ? (die("%s", usage), 2) : remote_update_loader(argv[1], &file[0]);
-    return remote_update(argv[1], settings, count, file, files);
+    return flow_update(argv[1], settings, count, file, files, stage);
 }
 
 int remote_command(int argc, char **argv)
@@ -484,6 +499,13 @@ int remote_command(int argc, char **argv)
     enum gc_op op;
     if (!gc_op_parse(&request, &op)) // before anything is looked up or dialled
         die("%s", usage);
+    base_fallback(argv[1], argc, argv);
     struct io io = {};
-    return converse(argv[1], op, request.word, request.count, &io);
+    int status = converse(argv[1], op, request.word, request.count, &io);
+    // A commit that holds makes what was staged the base (R12). One that
+    // confirms a warm boot commits no slot.
+    if (!status && op == GC_OP_COMMIT && !strstr(last_reply, "no slot committed") &&
+        !strncmp(request.word[1], "stamp=", 6))
+        base_committed(argv[1], request.word[1] + 6);
+    return status;
 }

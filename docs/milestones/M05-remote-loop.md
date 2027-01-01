@@ -128,6 +128,8 @@ are those of `vx boot --slots`.
 | an update that commits; one that falls back | launcher: update, committed; update, falls back (rebooted); fault: a boot image without gate (deadline) |
 | a bootfs without `gate` refused; forced, it falls back | `lib/remoteset` host test; fault: a boot image without gate, forced in |
 | warm boot time and push MB/s | printed by launcher: remote loop |
+| trial `auto` and `manual`, `rollback`, `reboot other`, batch and record, `update` by the base's client | launcher: trial modes and rollback |
+| `panic-record` over a session | fault: kernel panics after the supervisor starts |
 | `import`: read, a dropped peer, redial, `unimport` (item 7) | launcher: import |
 | the IOMMU unit adopted across a warm boot (arm64, ranges given by `test.rmr`) | launcher: warm boot, reserved streams; remote loop, reserved streams |
 
@@ -144,6 +146,7 @@ are those of `vx boot --slots`.
 | and its card cannot be stopped (amd64) | fault: NIC driver refuses quiesce, card not resettable | the kernel refuses the warm boot; reset to the committed slot |
 | a dropped link during a push, during a commit | fault: link dropped during push and commit | nothing installed, the next push works; a lost commit leaves the trial, a lost reply leaves it committed |
 | a power cut at each step of update | fault: power cut at each step of update (QEMU reset); `tests/m5/esp` host model | steps 1-5: the running slot; 6: the trial |
+| `commit` after a warm boot | launcher: trial modes and rollback | the warm boot is confirmed, no slot committed |
 | an expired deadline | launcher: warm boot, deadline; fault: a boot image without gate | reset to the committed slot |
 | another BootInfo stamp | launcher: warm boot | refused before anything is stopped |
 | a locked volume | M9's exit (owner, 2027-01-01). Here, fault: no disk service shows a session with no ESP service and no volume | |
@@ -164,6 +167,24 @@ boots for some runs, and QEMU's user network is not a real link.
 |---|---|
 | warm boot, request to new system ready | 4.9 to 7.0 s in the last full run (the platform §5 budget is 5 s, on the board) |
 | push of a kernel and boot image, about 16 MB | 13 to 23 MB/s |
+
+How `vx` does its part (`tools/vx`), added after the record above:
+
+- **R11.** The remote set changed when the kernel, or a member of the set in the
+  boot image, differs in content from every set whose faults have passed on this
+  host and from the node's committed base's. Then `warmboot`, `update` and a
+  `push` of those files first run the §8 scenarios of this tree in QEMU, for the
+  node's arch, on a debug build. Files this tree does not build are refused.
+  `--no-faults` skips. The boot stage and `cmdline` are not of the set.
+- **R12.** `$VX_HOME/base/<node>/` holds the client and set of the committed
+  base. Where this client cannot talk to the node, that one is used: for the
+  operations without files, and by `update`, which stages and reboots with it
+  and commits with this one. `warmboot` is not done across a change of the wire.
+  The test stands in for a changed wire by spoiling one handshake; no older
+  client exists yet to test against.
+- **Record.** `vx batch NODE FILE`, `vx host-boot NODE REASON` and `vx record`
+  write and count `hardware/runs.tsv`, by commit. `vx board test` (M6) adds the
+  serial capture, asking the person, and what a board session holds.
 
 Moved out of M5:
 

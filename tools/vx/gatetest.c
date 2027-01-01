@@ -161,18 +161,24 @@ static int finish(struct command *k, unsigned seconds)
     return wait_child(k->pid);
 }
 
-// Runs a command: it must exit with `status` and say `want`.
-static const char *expect(struct config *c, const char *home, const char *const *words, int status,
-                          const char *want)
+// Runs a command: it must exit with `status` and say `want` within `seconds`.
+static const char *expect_within(struct config *c, const char *home, const char *const *words,
+                                 int status, const char *want, unsigned seconds)
 {
     static struct command k;
     start(c, &k, home, words);
-    int got = finish(&k, 60);
+    int got = finish(&k, seconds);
     if (got == status && strstr(k.out, want))
         return nullptr;
     fprintf(stderr, "vx: gate: `vx %s %s` exited %d, expected %d and \"%s\":\n%s\n", words[0],
             words[1], got, status, want, k.out);
     return "a command did not answer as expected";
+}
+
+static const char *expect(struct config *c, const char *home, const char *const *words, int status,
+                          const char *want)
+{
+    return expect_within(c, home, words, status, want, 60);
 }
 
 #define RUN(home, status, want, ...)                                                               \
@@ -522,7 +528,7 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
     if (strstr(status, build))
         return "the update is the build that runs: nothing would be shown";
 
-    RUN(host, 0, "staged", "update", "test", falls_back ? "tries=1" : "tries=3", from);
+    RUN(host, 0, "staged", "update", "test", "--stage", falls_back ? "tries=1" : "tries=3", from);
     STATUS("slot-b manifest=ok", 30);
     HAS("state=trial");
     HAS("slot=a");
@@ -539,6 +545,14 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         RUN(host, 0, "ok", "commit", "test", commit);
         STATUS("state=committed", 30);
         HAS("confirmed=1");
+        // The client that staged this base is kept with it (R12), and is what
+        // talks to the node when ours cannot.
+        setenv("VX_TEST_OLD_BASE", "1", 1);
+        const char *old = expect(c, host, (const char *const[]){"status", "test", nullptr}, 0,
+                                 "using the one kept with its base");
+        unsetenv("VX_TEST_OLD_BASE");
+        if (old)
+            return old;
         // A commit that holds: the next boot is it, and no trial. A trust list
         // written now is on the disk.
         RUN(host, 0, "done", "trust", "test", hex, "terminal", "kept");
@@ -562,7 +576,7 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
     } else {
         // On trial nothing that both slots read is written.
         RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "lost");
-        RUN(host, 1, "trialRunning", "update", "test", from);
+        RUN(host, 1, "trialRunning", "update", "test", "--stage", from);
         // Not committed, and one try: the next boot is the old one.
         RUN(host, 0, "ok", "reboot", "test");
         STATUS("slot=a", 90);
@@ -570,6 +584,19 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         HAS("trust=1");
     }
     return nullptr;
+}
+
+// ---- for the scenarios of trialtest.c ----
+
+const char *gate_command(struct config *c, const char *arch, const char *const *words, int status,
+                         const char *want, unsigned seconds)
+{
+    return expect_within(c, home_of(c, arch, "host"), words, status, want, seconds);
+}
+
+const char *gate_status(struct config *c, const char *arch, const char *want, unsigned seconds)
+{
+    return status_until(c, home_of(c, arch, "host"), want, seconds);
 }
 
 // ---- faults (remote-loop §8) ----
@@ -719,7 +746,7 @@ static const char *drop_commit(struct config *c, const char *arch, const char *h
     const char *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch),
                *commit = fmt("stamp=%s", stamp), *status;
     static struct command k;
-    RUN(host, 0, "staged", "update", "test", "tries=3", fmt("from=%s", dir));
+    RUN(host, 0, "staged", "update", "test", "--stage", "tries=3", fmt("from=%s", dir));
     RUN(host, 0, "ok", "reboot", "test");
     STATUS("slot=b", 90);
     HAS("trial=1");
@@ -762,8 +789,9 @@ static const char *power_cuts(struct config *c, const char *host, const char *di
     static struct command k;
     STATUS("slot-a manifest=ok", 90);
     for (unsigned n = 1; n <= 6; n++) {
-        start(c, &k, host,
-              (const char *const[]){"update", "test", fmt("tries=%u", n), from, nullptr});
+        start(
+            c, &k, host,
+            (const char *const[]){"update", "test", "--stage", fmt("tries=%u", n), from, nullptr});
         struct pollfd p = {.fd = reset, .events = POLLIN};
         char byte;
         if (poll(&p, 1, 90000) <= 0 || read(reset, &byte, 1) != 1) {
@@ -843,17 +871,22 @@ const char *fault_peer(struct config *c, const char *arch, enum fault fault, uin
     case NO_GATE: {
         const char *from = fmt("from=%s", without_gate(dir));
         STATUS("slot=a", 60);
-        start(c, &k, host, (const char *const[]){"update", "test", "tries=1", from, nullptr});
+        start(c, &k, host,
+              (const char *const[]){"update", "test", "--stage", "tries=1", from, nullptr});
         if (finish(&k, 60) == 0 || !strstr(k.out, "lacks bin/gate")) {
             fprintf(stderr, "%s\n", k.out);
             return "vx sent a boot image without gate";
         }
         setenv("VX_FORCE_REMOTE_SET", "1", 1);
-        RUN(host, 0, "staged", "update", "test", "tries=1", from);
+        // The whole of `update`: nothing answers until the trial's deadline
+        // resets the machine, and vx says that the node fell back.
+        const char *failed = expect_within(
+            c, host, (const char *const[]){"update", "test", "tries=1", from, nullptr}, 1,
+            "fell back", 330);
         unsetenv("VX_FORCE_REMOTE_SET");
-        RUN(host, 0, "ok", "reboot", "test");
-        // Nothing answers until the trial's deadline resets the machine.
-        STATUS("state=failed", 300);
+        if (failed)
+            return failed;
+        STATUS("state=failed", 30);
         HAS("slot=a");
         return nullptr;
     }
@@ -861,6 +894,8 @@ const char *fault_peer(struct config *c, const char *arch, enum fault fault, uin
         STATUS("state=failed", 200);
         HAS("slot=a");
         HAS("trial=0");
+        // What killed the trial is read over the session (platform §4.2).
+        RUN(host, 0, "test.panic: driven", "panic-record", "test");
         return nullptr;
     case NIC_HANGS:
         STATUS("build=", 60);

@@ -133,9 +133,12 @@ below passes.
 ### 3.3 Commit, rollback, other
 
 `lib/slot`'s `slot_commit` and `slot_rollback`, with "running" taken from
-BootInfo's slot. One rule is added here: **after a warm boot `commit` is refused
-(`notRunning`)**, because what runs is not what the slot holds. `rollback` and
-`other` are allowed. `update` is allowed and writes the slot that was not booted
+BootInfo's slot. One rule is added here: **after a warm boot `esp` refuses
+`commit` (`notRunning`)**, because what runs is not what the slot holds. The
+session's `commit` after a warm boot does not reach `esp`: the launcher takes it
+as the proof that the warm boot can be reached, keeps it from its deadline and
+says that no slot is committed ([remote loop §5](../../architecture/remote-loop.md)).
+`rollback` and `other` are allowed. `update` is allowed and writes the slot that was not booted
 by firmware.
 
 ### 3.4 Node and store files

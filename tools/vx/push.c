@@ -21,6 +21,7 @@
 #include <pushwire/pushwire.h>
 #include <sha256/sha256.h>
 
+#include "ops.h"
 #include "push.h"
 #include "remote.h"
 #include "vx.h"
@@ -64,6 +65,7 @@ struct exchange {
     uint32_t reply, code;
     uint64_t sent_at; // when the first data left
     const char *trouble;
+    char said[160]; // the reply's text
 };
 
 static int dial(const char *address)
@@ -147,6 +149,13 @@ static bool converse(int fd, const struct node *node, struct exchange *x)
     remote_random(ephemeral, sizeof ephemeral);
     gc_host(&c, in, sizeof in, key, node->key, ephemeral, out, now());
     crypto_wipe(key, sizeof key);
+    // For the test of R12 alone: once in this process, a first message the node
+    // cannot take, as a client of a changed wire would send.
+    static bool spoiled;
+    if (getenv("VX_TEST_OLD_BASE") && !spoiled) {
+        spoiled = true;
+        out[GW_PREFIX + NOISE_MESSAGE1 - 1] ^= 1;
+    }
     crypto_wipe(ephemeral, sizeof ephemeral);
     uint64_t end = x->limit ? now() + x->limit : GC_NEVER;
     x->trouble = "the connection broke";
@@ -201,6 +210,7 @@ static bool converse(int fd, const struct node *node, struct exchange *x)
             case GC_REPLY:
                 replied = true;
                 x->reply = item.status;
+                snprintf(x->said, sizeof x->said, "%.*s", (int)item.length, item.data);
                 if (item.length && (item.status || !x->text))
                     fprintf(item.status ? stderr : stdout, "%.*s%s", (int)item.length, item.data,
                             item.data[item.length - 1] == '\n' ? "" : "\n");
@@ -289,6 +299,42 @@ static bool read_status(const struct node *node, struct status *s, uint64_t limi
     return true;
 }
 
+static struct node find(const char *name)
+{
+    struct node node = {.name = name};
+    remote_find(name, &node.address, node.key);
+    signal(SIGPIPE, SIG_IGN);
+    return node;
+}
+
+enum node_answer push_status(const char *name, char *out, size_t cap, uint64_t limit)
+{
+    struct node node = find(name);
+    static const char *const words[] = {"status"};
+    struct exchange x = {
+        .words = words, .count = 1, .op = GC_OP_STATUS, .limit = limit, .text = out, .size = cap};
+    out[0] = '\0';
+    if (try_exchange(&node, &x) && !x.reply)
+        return NODE_OK_ANSWER;
+    return !strcmp(x.trouble, "cannot connect") ? NODE_DOWN : NODE_WILL_NOT_TALK;
+}
+
+int push_request(const char *name, const char *const *words, unsigned count, char *reply,
+                 size_t cap)
+{
+    struct node node = find(name);
+    struct gw_request request = {.count = count};
+    for (unsigned i = 0; i < count; i++)
+        request.word[i] = words[i];
+    struct exchange x = {.words = words, .count = count};
+    if (!gc_op_parse(&request, &x.op))
+        die("'%s' is not an operation", words[0]);
+    int status = exchange(&node, &x);
+    if (reply && cap)
+        snprintf(reply, cap, "%s", x.said);
+    return status;
+}
+
 // ---- files ----
 
 static struct file load_file(const char *name, const char *path)
@@ -329,9 +375,23 @@ static struct file argument(const char *word)
     return load_file(fmt("bin/%s", base_name(word)), word);
 }
 
+// A kernel or a boot image for a warm boot owes the faults first (R11).
+static void warm_faults(const struct node *node, const struct file *file, unsigned files)
+{
+    struct remote_file kernel = {}, bootfs = {};
+    for (unsigned i = 0; i < files; i++) {
+        if (!strcmp(file[i].item.name, "warm/kernel"))
+            kernel = (struct remote_file){"kernel", file[i].data, file[i].item.size};
+        if (!strcmp(file[i].item.name, "warm/bootfs"))
+            bootfs = (struct remote_file){"bootfs", file[i].data, file[i].item.size};
+    }
+    faults_gate(node->name, kernel.data ? &kernel : nullptr, bootfs.data ? &bootfs : nullptr);
+}
+
 // 0, or the exit status of a push the node refused.
 static int push_files(const struct node *node, struct file *file, unsigned files)
 {
+    warm_faults(node, file, files);
     struct status s;
     if (!read_status(node, &s, 0))
         die("%s: no status", node->name);
@@ -462,7 +522,8 @@ static int warmboot_operation(const struct node *node, int argc, char **argv)
         die("a warm boot needs a kernel and a boot image together");
     struct status before;
     if (!read_status(node, &before, 0) || before.warm < 0)
-        die("%s: no status", node->name);
+        die("%s: no status%s", node->name,
+            base_client(node->name) ? ": if the wire changed since its base, `vx update` it" : "");
     if (files) {
         one_build(kernel, bootfs);
         remote_set_check(bootfs->data, bootfs->item.size);
@@ -499,9 +560,11 @@ int push_command(int argc, char **argv)
         return -1;
     if (argc < 2)
         die("%s", usage);
-    struct node node = {.name = argv[1]};
-    remote_find(node.name, &node.address, node.key);
-    signal(SIGPIPE, SIG_IGN);
+    struct node node = find(argv[1]);
+    // A warm boot is confirmed by the new system, which an old client may not
+    // be able to talk to: across a change of the wire, `update` is the way.
+    if (!warm)
+        base_fallback(argv[1], argc, argv);
     return push  ? push_operation(&node, argc - 2, argv + 2)
            : run ? run_operation(&node, argc - 2, argv + 2)
                  : warmboot_operation(&node, argc - 2, argv + 2);
