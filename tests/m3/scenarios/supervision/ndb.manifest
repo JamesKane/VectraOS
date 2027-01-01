@@ -1,0 +1,2 @@
+# Left out: this system's own test services need the room. The launcher sets a
+# service aside 32 MiB of budget, and in this machine there is none for one more.
