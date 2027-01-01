@@ -9,7 +9,7 @@
 //
 // Its endpoint is answered only while net and factotum answer it (§4.2): the
 // launcher's heartbeat stops if either hangs.
-#include "gate.h"
+#include "update.h"
 
 #define PROBE_PERIOD (2 * GC_SECOND)
 #define RETRY (500 * MS)
@@ -97,6 +97,43 @@ static void probe(void)
     }
 }
 
+// The launcher commits an auto-mode trial once gate has an address and listens.
+static struct {
+    struct rpc rpc;
+    uint32_t fid;
+    bool told;
+} listens;
+
+static void told(struct rpc *r, int32_t result, const struct node_batch_reply *reply)
+{
+    (void)r;
+    (void)reply;
+    fid_clunk(&links[LINK_LAUNCHER], listens.fid);
+    listens.told = !result;
+}
+
+static bool has_address(void)
+{
+    for (const char *at = gate.net_status; *at; at++) {
+        if (!strncmp(at, " addr=", 6))
+            return true;
+    }
+    return false;
+}
+
+static void tell_listening(void)
+{
+    struct link *l = &links[LINK_LAUNCHER];
+    if (listens.told || listens.rpc.busy || !gate.listening || !l->up ||
+        !has_address() || !(listens.fid = fid_new(l)))
+        return;
+    struct node_builder *b = rpc_build();
+    node_build_walk(b, 0, listens.fid, "op");
+    node_build_write(b, listens.fid, 0, "listening", 9, 0);
+    if (!rpc_send(&listens.rpc, LINK_LAUNCHER, gate_now() + CALL_WAIT, told, nullptr))
+        fid_clunk(l, listens.fid);
+}
+
 // ---- the links ----
 
 // A session that is gone takes everything on it along.
@@ -107,6 +144,12 @@ static void mend(void)
         if (l->up && session_client_gone(&l->client))
             l->broken = true;
         if (l->up && l->broken) {
+            // esp is not of the remote set: only what was using it ends.
+            if (i == LINK_ESP) {
+                update_esp_gone();
+                link_drop(l);
+                continue;
+            }
             conns_drop_all();
             if (i == LINK_NET)
                 listener_drop();
@@ -195,13 +238,14 @@ int vx_main(void)
                 listener_start();
             bool whole = gate.listening || !gate.have_key;
             for (unsigned i = 0; i < LINKS; i++)
-                whole &= links[i].up;
+                whole &= links[i].up || i == LINK_ESP;
             retry_at = now + (whole ? PROBE_PERIOD : RETRY);
         }
         if (now >= probe_at) {
             probe();
             probe_at = now + PROBE_PERIOD;
         }
+        tell_listening();
         uint32_t refusals = gp_refusals_due(&gate.refusals, now);
         if (refusals)
             vx_print("gate: refused %u connections; the last: %s", refusals, gate.refused_for);

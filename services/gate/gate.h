@@ -18,7 +18,7 @@
 
 // ---- link.c: the sessions and the calls on them ----
 
-enum link_name { LINK_NET, LINK_FACTOTUM, LINK_LOG, LINK_LAUNCHER, LINK_NODE, LINKS };
+enum link_name { LINK_NET, LINK_FACTOTUM, LINK_LOG, LINK_LAUNCHER, LINK_NODE, LINK_ESP, LINKS };
 
 struct link {
     const char *mount;

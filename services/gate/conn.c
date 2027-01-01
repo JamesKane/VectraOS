@@ -3,7 +3,7 @@
 // of net's, taken from /net/tcp/N/listen, with the state machine of
 // lib/gateconn over it. factotum answers its handshake; the key it then names
 // is looked up before any byte goes back.
-#include "gate.h"
+#include "update.h"
 
 #define READ_MAX 2048u  // of one read of the socket
 #define WRITE_MAX 8192u // of one write
@@ -71,6 +71,7 @@ static void close_conn(struct conn *c)
     if (!c->used)
         return;
     c->used = false;
+    update_closed(c);
     rpc_cancel(&c->read);
     rpc_cancel(&c->write);
     rpc_cancel(&c->auth);
@@ -140,6 +141,8 @@ static void wrote(struct rpc *r, int32_t result, const struct node_batch_reply *
     flush(c);
     if (c->used && c->logging)
         log_next(c);
+    if (c->used && !c->length)
+        update_drained(c);
 }
 
 static void flush(struct conn *c)
@@ -187,22 +190,19 @@ static void answer(struct conn *c, enum gp_status status, const char *text)
 
 // ---- status ----
 
-static void status_op(struct conn *c)
+// The launcher's facts of the boot, what esp says of the disk, then gate's own.
+void conn_status(struct conn *c, const char *boot, size_t boot_n, const char *esp, size_t esp_n)
 {
-    static char text[4096];
-    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
+    static char text[8192];
 #if defined(__aarch64__)
     const char *arch = "arm64";
 #else
     const char *arch = "amd64";
 #endif
-    // The slot and the trial are the boot's facts, which nothing outside
-    // userboot is given yet.
     size_t n = vx_snprintf(text, sizeof text,
-                           "build=%016llx\narch=%s\nslot=unknown\nmode=unknown\ntrust=%u\n"
-                           "connections=%u\nnet: %s%s",
-                           (unsigned long long)support->abi_stamp, arch, gate.trust.count,
-                           conns_count(), gate.net_status, gate.services);
+                           "%.*sarch=%s\ntrust=%u\nconnections=%u\n%.*snet: %s%s", (int)boot_n,
+                           boot, arch, gate.trust.count, conns_count(), (int)esp_n, esp,
+                           gate.net_status, gate.services);
     n = n < sizeof text ? n : sizeof text - 1;
     if (!reply_with(c, GP_OK, "") || !record(c, GW_DATA, text, n) || !record(c, GW_END, nullptr, 0))
         return;
@@ -258,10 +258,10 @@ static void trust_written(struct rpc *r, int32_t result, const struct node_batch
     struct conn *c = writing.conn;
     if (!c->used || peers[index_of(c)].order != writing.order)
         return;
-    // Nothing writes the node files to the disk until the esp service is built.
-    answer(c, GP_OK,
-           result ? "done, but the launcher did not take it: lost when gate restarts"
-                  : "done; in memory only, lost at reset (writing to the disk is not built)");
+    if (result)
+        answer(c, GP_OK, "done, but the launcher did not take it: lost when gate restarts");
+    else
+        update_trust_written(c);
 }
 
 static void trust_op(struct conn *c, enum gc_op op, const struct gw_request *r)
@@ -330,7 +330,7 @@ static void request(struct conn *c, const struct gc_item *item)
     }
     switch (op) {
     case GC_OP_STATUS:
-        status_op(c);
+        update_status(c);
         return;
     case GC_OP_LOG:
         c->logging = true;
@@ -345,6 +345,8 @@ static void request(struct conn *c, const struct gc_item *item)
         trust_op(c, op, &r);
         return;
     default: {
+        if (update_request(c, op, &r))
+            return;
         char text[64];
         size_t n = vx_snprintf(text, sizeof text, "%s is not built yet", gc_op_info(op)->name);
         text[n < sizeof text ? n : sizeof text - 1] = '\0';
@@ -422,7 +424,8 @@ static void input(struct conn *c, const uint8_t *data, size_t n)
 {
     while (c->used && !c->closing) {
         struct gc_item item;
-        switch (gc_input(&c->gc, &data, &n, &item)) {
+        enum gc_event event = gc_input(&c->gc, &data, &n, &item);
+        switch (event) {
         case GC_MORE:
             return;
         case GC_MESSAGE1:
@@ -434,8 +437,13 @@ static void input(struct conn *c, const uint8_t *data, size_t n)
         case GC_CLOSE:
             drop(c, item.why);
             return;
+        case GC_DATA:
+        case GC_END:
+            if (update_data(c, item.data, event == GC_END ? 0 : item.length, event == GC_END))
+                break;
+            [[fallthrough]];
         default:
-            // No operation built yet takes data from the host.
+            // Data no operation asked for.
             drop(c, "a record out of place");
             return;
         }
@@ -454,7 +462,7 @@ static void received(struct rpc *r, int32_t result, const struct node_batch_repl
         return;
     }
     input(c, data, n);
-    if (c->used)
+    if (c->used && !update_paused(c))
         read_next(c);
 }
 
@@ -463,9 +471,53 @@ static void read_next(struct conn *c)
     if (c->read.busy)
         return;
     struct node_builder *b = rpc_build();
-    node_build_read(b, c->fid_data, 0, READ_MAX, NODE_IO_FLAGS_WAIT);
+    node_build_read(b, c->fid_data, 0, update_read_max(c, READ_MAX), NODE_IO_FLAGS_WAIT);
     if (!rpc_send(&c->read, LINK_NET, 0, received, c))
         close_conn(c);
+}
+
+// ---- for update.c ----
+
+unsigned conn_index(const struct conn *c)
+{
+    return index_of(c);
+}
+
+void conn_answer(struct conn *c, enum gp_status status, const char *text)
+{
+    answer(c, status, text);
+}
+
+bool conn_reply(struct conn *c, enum gp_status status, const char *text)
+{
+    return reply_with(c, status, text);
+}
+
+bool conn_record(struct conn *c, enum gw_type type, const void *body, size_t n)
+{
+    return record(c, type, body, n);
+}
+
+void conn_flush(struct conn *c)
+{
+    flush(c);
+}
+
+void conn_finish(struct conn *c)
+{
+    c->closing = true;
+    flush(c);
+}
+
+void conn_buffer(struct conn *c, uint8_t *buffer, size_t capacity)
+{
+    gc_buffer(&c->gc, buffer, capacity);
+}
+
+void conn_read(struct conn *c)
+{
+    if (c->used)
+        read_next(c);
 }
 
 // ---- the listener ----
