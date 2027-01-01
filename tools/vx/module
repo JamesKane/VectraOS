@@ -3,6 +3,6 @@
 name telemetry
 kind lib
 targets host
-src telemetry.c
-deps rt
-test test_telemetry.c
+src telemetry.c keep.c
+deps rt sha256 bootimg remoteset
+test test_telemetry.c test_keep.c

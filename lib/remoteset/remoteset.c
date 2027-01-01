@@ -78,6 +78,11 @@ static struct word outside(const char *text, size_t n)
     return (struct word){};
 }
 
+const char *remote_set_member(unsigned i)
+{
+    return i < FILES ? files[i] : nullptr;
+}
+
 static char why[160];
 
 static void add(size_t *n, const char *text, size_t k)
