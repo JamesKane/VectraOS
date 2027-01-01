@@ -2,6 +2,7 @@
 // arm64 at EL1: PL011, GICv3, the virtual timer, translation tables, PSCI.
 #include <abi/abi.h>
 #include <handoff/watchdog.h>
+#include <kbase/gic.h>
 #include <kbase/line.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
@@ -53,7 +54,8 @@ static volatile uint32_t *uart;
 static bool psci_hvc, has_psci;
 static uint64_t kernel_region, kernel_root, counter_hz;
 static volatile uint32_t *gicd;
-static uint32_t gic_inputs; // INTIDs below this exist
+static uint32_t gic_inputs;   // INTIDs below this exist
+static bool spi_stays_active; // erratum 2941627
 static alignas(4096) uint64_t empty_root[512];
 // SBSA generic watchdog: the control frame. Writing the offset restarts it, which
 // also serves where the refresh frame does not (CIX Sky1).
@@ -273,6 +275,7 @@ enum {
     // The distributor's registers, as 32-bit words; the shared inputs from 32 up.
     GICD_CTLR = 0,
     GICD_TYPER = 0x4 / 4,
+    GICD_IIDR = 0x8 / 4,
     GICD_IGROUPR = 0x80 / 4,
     GICD_ISENABLER = 0x100 / 4,
     GICD_ICENABLER = 0x180 / 4,
@@ -288,7 +291,6 @@ enum {
     GICR_GROUP = 0x80 / 4,
     GICR_ENABLE = 0x100 / 4,
     GICR_PRIORITY = 0x400,
-    GICR_STRIDE = 0x20000,
     TIMER_PPI = 27,
     SGI_KICK = 1,
     SGI_FLUSH = 2,
@@ -413,6 +415,10 @@ uint64_t gic_take(void)
 void gic_end(uint64_t id)
 {
     SYSREG_WRITE("icc_eoir1_el1", id);
+    if (spi_stays_active && id >= FIRST_SPI && id < 1020) {
+        __asm__ volatile("dsb sy" : : : "memory");
+        gicd[GICD_ICACTIVER + id / 32] = 1u << id % 32;
+    }
 }
 
 static void gic_start(const struct bootinfo *info, struct cpu *c)
@@ -423,13 +429,15 @@ static void gic_start(const struct bootinfo *info, struct cpu *c)
         gicd[GICD_CTLR] |= 1u << 1; // group 1
         uint32_t inputs = ((gicd[GICD_TYPER] & 31) + 1) * 32;
         gic_inputs = inputs < 1020 ? inputs : 1020;
+        spi_stays_active = gic700_spi_stays_active(gicd[GICD_IIDR]);
         // What firmware left enabled is nobody's.
         for (uint32_t i = FIRST_SPI; i < inputs; i += 32)
             gicd[GICD_ICENABLER + i / 32] = UINT32_MAX;
         gic_wait();
     }
     uint64_t want = (c->affinity & 0xFFFFFF) | (c->affinity >> 8 & UINT64_C(0xFF000000));
-    for (uint64_t at = 0; at + GICR_STRIDE <= info->gicr_length; at += GICR_STRIDE) {
+    // A frame's own TYPER says how far the next one is.
+    for (uint64_t at = 0; at + 0x20000 <= info->gicr_length;) {
         volatile uint32_t *r = (volatile uint32_t *)(DIRECT_BASE + info->gicr + at);
         uint64_t type = (uint64_t)r[GICR_TYPER] | (uint64_t)r[GICR_TYPER + 1] << 32;
         if (type >> 32 == want) {
@@ -438,6 +446,7 @@ static void gic_start(const struct bootinfo *info, struct cpu *c)
         }
         if (type & 1u << 4) // the last
             break;
+        at += gicr_stride(type);
     }
     if (!c->redist)
         panic("no redistributor for core %u", c->index);
@@ -925,7 +934,7 @@ static void interrupt(void)
         else
             line_arrived((uint32_t)id);
     }
-    SYSREG_WRITE("icc_eoir1_el1", id);
+    gic_end(id);
 }
 
 void trap_user_irq(void)
@@ -974,6 +983,12 @@ void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t st
     SYSREG_WRITE("sctlr_el1", SYSREG_READ("sctlr_el1") & ~(UINT64_C(1) << 23));
     isb();
     __asm__ volatile(".arch_extension pan\n\tmsr pan, #1");
+    // Firmware leaves PMCR_EL0.LP set on the Sky1, and a 64-bit counter then
+    // never overflows from a 32-bit reload: written whole, all off but LC. Only
+    // where there is an architected PMU (PMUVer neither 0 nor 15).
+    uint64_t pmu = SYSREG_READ("id_aa64dfr0_el1") >> 8 & 15;
+    if (pmu && pmu != 15)
+        SYSREG_WRITE("pmcr_el0", 1u << 6);
     // User code may read the counter.
     SYSREG_WRITE("cntkctl_el1", 2);
     SYSREG_WRITE("ttbr0_el1", (uintptr_t)empty_root + kernel_region - KERNEL_BASE_ARM64);

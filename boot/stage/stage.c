@@ -588,6 +588,10 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
         info->start_page = low;
 #endif
     say("kernel at %llx, %u cpus", (unsigned long long)region, info->cpus);
+#if defined(__aarch64__)
+    if (SYSREG("currentel") == 8)
+        say("firmware is at EL2");
+#endif
 
     struct memmap map = {.range = (struct memory_range *)(region + KERNEL_REGION_RANGES),
                          .capacity = RANGES_MAX};

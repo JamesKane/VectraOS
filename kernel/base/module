@@ -10,6 +10,7 @@ test test_ipc_model.c
 test test_domain.c
 test test_abi.c
 test test_heartbeat.c
+test test_gic.c
 test test_lease_model.c
 test test_lease.c
 test test_window.c

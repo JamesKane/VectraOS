@@ -5,7 +5,16 @@
 
 #include "cpu.h"
 
-// From EL2, if that is where we are, to EL1 (kernel §6.2). Uses x0.
+// SCTLR_EL1 with the MMU off: only the RES1 bits. Every core starts from it,
+// whatever firmware left, so none gives EL0 more than another (UCT, UCI and DZE
+// are all clear).
+.macro sctlr_off reg
+    mov \reg, #0x0800
+    movk \reg, #0x30d0, lsl #16
+.endm
+
+// From EL2, if that is where we are, to EL1 (kernel §6.2). Uses x0. Everything
+// EL2 holds that could trap or alter EL1 is set, not left as firmware had it.
 .macro drop_to_el1
     mrs x0, currentel
     cmp x0, #8
@@ -16,8 +25,10 @@
     orr x0, x0, #(1 << 40)          // do not trap pointer authentication keys
     orr x0, x0, #(1 << 41)          // or its instructions
     msr hcr_el2, x0
-    mrs x0, cnthctl_el2
-    orr x0, x0, #3
+    // Firmware runs with E2H set (VHE), under which CPTR_EL2, CNTHCTL_EL2 and
+    // the names of SCTLR_EL1 mean other things: clear it before they are written.
+    isb
+    mov x0, #3                      // EL1 has the physical counter and timer
     msr cnthctl_el2, x0
     msr cntvoff_el2, xzr
     mov x0, #0x33ff
@@ -25,12 +36,56 @@
     mrs x0, S3_4_C12_C9_5           // ICC_SRE_EL2
     orr x0, x0, #0xf
     msr S3_4_C12_C9_5, x0
-    mrs x0, midr_el1
+    isb
+    msr S3_4_C12_C11_0, xzr         // ICH_HCR_EL2: no trap of the CPU interface
+    msr hstr_el2, xzr
+    // The id under which a broadcast TLB invalidate matches, on every core.
+    msr vttbr_el2, xzr
+    // MDCR_EL2: no debug or PMU traps, and every event counter EL1's.
+    mrs x0, id_aa64dfr0_el1
+    ubfx x0, x0, #8, #4             // PMUVer
+    cbz x0, 1f
+    cmp x0, #0xf                    // not the architecture's
+    b.eq 1f
+    mrs x0, pmcr_el0
+    ubfx x0, x0, #11, #5            // PMCR_EL0.N, as HPMN
+    b 2f
+1:  mov x0, #0
+2:  msr mdcr_el2, x0
+    // HCRX_EL2, where there is one (FEAT_HCX).
+    mrs x0, id_aa64mmfr1_el1
+    ubfx x0, x0, #40, #4
+    cbz x0, 3f
+    msr S3_4_C1_C2_2, xzr
+    // The fine-grained traps (FEAT_FGT), and the activity monitors' with them.
+3:  mrs x0, id_aa64mmfr0_el1
+    ubfx x0, x0, #56, #4
+    cbz x0, 4f
+    msr S3_4_C1_C1_4, xzr           // HFGRTR_EL2
+    msr S3_4_C1_C1_5, xzr           // HFGWTR_EL2
+    msr S3_4_C1_C1_6, xzr           // HFGITR_EL2
+    msr S3_4_C3_C1_4, xzr           // HDFGRTR_EL2
+    msr S3_4_C3_C1_5, xzr           // HDFGWTR_EL2
+    mrs x0, id_aa64pfr0_el1
+    ubfx x0, x0, #44, #4            // AMU
+    cbz x0, 4f
+    msr S3_4_C3_C1_6, xzr           // HAFGRTR_EL2
+    // MPAM (MPAM or MPAM_frac): the default partition, and no traps.
+4:  mrs x0, id_aa64pfr0_el1
+    ubfx x0, x0, #40, #4
+    cbnz x0, 5f
+    mrs x0, id_aa64pfr1_el1
+    ubfx x0, x0, #16, #4
+    cbz x0, 6f
+5:  msr S3_4_C10_C5_0, xzr          // MPAM2_EL2
+    mrs x0, S3_0_C10_C4_4           // MPAMIDR_EL1
+    tbz x0, #17, 6f                 // HAS_HCR
+    msr S3_4_C10_C4_0, xzr          // MPAMHCR_EL2
+6:  mrs x0, midr_el1
     msr vpidr_el2, x0
     mrs x0, mpidr_el1
     msr vmpidr_el2, x0
-    mov x0, #0x0800
-    movk x0, #0x30d0, lsl #16       // SCTLR_EL1 with the MMU off
+    sctlr_off x0
     msr sctlr_el1, x0
     mov x0, #0x3c5
     msr spsr_el2, x0
@@ -48,10 +103,7 @@ _start:
     mov x19, x0
     drop_to_el1
 
-    mrs x0, sctlr_el1
-    bic x0, x0, #(1 << 0)
-    bic x0, x0, #(1 << 2)
-    bic x0, x0, #(1 << 19)
+    sctlr_off x0                    // also where the entry was at EL1
     msr sctlr_el1, x0
     msr cpacr_el1, xzr              // no FP or vector until the kernel enables it
     isb
@@ -312,8 +364,7 @@ secondary_entry:
     tlbi vmalle1
     dsb nsh
     isb
-    mov x0, #0x0800
-    movk x0, #0x30d0, lsl #16
+    sctlr_off x0
     orr x0, x0, #(1 << 0)           // M
     orr x0, x0, #(1 << 2)           // C
     orr x0, x0, #(1 << 12)          // I
