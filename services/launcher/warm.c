@@ -173,6 +173,25 @@ void launcher_boot_confirmed(void)
     dispatch_timer_cancel(&L.loop, &warm.timer);
 }
 
+bool launcher_confirmed(void)
+{
+    return warm.confirmed || !(warm.facts.trial || warm.facts.warm_boots);
+}
+
+uint64_t launcher_deadline_left(void)
+{
+    uint64_t now = launcher_now();
+    return warm.deadline > now ? (warm.deadline - now) / SUPER_SECOND : 0;
+}
+
+void launcher_deadline_drop(void)
+{
+    if (warm.deadline)
+        vx_print("launcher: a manual trial: no deadline");
+    warm.deadline = 0;
+    dispatch_timer_cancel(&L.loop, &warm.timer);
+}
+
 // "deadline N": sooner only, so that no writer can put the reset off.
 static enum node_error shorten(const char *text, size_t n)
 {

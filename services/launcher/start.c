@@ -5,6 +5,7 @@
 #include <bootimg/bootimg.h>
 #include <session/session.h>
 #include <textrec/textrec.h>
+#include <urt/startup.h>
 #include "internal.h"
 
 #define PROBE_WAIT (UINT64_C(30) * SUPER_SECOND)
@@ -338,7 +339,7 @@ void unit_launch(int u)
         args[count++] = lines[i];
     }
 
-    struct vx_grant_spec grants[4];
+    struct vx_grant_spec grants[5];
     unsigned granted = 0;
     if (unit->bootfs) {
         grants[granted++] = (struct vx_grant_spec){
@@ -347,6 +348,13 @@ void unit_launch(int u)
     if (manifest_has(m, MANIFEST_RES_DEBUGLOG)) {
         grants[granted++] = (struct vx_grant_spec){
             VX_START_LOG, L.log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
+    }
+
+    // Which slot firmware booted, and from which partition (M05-3 §2).
+    struct handle facts = vx_startup_handle(VX_START_BOOT_FACTS);
+    if (manifest_has(m, MANIFEST_RES_BOOTDATA) && facts.value) {
+        grants[granted++] = (struct vx_grant_spec){
+            VX_START_BOOT_FACTS, facts, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
     }
 
     // The hardware service is given the lease on all hardware, and told where

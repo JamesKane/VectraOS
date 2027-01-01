@@ -1244,7 +1244,8 @@ static uint64_t run_launcher(struct handle boot_image, struct handle log, struct
     uint64_t code;
     const char *why;
     enum vx_status status = bootstart_launcher((struct handle){self}, boot_image, log, &node_files,
-                                               (struct handle){}, &code, &why);
+                                               (struct handle){}, (struct handle){}, &code,
+                                               &why);
     if (status == VX_UNSUPPORTED)
         return 0;
     if (status != VX_OK)

@@ -11,6 +11,7 @@
 
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
                                   struct handle *node_files, struct handle boot_facts,
+                                  struct handle panic_record,
                                   uint64_t *code, const char **why)
 {
     *code = 1;
@@ -27,7 +28,7 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
         vx_unmap(self, at, info.a * PAGE);
         return VX_UNSUPPORTED;
     }
-    struct vx_grant_spec grants[4] = {
+    struct vx_grant_spec grants[5] = {
         {VX_START_BOOT_IMAGE, boot_image, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
         {VX_START_LOG, log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
         // Read only, and not to be passed on.
@@ -39,6 +40,12 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
     }
     if (boot_facts.value) {
         grants[granted++] = (struct vx_grant_spec){VX_START_BOOT_FACTS, boot_facts,
+                                                   // GRANT: the ESP service is told too.
+                                                   VX_R_GRANT | VX_R_INSPECT |
+                                                       VX_R_MEMORY_MAP_READ};
+    }
+    if (panic_record.value) {
+        grants[granted++] = (struct vx_grant_spec){VX_START_PANIC_RECORD, panic_record,
                                                    VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
     }
     const struct vx_program program = {.elf = e.data,

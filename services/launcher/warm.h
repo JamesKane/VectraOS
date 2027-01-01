@@ -15,5 +15,11 @@ enum node_error warm_command(const char *text, size_t n);
 enum node_error launcher_warm_boot(void);
 // This system is good: no deadline any more. For the commit of M05-3 too.
 void launcher_boot_confirmed(void);
+// Nothing is left to prove, or it has been confirmed.
+bool launcher_confirmed(void);
+// Seconds until the reset; 0 for no deadline.
+uint64_t launcher_deadline_left(void);
+// A manual trial has none (platform §4.2); it stays unconfirmed.
+void launcher_deadline_drop(void);
 // Everything is stopped. Returns only if no warm boot was asked for.
 void warm_shutdown_done(void);

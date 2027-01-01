@@ -6,6 +6,7 @@
 #include <bootimg/bootimg.h>
 #include "heartbeat.h"
 #include "internal.h"
+#include "update.h"
 #include "warm.h"
 
 struct launcher L;
@@ -95,6 +96,7 @@ static void act(const struct super_action *a)
     case SUPER_ACT_SHUTDOWN_DONE:
         vx_print("launcher: all is stopped");
         warm_shutdown_done();
+        update_shutdown_done();
         vx_exits(L.exit_code, "stopped");
     case SUPER_ACT_LOG:
         say(a);
@@ -284,6 +286,13 @@ static void add_units(void)
     }
 }
 
+// The loop was woken: one of the two threads has finished.
+static void woken(void *ctx)
+{
+    worker_done(ctx);
+    update_done();
+}
+
 int vx_main(void)
 {
     L.boot_image = vx_startup_handle(VX_START_BOOT_IMAGE);
@@ -299,12 +308,13 @@ int vx_main(void)
     super_init(&L.super);
     grant_table_init(&L.grants, L.grant_record, GRANT_RECORDS);
     add_units();
-    if (dispatch_init(&L.loop, &(struct dispatch_config){.woken = worker_done}) != VX_OK ||
+    if (dispatch_init(&L.loop, &(struct dispatch_config){.woken = woken}) != VX_OK ||
         vx_endpoint_create(&L.kernel) != VX_OK ||
         dispatch_add(&L.loop, L.kernel, 1, kernel_ready, nullptr) < 0)
         vx_exits(2, "launcher: no loop");
     tree_setup();
     worker_start();
+    update_start();
     vx_print("launcher: %u services", L.units);
     super_boot(&L.super, launcher_now());
     launcher_pump();

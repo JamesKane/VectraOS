@@ -5,6 +5,7 @@
 #include <textrec/textrec.h>
 #include "internal.h"
 #include "nodefiles.h"
+#include "update.h"
 #include "warm.h"
 
 #define SAMPLE_PERIOD SUPER_SECOND
@@ -543,6 +544,7 @@ void tree_setup(void)
         nodetree_set_source(cpu, &L.cpu_source);
     environment(env);
     node_files_setup(root);
+    update_setup(launcher);
 
     // Lazily: only what a record needs is ever paid for.
     struct handle arena = {};

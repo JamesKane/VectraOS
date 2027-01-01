@@ -33,6 +33,9 @@ enum vx_startup_type : uint16_t {
     VX_START_NODE_FILES = 15,
     // Memory holding this boot's struct vx_boot_facts: the launcher's.
     VX_START_BOOT_FACTS = 16,
+    // Memory of the panic record of the boot before, if it panicked: userboot
+    // passes it on to the launcher.
+    VX_START_PANIC_RECORD = 17,
     // For ld, in a dynamic program's block: executable Memory that the info
     // word's argument names, by its index into the names.
     VX_START_PROGRAM = 32, // the program

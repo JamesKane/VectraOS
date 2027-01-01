@@ -31,8 +31,8 @@ static struct node_file files[] = {
     {.name = "net", .rights = NODE_RIGHTS_READ},
 };
 
-// The trust list as last written. Kept in memory only for now: writing it
-// through `esp` comes with that service.
+// The trust list as last written: served from here, and taken to the disk by
+// update.c where this boot may.
 static uint8_t written[TRUST_MAX];
 
 static uint64_t size_of(void *ctx)
@@ -69,6 +69,7 @@ static enum node_error write_file(void *ctx, void *open, uint64_t offset, const 
     f->body = written;
     f->length = size;
     *count = size;
+    node_file_written(written, size);
     return NODE_OK;
 }
 
