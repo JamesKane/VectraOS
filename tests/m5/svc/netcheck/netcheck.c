@@ -377,6 +377,9 @@ static void listen(struct ns *ns)
     EXPECT(made(ns, "/net/tcp/clone", &l));
     if (!l.ctl)
         return;
+    // The grant is for port 7, and for dialling 10.0.2.* alone.
+    EXPECT(command(&l, "announce *!8") == NODE_ERROR_DENIED);
+    EXPECT(command(&l, "connect 10.0.3.1!80") == NODE_ERROR_DENIED);
     EXPECT(command(&l, "announce *!7") == 0);
     EXPECT(field(ns, &l, "status", "Listen"));
     vx_print("netcheck: listening");

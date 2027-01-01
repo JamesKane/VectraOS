@@ -4,6 +4,6 @@
 service net
 program net
 describe the network
-export
+export per-client
 restart always
 mount /dev devmgr/dev optional

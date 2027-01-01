@@ -3,6 +3,8 @@
 service check
 program netcheck
 mount /net net
+grant net dial 'tcp!10.0.2.*!*'
+grant net listen 7
 use devmgr
 resource launcher
 until

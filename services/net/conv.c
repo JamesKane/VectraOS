@@ -66,19 +66,66 @@ static uint64_t arrivals;
 
 enum scope { SCOPE_DIAL, SCOPE_LISTEN, SCOPE_INSPECT };
 
+// '*' alone, or at the end of a part, stands for the rest of that part.
+static bool matches(const char *pattern, const char *end, const char *s)
+{
+    while (pattern < end && *pattern != '*' && *pattern == *s)
+        pattern++, s++;
+    return pattern < end && *pattern == '*' ? pattern + 1 == end : pattern == end && !*s;
+}
+
+// proto!host!port, each part by itself.
+static bool dial_matches(const char *pattern, uint32_t address, uint16_t port)
+{
+    char host[16], number[8];
+    size_t h = vx_snprintf(host, sizeof host, "%u.%u.%u.%u", address >> 24, address >> 16 & 255,
+                           address >> 8 & 255, address & 255);
+    size_t n = vx_snprintf(number, sizeof number, "%u", port);
+    host[h] = number[n] = '\0';
+    const char *part[3] = {"tcp", host, number};
+    for (unsigned i = 0; i < 3; i++) {
+        const char *end = pattern;
+        while (*end && *end != '!')
+            end++;
+        if (!matches(pattern, end, part[i]) || (i < 2 ? !*end : *end))
+            return false;
+        pattern = end + 1;
+    }
+    return true;
+}
+
 // The one place the grant words `dial [proto!host!port]`, `listen [port]` and
-// `inspect` are judged. The launcher does not yet hand a server the words of a
-// grant record (its grant line is cookie, rights and path), so they cannot be
-// read: until it does, every client that can reach /net may dial and listen,
-// which is NOT the design's default of none. Inspect is nobody's but the
-// endpoint holder's.
+// `inspect` are judged, for the caller whose request is running. No words, no
+// scope; the endpoint's holder has no grant and needs none.
 static bool permitted(uint64_t grant, enum scope what, uint32_t address, uint16_t port)
 {
-    (void)address;
-    (void)port;
+    static const char *const names[] = {"dial", "listen", "inspect"};
     if (!grant)
         return true;
-    return what != SCOPE_INSPECT;
+    const struct nodetree_session *session = nodetree_caller(net.tree);
+    size_t at = 0;
+    const char *word = nodeserve_word(&net.serve, session, &at);
+    while (word) {
+        bool ours = !strcmp(word, names[what]);
+        word = nodeserve_word(&net.serve, session, &at);
+        if (!ours)
+            continue;
+        // A pattern follows, or nothing that narrows it.
+        bool another =
+            !word || !strcmp(word, "dial") || !strcmp(word, "listen") || !strcmp(word, "inspect");
+        if (another || what == SCOPE_INSPECT)
+            return true;
+        if (what == SCOPE_DIAL && dial_matches(word, address, port))
+            return true;
+        if (what == SCOPE_LISTEN) {
+            char number[8];
+            size_t n = vx_snprintf(number, sizeof number, "%u", port);
+            number[n] = '\0';
+            if (matches(word, word + strlen(word), number))
+                return true;
+        }
+    }
+    return false;
 }
 
 // ---- the table ----

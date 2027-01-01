@@ -206,7 +206,7 @@ static void add_dep(struct unit *unit, int on, bool optional)
 static void add_units(void)
 {
     static const char *const builtins[] = {"env", "proc", "srv"};
-    static const char *const remote[] = {"log", "devmgr"};
+    static const char *const remote[] = {"log", "devmgr", "net"};
     unsigned program_count = 0;
     size_t count = read_manifests(&program_count);
     static uint16_t order[MANIFEST_SET_MAX];
@@ -216,7 +216,7 @@ static void add_units(void)
                                          .programs = programs,
                                          .program_count = program_count,
                                          .remote = remote,
-                                         .remote_count = 1};
+                                         .remote_count = 3};
     if (!count)
         vx_exits(1, "launcher: no manifests in the boot image");
     if (!manifest_set_check(manifests, count, &world, order, &error))
@@ -263,7 +263,8 @@ static void add_units(void)
             flags |= SUPER_UNTIL;
         if (manifest_has(m, MANIFEST_RES_MMIO))
             flags |= SUPER_HARDWARE;
-        if (!strcmp(m->service, remote[0]) || !strcmp(m->service, remote[1]))
+        if (!strcmp(m->service, remote[0]) || !strcmp(m->service, remote[1]) ||
+            !strcmp(m->service, remote[2]))
             flags |= SUPER_REMOTE;
         if (m->app)
             flags |= SUPER_APP;
