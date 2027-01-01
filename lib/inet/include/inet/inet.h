@@ -14,6 +14,10 @@
 #define INET_PAYLOAD_MAX (INET_FRAME_MAX - 14 - 20) // of one IPv4 datagram
 #define INET_NEIGHBOURS 64                          // of both families
 #define INET_LOOPBACK 64 // datagrams to ourselves waiting to be delivered
+// IPv4 fragments are put together into a datagram no bigger than one frame
+// carries, INET_PAYLOAD_MAX, this many at once, each for so long from its first.
+#define INET_REASSEMBLIES 4
+#define INET_REASSEMBLY_NS UINT64_C(15000000000)
 #define INET6_MTU_MIN 1280
 #define INET6_ADDRESSES 6
 #define INET6_ROUTERS 3
@@ -78,7 +82,8 @@ struct inet_neighbour {
 };
 
 struct inet_counters {
-    uint64_t malformed, not_ours, fragments, checksum, conflicts;
+    uint64_t malformed, not_ours, checksum, conflicts;
+    uint64_t fragments; // dropped: IPv4 ones that did not fit or overlapped, IPv6 ones
 };
 
 enum inet6_state : uint8_t {
@@ -130,6 +135,15 @@ struct inet_looped {
     uint8_t packet[INET_FRAME_MAX - 14];
 };
 
+struct inet_reassembly {
+    uint64_t until;               // 0: free
+    uint32_t source, destination; // with id and protocol, whose fragments these are
+    uint16_t id, total, received; // total 0: the last one has not come
+    uint8_t protocol;
+    uint64_t have[(INET_PAYLOAD_MAX / 8 + 63) / 64]; // a bit for each 8 bytes held
+    uint8_t data[INET_PAYLOAD_MAX];
+};
+
 struct inet {
     struct inet_ops ops;
     uint8_t mac[INET_MAC];
@@ -141,6 +155,7 @@ struct inet {
     struct inet6 six;
     unsigned loop_first, loop_count;
     struct inet_looped loop[INET_LOOPBACK];
+    struct inet_reassembly reassembly[INET_REASSEMBLIES];
     struct inet_counters count;
 };
 
