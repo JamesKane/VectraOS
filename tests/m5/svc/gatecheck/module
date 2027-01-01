@@ -1,0 +1,4 @@
+# The program the gate boot scenario runs (M05-1 §7).
+name gatecheck
+src gatecheck.c
+deps ns node session wire queue ring urt sys abi elf rt

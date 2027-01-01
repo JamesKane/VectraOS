@@ -69,6 +69,7 @@ struct config {
 int spawn(char *const argv[], int out_fd, int err_fd);
 int wait_any(int *status);
 void kill_child(int pid);
+int wait_child(int pid); // its exit status, or -1
 void run_checked(const struct list *argv);
 char *capture(const struct list *argv);
 

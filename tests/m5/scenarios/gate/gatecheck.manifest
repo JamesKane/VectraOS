@@ -1,0 +1,9 @@
+service gatecheck
+program gatecheck
+use log
+# And no grant of it: no keys.
+use factotum
+use gate
+# It restarts factotum and gate before the host begins.
+resource launcher
+until

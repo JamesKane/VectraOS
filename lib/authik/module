@@ -1,0 +1,9 @@
+# factotum's noise-ik auth session (M05-1 §3.3): start, step, accept, and the
+# bytes each call takes and gives. Used by factotum and by gate. No I/O and no
+# randomness.
+name authik
+kind lib
+targets user
+src authik.c
+deps rt sha256 crypto noise
+test test_authik.c

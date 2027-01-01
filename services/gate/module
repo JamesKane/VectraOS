@@ -1,0 +1,7 @@
+# gate (M05-1): the remote loop's node end. It has sockets and transport keys,
+# never the node's private key. Statically linked, one of the remote set.
+name gate
+kind static
+targets user
+src main.c link.c conn.c
+deps gatepolicy gateconn gatewire authik noise crypto nodeserve node ns dispatch session wire queue ring textrec urt sys abi elf rt sha256

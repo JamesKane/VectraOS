@@ -1,0 +1,9 @@
+# What gate decides that needs no I/O (M05-1 §3.2, §4.1, §6): the limits on
+# connections, the count of refusals, the reply's status, and what `trust` and
+# `untrust` do to the list.
+name gatepolicy
+kind lib
+targets user
+src policy.c
+deps rt sha256 crypto noise gatewire gateconn
+test test_gatepolicy.c

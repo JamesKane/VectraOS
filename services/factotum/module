@@ -1,0 +1,7 @@
+# factotum (M05-1 §3.3): noise-ik as a Node tree. It has the node's private key
+# and no socket. Statically linked, one of the remote set.
+name factotum
+kind static
+targets user
+src factotum.c
+deps authik noise crypto nodeserve node ns dispatch session wire queue ring textrec urt sys abi elf rt sha256
