@@ -369,6 +369,9 @@ static void test_trust_changes(void)
     CHECK(gw_trust_remove(&t, k1) == GW_TRUST_LAST_ADMIN);
     CHECK(gw_trust_set(&t, k1, GW_ROLE_TERMINAL, "a", &lost) == GW_TRUST_LAST_ADMIN && !lost);
     CHECK(t.count == 2 && gw_trust_find(&t, k1)->roles == GW_ROLE_ADMIN);
+    // The name passed back as it is.
+    CHECK(gw_trust_set(&t, k1, GW_ROLE_ADMIN, gw_trust_find(&t, k1)->name, &lost) == GW_TRUST_OK);
+    CHECK(!strcmp(gw_trust_find(&t, k1)->name, "a"));
     CHECK(gw_trust_set(&t, k1, GW_ROLE_ADMIN, "renamed", &lost) == GW_TRUST_OK && !lost);
     CHECK(!strcmp(gw_trust_find(&t, k1)->name, "renamed"));
     CHECK(gw_trust_set(&t, k1, GW_ROLE_ADMIN | GW_ROLE_TERMINAL, "a", &lost) == GW_TRUST_OK);

@@ -247,9 +247,12 @@ enum gw_trust_result gw_trust_set(struct gw_trust *t, const uint8_t key[NOISE_KE
         e = &t->entry[t->count++];
         memcpy(e->key, key, NOISE_KEY);
     }
+    // `name` may be the entry's own.
+    char kept[GW_NAME_MAX + 1] = {0};
+    memcpy(kept, name, n);
     e->roles = (uint8_t)roles;
     memset(e->name, 0, sizeof e->name);
-    memcpy(e->name, name, n);
+    memcpy(e->name, kept, n);
     return GW_TRUST_OK;
 }
 
