@@ -1,0 +1,5 @@
+# The Realtek RTL8126 5 GbE (M6; the Orange Pi 6 Plus has two).
+driver rge
+class net
+describe 'a Realtek RTL8126 network card'
+match pci 10ec:8126

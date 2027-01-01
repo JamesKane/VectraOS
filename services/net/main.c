@@ -3,7 +3,8 @@
 // does no I/O; this gives it the card (nic.c), the time and its clients
 // (conv.c).
 //
-// There is an interface for each card, up to INET_INTERFACES, and one TCP over
+// There is an interface for each card with a wire (nic.c), up to
+// INET_INTERFACES, and one TCP over
 // them all (inet's set, which says by which one a datagram leaves).
 //
 //   tcp/clone    read: the number of a new conversation, owned by that open

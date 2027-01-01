@@ -16,10 +16,11 @@ static int failures;
 static const char *const names[] = {
     "userboot",      "bin/launcher",       "bin/bootfs",
     "bin/devmgr",    "bin/virtio-net",     "drivers/virtio-net",
+    "bin/rge",       "drivers/rge",        "bin/acpid",
     "bin/net",       "bin/factotum",       "bin/gate",
     "bin/log",       "manifests/bootfs",   "manifests/devmgr",
     "manifests/net", "manifests/factotum", "manifests/gate",
-    "manifests/log", "bin/acpid",
+    "manifests/log",
 };
 enum { NAMES = sizeof names / sizeof *names };
 

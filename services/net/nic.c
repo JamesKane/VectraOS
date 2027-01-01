@@ -2,8 +2,15 @@
 // The cards, each by a port session to its driver (drivers §3.9, drvclass/net.h).
 // For each, one buffer of slots: RECEIVES always posted, the others for frames
 // to send, with a short queue behind them. A frame that finds both full is
-// dropped, as a network may. Card netN is interface N; those past
-// INET_INTERFACES are left alone.
+// dropped, as a network may. Cards past INET_INTERFACES are left alone.
+//
+// A card is given an interface, the lowest free, when its link first comes up,
+// and keeps it. So ipifc/0, which has the node file's settings and is the one
+// others read, is the first card with a wire in it, whatever its number. A
+// driver that reports no link changes has its card given one as it is found.
+//
+// The link is asked after with a request the driver completes when it changes
+// (NET_OP_LINK): what comes up later is configured then.
 #include <drvclass/net.h>
 #include <port/kit.h>
 #include "net.h"
@@ -13,6 +20,9 @@
 // receive waits for.
 #define RECEIVES 12u
 #define SENDS (PORT_DEPTH - RECEIVES)
+// The link request's tag. It takes one of the PORT_DEPTH while it is out, and a
+// frame that then finds no place waits in the backlog.
+#define LINK_TAG PORT_DEPTH
 #define BACKLOG 32u
 #define PAGES (PORT_DEPTH * SLOT / VX_PAGE_SIZE)
 
@@ -20,6 +30,9 @@ struct nic {
     struct port port;
     struct handle service;
     bool known, open; // known: it has been open
+    bool placed;      // it has an interface
+    unsigned iface;   // which
+    uint8_t mac[INET_MAC];
     int source;
     uint8_t *at;
     unsigned buffer;
@@ -39,6 +52,15 @@ static unsigned index_of(const struct nic *nic)
     return (unsigned)(nic - nics);
 }
 
+// The card with interface `iface`, or null.
+static struct nic *nic_of(unsigned iface)
+{
+    for (unsigned i = 0; i < INET_INTERFACES; i++)
+        if (nics[i].placed && nics[i].iface == iface)
+            return &nics[i];
+    return nullptr;
+}
+
 bool nic_waiting(void)
 {
     bool any = false;
@@ -50,9 +72,10 @@ bool nic_waiting(void)
     return !any;
 }
 
-uint64_t nic_dropped(unsigned index)
+uint64_t nic_dropped(unsigned iface)
 {
-    return nics[index].dropped;
+    const struct nic *nic = nic_of(iface);
+    return nic ? nic->dropped : 0;
 }
 
 static void shut(struct nic *nic)
@@ -64,7 +87,30 @@ static void shut(struct nic *nic)
     vx_close(&nic->service);
     nic->open = false;
     nic->queued = 0;
-    net_unlink(index_of(nic));
+    if (nic->placed)
+        net_unlink(nic->iface);
+}
+
+// The card's link, said to its interface, which it is given if it has none.
+static void tell(struct nic *nic, bool up)
+{
+    if (!nic->placed) {
+        unsigned iface = 0;
+        while (iface < INET_INTERFACES && nic_of(iface))
+            iface++;
+        if (iface == INET_INTERFACES || !net_add_interface(iface))
+            return;
+        nic->placed = true;
+        nic->iface = iface;
+        if (iface != index_of(nic))
+            vx_print("net: net%u is ipifc/%u", index_of(nic), iface);
+    }
+    net_link(nic->iface, nic->mac, up);
+}
+
+static void watch_link(struct nic *nic, bool up)
+{
+    (void)port_submit(&nic->port, NET_OP_LINK, up, 0, 0, 0, LINK_TAG);
 }
 
 static void receive(struct nic *nic, unsigned i)
@@ -94,10 +140,10 @@ static bool post(struct nic *nic, const uint8_t *frame, size_t length)
     return true;
 }
 
-void nic_send(unsigned index, const uint8_t *frame, size_t length)
+void nic_send(unsigned iface, const uint8_t *frame, size_t length)
 {
-    struct nic *nic = &nics[index];
-    if (!nic->open || length > INET_FRAME_MAX)
+    struct nic *nic = nic_of(iface);
+    if (!nic || !nic->open || length > INET_FRAME_MAX)
         return;
     if (!nic->queued && post(nic, frame, length))
         return;
@@ -125,8 +171,16 @@ static void completed(void *ctx, uint64_t bits)
             return;
         }
         if (done.tag >= RECEIVES) {
-            if (done.tag < PORT_DEPTH)
+            if (done.tag < PORT_DEPTH) {
                 nic->busy[done.tag - RECEIVES] = false;
+            } else if (!done.status) {
+                // Asked again first: what is sent on hearing of it may take
+                // the place this one leaves.
+                watch_link(nic, done.count != 0);
+                tell(nic, done.count != 0);
+            } else if (!nic->placed) {
+                tell(nic, false); // its driver reports no changes
+            }
             while (nic->queued &&
                    post(nic, nic->backlog[nic->first].bytes, nic->backlog[nic->first].length)) {
                 nic->first = (nic->first + 1) % BACKLOG;
@@ -141,7 +195,8 @@ static void completed(void *ctx, uint64_t bits)
             uint32_t n = done.count;
             memcpy(frame, nic->at + i * SLOT, n);
             receive(nic, i);
-            net_input(index_of(nic), frame, n);
+            if (nic->placed)
+                net_input(nic->iface, frame, n);
         } else {
             receive(nic, i);
         }
@@ -175,8 +230,8 @@ static void open_card(struct ns *ns, unsigned index)
     }
     nic->open = true;
     uint64_t mac = 0, mtu = 0, link = 0;
-    if (!net_add_interface(index) || port_info(&nic->port, &mac, &mtu, &link) ||
-        mtu < INET_FRAME_MAX || port_buffer(&nic->port, PAGES, &nic->buffer, &nic->at) ||
+    if (port_info(&nic->port, &mac, &mtu, &link) || mtu < INET_FRAME_MAX ||
+        port_buffer(&nic->port, PAGES, &nic->buffer, &nic->at) ||
         (nic->source = dispatch_signal(&net.loop, nic->port.done, PORT_DONE | PORT_GONE, completed,
                                        nic)) < 0) {
         port_close(&nic->port);
@@ -189,11 +244,12 @@ static void open_card(struct ns *ns, unsigned index)
     nic->first = nic->queued = 0;
     for (unsigned i = 0; i < RECEIVES; i++)
         receive(nic, i);
-    uint8_t address[INET_MAC];
     for (unsigned i = 0; i < INET_MAC; i++)
-        address[i] = (uint8_t)(mac >> (8 * i));
+        nic->mac[i] = (uint8_t)(mac >> (8 * i));
     vx_print("net: net%u open, link %s", index, link ? "up" : "down");
-    net_link(index, address, link != 0);
+    watch_link(nic, link != 0);
+    if (link || nic->placed)
+        tell(nic, link != 0);
 }
 
 void nic_open(struct ns *ns)

@@ -58,6 +58,16 @@ static void test_serves(void)
     works();
 }
 
+// It reports no link changes: net takes the refusal to say so (drvclass/net.h).
+static void test_no_link_reports(void)
+{
+    fresh();
+    struct queue_cqe done = {};
+    CHECK(port_submit(&client, NET_OP_LINK, 1, 0, 0, 0, 4) && finished(&done));
+    CHECK(done.status == PORT_ERROR_UNSUPPORTED);
+    works();
+}
+
 static void test_no_answer_and_fault(void)
 {
     fresh();
@@ -99,6 +109,7 @@ static void test_dies_stops_and_is_unplugged(void)
 int main(void)
 {
     test_serves();
+    test_no_link_reports();
     test_no_answer_and_fault();
     test_dies_stops_and_is_unplugged();
     return TEST_RESULT();

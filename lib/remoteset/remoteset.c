@@ -5,11 +5,12 @@
 
 // The list (platform §7.1): the services, and what else a boot image must hold
 // for them. The kernel is the slot's own file, and /proc is the launcher's. The
-// NIC driver is the one QEMU has; a board adds its own here.
+// NIC drivers are QEMU's and each board's: every image holds them all, and one
+// with no such card runs none.
 #define FILES_OF(name) "bin/" #name, "manifests/" #name,
-static const char *const files[] = {"userboot",       "bin/launcher",
-                                    "bin/virtio-net", "drivers/virtio-net",
-                                    "bin/acpid",      REMOTE_SET_SERVICES(FILES_OF)};
+static const char *const files[] = {
+    "userboot", "bin/launcher", "bin/virtio-net", "drivers/virtio-net",
+    "bin/rge",  "drivers/rge",  "bin/acpid",      REMOTE_SET_SERVICES(FILES_OF)};
 enum { FILES = sizeof files / sizeof *files };
 
 // By the name a manifest uses them by.
