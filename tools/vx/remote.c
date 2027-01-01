@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <gateconn/gateconn.h>
+
+#include "remote.h"
+#include "vx.h"
+
+static const char usage[] = "usage: vx key\n"
+                            "       vx status|log|panic-record NODE\n"
+                            "       vx warmboot|rollback NODE\n"
+                            "       vx reboot NODE [other N]\n"
+                            "       vx commit NODE stamp=S\n"
+                            "       vx trust NODE KEY ROLES NAME\n"
+                            "       vx untrust NODE KEY";
+
+static char *home(void)
+{
+    const char *set = getenv("VX_HOME");
+    if (set && *set)
+        return fmt("%s", set);
+    const char *user = getenv("HOME");
+    if (!user || !*user)
+        die("set VX_HOME or HOME");
+    return fmt("%s/.config/vectra", user);
+}
+
+static void random_bytes(uint8_t *out, size_t n)
+{
+    if (getentropy(out, n))
+        die("no random bytes: %s", strerror(errno));
+}
+
+static void host_key(uint8_t out[NOISE_KEY])
+{
+    char *path = fmt("%s/key", home());
+    size_t n = 0;
+    char *have = read_file(path, &n);
+    if (have) {
+        if (n != NOISE_KEY)
+            die("%s is not a key", path);
+        memcpy(out, have, NOISE_KEY);
+        free(have);
+        return;
+    }
+    make_dirs(path);
+    random_bytes(out, NOISE_KEY);
+    // Never over a key that is there, and never readable by another.
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || write(fd, out, NOISE_KEY) != NOISE_KEY || close(fd))
+        die("cannot write %s: %s", path, strerror(errno));
+}
+
+void remote_host_public(uint8_t out[32])
+{
+    uint8_t key[NOISE_KEY];
+    host_key(key);
+    crypto_x25519_public(out, key);
+    crypto_wipe(key, sizeof key);
+}
+
+// The value of `name=` in a line, up to the next space; null if it has none.
+static char *field(const char *line, size_t length, const char *name)
+{
+    size_t k = strlen(name);
+    for (size_t i = 0; i + k < length; i++) {
+        if ((i && line[i - 1] != ' ') || strncmp(line + i, name, k) != 0 || line[i + k] != '=')
+            continue;
+        const char *v = line + i + k + 1;
+        size_t n = 0;
+        while (v + n < line + length && v[n] != ' ')
+            n++;
+        return fmt("%.*s", (int)n, v);
+    }
+    return nullptr;
+}
+
+void remote_node_set(const char *name, const char *address, const uint8_t key[32])
+{
+    char *path = fmt("%s/nodes", home());
+    size_t n = 0;
+    char *old = read_file(path, &n);
+    char hex[2 * NOISE_KEY];
+    gw_key_format(key, hex);
+    char *text = fmt("%s", "");
+    for (char *at = old; at && *at;) {
+        size_t length = strcspn(at, "\n");
+        char *other = field(at, length, "name");
+        if (other && strcmp(other, name) != 0)
+            text = fmt("%s%.*s\n", text, (int)length, at);
+        at += length + (at[length] == '\n');
+    }
+    text = fmt("%sname=%s addr=%s key=%.*s\n", text, name, address, 2 * NOISE_KEY, hex);
+    make_dirs(path);
+    write_file(path, text, strlen(text));
+}
+
+// A node by name: its address and public key.
+static void find_node(const char *name, char **address, uint8_t key[NOISE_KEY])
+{
+    char *path = fmt("%s/nodes", home());
+    size_t n = 0;
+    char *text = read_file(path, &n);
+    for (char *at = text; at && *at;) {
+        size_t length = strcspn(at, "\n");
+        char *other = field(at, length, "name");
+        if (other && !strcmp(other, name)) {
+            *address = field(at, length, "addr");
+            char *hex = field(at, length, "key");
+            if (!*address || !hex || !gw_key_parse(hex, strlen(hex), key))
+                die("%s: the line for %s is not whole", path, name);
+            return;
+        }
+        at += length + (at[length] == '\n');
+    }
+    die("no node '%s' in %s", name, path);
+}
+
+static uint64_t now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * GC_SECOND + (uint64_t)t.tv_nsec;
+}
+
+static int dial(const char *address)
+{
+    const char *colon = strrchr(address, ':');
+    // A bare IPv6 address has more than one: it takes the default port.
+    if (colon && strchr(address, ':') != colon)
+        colon = nullptr;
+    char *host = colon ? fmt("%.*s", (int)(colon - address), address) : fmt("%s", address);
+    char *port = colon ? fmt("%s", colon + 1) : fmt("%u", GW_PORT);
+    struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *found;
+    int error = getaddrinfo(host, port, &hints, &found);
+    if (error)
+        die("%s: %s", address, gai_strerror(error));
+    int fd = -1;
+    for (struct addrinfo *a = found; a && fd < 0; a = a->ai_next) {
+        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (fd >= 0 && connect(fd, a->ai_addr, a->ai_addrlen)) {
+            close(fd);
+            fd = -1;
+        }
+    }
+    freeaddrinfo(found);
+    if (fd < 0)
+        die("cannot connect to %s: %s", address, strerror(errno));
+    return fd;
+}
+
+static void send_all(int fd, const uint8_t *p, size_t n)
+{
+    while (n) {
+        ssize_t k = write(fd, p, n);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            die("the connection broke");
+        p += k;
+        n -= (size_t)k;
+    }
+}
+
+// One request and what comes back, to stdout. 0 when the node said yes and the
+// data, if any, was whole.
+static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const char *const *words,
+                   unsigned count)
+{
+    static struct gc c;
+    static uint8_t in[GW_FRAME_MAX], got[65536];
+    uint8_t key[NOISE_KEY], ephemeral[NOISE_KEY], out[GW_PREFIX + 1 + GW_REQUEST_MAX + CRYPTO_TAG];
+    uint8_t body[GW_REQUEST_MAX];
+    size_t body_length = gw_request_build(body, sizeof body, words, count);
+    if (!body_length)
+        die("the request is too long");
+    bool has_data = op == GC_OP_STATUS || op == GC_OP_LOG || op == GC_OP_PANIC_RECORD;
+
+    host_key(key);
+    random_bytes(ephemeral, sizeof ephemeral);
+    gc_host(&c, in, sizeof in, key, node, ephemeral, out, now());
+    crypto_wipe(key, sizeof key);
+    crypto_wipe(ephemeral, sizeof ephemeral);
+    send_all(fd, out, GW_PREFIX + NOISE_MESSAGE1);
+
+    int status = -1; // no reply yet
+    for (;;) {
+        uint64_t t = now(), at = gc_deadline(&c);
+        int wait = at == GC_NEVER ? -1 : at <= t ? 0 : (int)((at - t) / 1000000 + 1);
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int ready = poll(&p, 1, wait);
+        if (ready < 0 && errno != EINTR)
+            die("poll: %s", strerror(errno));
+        const char *why = gc_expired(&c, now());
+        if (why)
+            die("%s", why);
+        size_t n = gc_control(&c, out, sizeof out, now());
+        if (n)
+            send_all(fd, out, n);
+        if (ready <= 0)
+            continue;
+        ssize_t r = read(fd, got, sizeof got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            // A node says nothing to a key it does not know.
+            if (status < 0)
+                die("closed with no reply: this key may not be in the node's trust list");
+            die("closed before the end");
+        }
+        const uint8_t *data = got;
+        size_t left = (size_t)r;
+        for (;;) {
+            struct gc_item item;
+            enum gc_event e = gc_input(&c, &data, &left, &item);
+            if (e == GC_MORE)
+                break;
+            switch (e) {
+            case GC_OPEN:
+                n = gc_send(&c, GW_REQUEST, body, body_length, out, sizeof out, now());
+                send_all(fd, out, n);
+                break;
+            case GC_REPLY:
+                status = (int)item.status;
+                if (item.length)
+                    fprintf(status ? stderr : stdout, "%.*s%s", (int)item.length, item.data,
+                            item.data[item.length - 1] == '\n' ? "" : "\n");
+                if (status || !has_data)
+                    return status ? 1 : 0;
+                break;
+            case GC_DATA:
+                fwrite(item.data, 1, item.length, stdout);
+                fflush(stdout); // a log follows
+                break;
+            case GC_END:
+                return status ? 1 : 0;
+            default:
+                die("%s", item.why ? item.why : "a record out of place");
+            }
+        }
+    }
+}
+
+int remote_command(int argc, char **argv)
+{
+    if (!strcmp(argv[0], "key")) {
+        if (argc != 1)
+            die("%s", usage);
+        uint8_t public[NOISE_KEY];
+        char hex[2 * NOISE_KEY];
+        remote_host_public(public);
+        gw_key_format(public, hex);
+        printf("%.*s\n", 2 * NOISE_KEY, hex);
+        return 0;
+    }
+    static const char *const names[] = {"status",   "log",    "panic-record", "warmboot", "reboot",
+                                        "rollback", "commit", "trust",        "untrust"};
+    bool known = false;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        known |= !strcmp(argv[0], names[i]);
+    if (!known)
+        return -1;
+    if (argc < 2 || argc > GW_WORDS_MAX)
+        die("%s", usage);
+    struct gw_request request = {.count = (unsigned)argc - 1, .word = {argv[0]}};
+    for (int i = 2; i < argc; i++)
+        request.word[i - 1] = argv[i];
+    enum gc_op op;
+    if (!gc_op_parse(&request, &op)) // before anything is looked up or dialled
+        die("%s", usage);
+    char *address;
+    uint8_t node[NOISE_KEY];
+    find_node(argv[1], &address, node);
+    signal(SIGPIPE, SIG_IGN);
+    int fd = dial(address);
+    int status = session(fd, node, op, request.word, request.count);
+    close(fd);
+    return status;
+}
