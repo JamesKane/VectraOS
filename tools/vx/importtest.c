@@ -20,7 +20,7 @@ int import_listen(uint16_t *port)
 // The file whose being there lets the host answer again after it has dropped.
 static const char *release_of(struct config *c, const char *arch)
 {
-    return fmt("%s/%s/gate-%s/redial", c->build_dir, c->variant, arch);
+    return fmt("%s/gate-%s/redial", run_dir(c), arch);
 }
 
 void import_release(struct config *c, const char *arch)
@@ -33,7 +33,7 @@ int import_serve(struct config *c, const char *arch, int listener)
     const char *release = release_of(c, arch);
     (void)unlink(release);
     (void)unlink(fmt("%s.dropped", release));
-    const char *dir = fmt("%s/%s/gate-%s/served", c->build_dir, c->variant, arch);
+    const char *dir = fmt("%s/gate-%s/served", run_dir(c), arch);
     struct list rm = {};
     push(&rm, "/bin/rm");
     push(&rm, "-rf");

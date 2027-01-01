@@ -15,7 +15,7 @@
 
 static char *dir_of(struct config *c, const char *arch)
 {
-    return fmt("%s/%s/loop-%s", c->build_dir, c->variant, arch);
+    return fmt("%s/loop-%s", run_dir(c), arch);
 }
 
 void loop_patch(uint8_t *data, size_t size, const char *from, const char *to)

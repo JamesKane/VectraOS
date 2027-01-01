@@ -271,12 +271,7 @@ int main(int argc, char **argv)
         return repro(c);
     if (!strcmp(command, "boot")) {
         build_all(c);
-        int status = 0;
-        if (config.arches & ARCH_ARM64)
-            status |= boot(c, "arm64");
-        if (config.arches & ARCH_AMD64)
-            status |= boot(c, "amd64");
-        return status;
+        return boot(c);
     }
     die("%s", usage);
 }

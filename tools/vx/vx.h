@@ -62,6 +62,9 @@ struct config {
     bool control;          // boot: the run that must be judged a failure
     bool slots;            // boot: the slot scenarios instead
     const char *build_dir; // absolute
+    // Where a boot run writes its disks and logs, when it is not with the
+    // build's output: runs side by side each have their own.
+    const char *run_dir;
     unsigned arches;
 };
 
@@ -69,6 +72,9 @@ struct config {
 int spawn(char *const argv[], int out_fd, int err_fd);
 int wait_any(int *status);
 void kill_child(int pid);
+// A fork that is a child like a spawned one: an interrupted vx asks it to end,
+// and it ends its own children.
+int fork_worker(void);
 int wait_child(int pid); // its exit status, or -1
 void run_checked(const struct list *argv);
 char *capture(const struct list *argv);
@@ -87,7 +93,10 @@ const char *out_dir(const struct config *c, const char *arch, const char *env,
 const char *image_path(const struct config *c, const char *arch, const char *env,
                        const struct module *m);
 
-int boot(struct config *c, const char *arch);
+// Every scenario of the architectures asked for, side by side (VX_JOBS).
+int boot(struct config *c);
+// Where boot runs write.
+const char *run_dir(const struct config *c);
 // The scenarios that are the faults of remote-loop §8, alone (R11).
 int boot_faults(struct config *c, const char *arch);
 // The root of the tree, which ./vx runs vx in.

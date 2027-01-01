@@ -29,7 +29,7 @@ static void fresh(uint8_t *out, size_t n)
 
 static char *home_of(struct config *c, const char *arch, const char *name)
 {
-    return fmt("%s/%s/gate-%s/%s", c->build_dir, c->variant, arch, name);
+    return fmt("%s/gate-%s/%s", run_dir(c), arch, name);
 }
 
 // A home of the run's own with a new key, and VX_HOME set to it.
@@ -700,8 +700,8 @@ static const char *drop_push(struct config *c, const char *arch, const char *hos
     size_t large = size + (2u << 20);
     uint8_t *padded = xalloc(large);
     memcpy(padded, data, size);
-    const char *path = fmt("%s/%s/fault-%s/large", c->build_dir, c->variant, arch),
-               *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch);
+    const char *path = fmt("%s/fault-%s/large", run_dir(c), arch),
+               *release = fmt("%s/fault-%s/release", run_dir(c), arch);
     make_dirs(path);
     write_file(path, padded, large);
     free(padded);
@@ -759,7 +759,7 @@ static bool told(int from, char what)
 static const char *drop_commit(struct config *c, const char *arch, const char *host,
                                uint16_t monitor, const char *dir, const char *stamp, int log)
 {
-    const char *release = fmt("%s/%s/fault-%s/release", c->build_dir, c->variant, arch),
+    const char *release = fmt("%s/fault-%s/release", run_dir(c), arch),
                *commit = fmt("stamp=%s", stamp), *status;
     static struct command k;
     RUN(host, 0, "staged", "update", "test", "--stage", "tries=3", fmt("from=%s", dir));

@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -1073,7 +1074,7 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
     if (error)
         die("image: %s", error);
-    const char *path = fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch);
+    const char *path = fmt("%s/%s-esp.img", run_dir(c), arch);
     write_file(path, image, IMAGE_SIZE);
     free(image_made);
     image_made = image;
@@ -1105,17 +1106,29 @@ static const char *judge(const char *log)
     return passes ? nullptr : "no checks ran";
 }
 
-// A loopback port nothing listens on now: runs side by side must not share one.
+// A loopback port nothing listens on now. Runs side by side must not share one,
+// and one just chosen is not yet taken: each worker chooses in a range of its
+// own, below those the host hands out. No range: any free port.
+enum { PORTS_FIRST = 20000, PORTS_EACH = 100 };
+static uint16_t port_base, port_next;
+
 static uint16_t free_port(void)
 {
-    int s = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    socklen_t size = sizeof a;
-    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) ||
-        getsockname(s, (struct sockaddr *)&a, &size))
-        die("no port to forward");
-    close(s);
-    return ntohs(a.sin_port);
+    for (unsigned tries = 0; tries < PORTS_EACH; tries++) {
+        uint16_t port = port_base ? port_base + port_next++ % PORTS_EACH : 0;
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in a = {.sin_family = AF_INET,
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+                                .sin_port = htons(port)};
+        socklen_t size = sizeof a;
+        bool got = s >= 0 && !bind(s, (struct sockaddr *)&a, sizeof a) &&
+                   !getsockname(s, (struct sockaddr *)&a, &size);
+        if (s >= 0)
+            close(s);
+        if (got)
+            return ntohs(a.sin_port);
+    }
+    die("no port to forward");
 }
 
 enum { EXCHANGE = 262144 };
@@ -1222,7 +1235,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         served = import_serve(c, arch, listener);
 
     // What an update scenario pushes: this system without the first one's mark.
-    const char *update_dir = fmt("%s/%s/update-%s", c->build_dir, c->variant, arch);
+    const char *update_dir = fmt("%s/update-%s", run_dir(c), arch);
     char *update_stamp = nullptr;
     if (sc && (sc->update || sc->fault)) {
         struct remote_file file[REMOTE_SLOT_FILES];
@@ -1253,7 +1266,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     }
     // A disk for the system's own driver, behind a root port: it has a
     // function-level reset there, and its DMA goes through the unit.
-    const char *scratch = fmt("%s/%s/%s-scratch.img", c->build_dir, c->variant, arch);
+    const char *scratch = fmt("%s/%s-scratch.img", run_dir(c), arch);
     static char disk[1 << 20];
     memcpy(disk, "VECTRA-DISK", 11);
     write_file(scratch, disk, sizeof disk);
@@ -1562,7 +1575,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     }
     netpeer_stop(&peer);
     v6peer_stop(&six);
-    write_file(fmt("%s/%s/%s-serial.log", c->build_dir, c->variant, arch), log, n);
+    write_file(fmt("%s/%s-serial.log", run_dir(c), arch), log, n);
     *why_out = why;
     *size = n;
     return log;
@@ -1637,7 +1650,7 @@ static uint64_t kernel_size(struct config *c, const char *arch)
 static const char *wrote_one_sector(struct config *c, const char *arch)
 {
     size_t size;
-    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    const uint8_t *now = load(fmt("%s/%s-esp.img", run_dir(c), arch), &size);
     struct slot_gpt gpt;
     uint64_t copy[2];
     if (size != IMAGE_SIZE ||
@@ -1677,7 +1690,7 @@ static const char *const loader_paths[2][3] = {
 static const char *wrote_within(struct config *c, const char *arch, bool loader)
 {
     size_t size;
-    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    const uint8_t *now = load(fmt("%s/%s-esp.img", run_dir(c), arch), &size);
     struct slot_gpt gpt;
     uint64_t copy[2];
     if (size != IMAGE_SIZE ||
@@ -1734,7 +1747,7 @@ static const char *wrote_within(struct config *c, const char *arch, bool loader)
 static const char *loader_swapped(struct config *c, const char *arch)
 {
     size_t size;
-    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    const uint8_t *now = load(fmt("%s/%s-esp.img", run_dir(c), arch), &size);
     const char *const *three = loader_paths[!strcmp(arch, "arm64")];
     static struct fat32_want want[2];
     want[0].path = three[0];
@@ -1770,8 +1783,17 @@ static const char *loader_swapped(struct config *c, const char *arch)
     return nullptr;
 }
 
+static double seconds_since(const struct timespec *start)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)(now.tv_sec - start->tv_sec) + (double)(now.tv_nsec - start->tv_nsec) / 1e9;
+}
+
 static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
 {
+    struct timespec began;
+    clock_gettime(CLOCK_MONOTONIC, &began);
     // What the host's side pushes there owes no faults of its own.
     if (setenv("VX_IN_HARNESS", "1", 1))
         die("cannot set VX_IN_HARNESS");
@@ -1837,15 +1859,154 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);
     }
     if (!failure) {
-        printf("vx: %s %s: passed\n", arch, sc->name);
+        printf("vx: %s %s: passed (%.1f s)\n", arch, sc->name, seconds_since(&began));
         return 0;
     }
     if (strcmp(why, "QEMU exited") != 0 && strcmp(why, "halted") != 0)
         failure = fmt("%s (%s)", failure, why);
-    fprintf(stderr, "vx: %s %s: failed: %s\n", arch, sc->name, failure);
+    fprintf(stderr, "vx: %s %s: failed (%.1f s): %s\n", arch, sc->name, seconds_since(&began),
+            failure);
     print_tail(log, n);
-    write_file(fmt("%s/%s/%s-failed.log", c->build_dir, c->variant, arch), log, n);
+    write_file(fmt("%s/%s-failed.log", run_dir(c), arch), log, n);
     return 1;
+}
+
+const char *run_dir(const struct config *c)
+{
+    return c->run_dir ? c->run_dir : fmt("%s/%s", c->build_dir, c->variant);
+}
+
+// A scenario to run, and what became of it.
+struct job {
+    const char *arch;
+    const struct scenario *sc;
+    const char *dir;
+    struct timespec began;
+    double took;
+    int pid, failed;
+};
+
+enum {
+    JOBS_MAX = 2 *
+    (sizeof scenarios / sizeof *scenarios + sizeof launcher_scenarios / sizeof *launcher_scenarios)
+};
+
+static struct job jobs[JOBS_MAX];
+static size_t job_count;
+
+static void queue(const char *arch, const struct scenario *sc)
+{
+    if (sc->arch && strcmp(sc->arch, arch))
+        return;
+    jobs[job_count++] = (struct job){.arch = arch, .sc = sc};
+}
+
+static int remove_one(const char *path, const struct stat *s, int type, struct FTW *walk)
+{
+    (void)s, (void)type, (void)walk;
+    return remove(path);
+}
+
+// A run's directory: build/<variant>/run/<arch>-<its name>, empty at its start.
+static const char *job_dir(const struct config *c, const struct job *j)
+{
+    char *name = fmt("%s", j->sc->name);
+    for (char *p = name; *p; p++) {
+        if (!strchr("abcdefghijklmnopqrstuvwxyz0123456789", *p))
+            *p = '-';
+    }
+    const char *dir = fmt("%s/%s/run/%s-%s", c->build_dir, c->variant, j->arch, name);
+    (void)nftw(dir, remove_one, 16, FTW_DEPTH | FTW_PHYS);
+    make_dirs(fmt("%s/output", dir));
+    return dir;
+}
+
+// The process of one run: its output goes to a file, printed when it ends.
+static void work(struct config *c, struct job *j, unsigned slot)
+{
+    int out = open(fmt("%s/output", j->dir), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (out < 0 || dup2(out, 1) < 0 || dup2(out, 2) < 0)
+        die("%s: cannot write", j->dir);
+    close(out);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    port_base = (uint16_t)(PORTS_FIRST + slot * PORTS_EACH);
+    c->run_dir = j->dir;
+    int failed = scenario_run(c, j->arch, j->sc);
+    // The disks are large, and a run that passed has no more use for them.
+    if (!failed) {
+        (void)remove(fmt("%s/%s-esp.img", j->dir, j->arch));
+        (void)remove(fmt("%s/%s-scratch.img", j->dir, j->arch));
+    }
+    fflush(stdout);
+    _exit(failed ? 1 : 0);
+}
+
+static int by_time(const void *a, const void *b)
+{
+    const struct job *x = a, *y = b;
+    return (x->took < y->took) - (x->took > y->took);
+}
+
+// As many at once as VX_JOBS says; by default half the processors. A run mostly
+// waits on the guest's timers, so more than a processor for each guest core.
+static int run_jobs(struct config *c)
+{
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    unsigned long at_once = cores < 2 ? 1 : (unsigned long)cores / 2;
+    const char *asked = getenv("VX_JOBS");
+    if (asked && *asked)
+        at_once = strtoul(asked, nullptr, 10);
+    enum { SLOTS = 64 };
+    at_once = at_once < 1 ? 1 : at_once > SLOTS ? SLOTS : at_once;
+    struct job *in[SLOTS] = {};
+    struct timespec began;
+    clock_gettime(CLOCK_MONOTONIC, &began);
+    size_t next = 0, done = 0;
+    int status = 0;
+    while (done < job_count) {
+        for (unsigned k = 0; k < at_once && next < job_count; k++) {
+            if (in[k])
+                continue;
+            struct job *j = in[k] = &jobs[next++];
+            j->dir = job_dir(c, j);
+            clock_gettime(CLOCK_MONOTONIC, &j->began);
+            j->pid = fork_worker();
+            if (!j->pid)
+                work(c, j, k);
+        }
+        int ended = 0, pid = wait_any(&ended);
+        if (pid < 0)
+            die("a run was lost");
+        for (unsigned k = 0; k < at_once; k++) {
+            struct job *j = in[k];
+            if (!j || j->pid != pid)
+                continue;
+            j->took = seconds_since(&j->began);
+            j->failed = !WIFEXITED(ended) || WEXITSTATUS(ended);
+            size_t size = 0;
+            const char *said = read_file(fmt("%s/output", j->dir), &size);
+            if (said)
+                fwrite(said, 1, size, stdout);
+            if (j->failed) {
+                status = 1;
+                printf("vx: %s %s: its files are in %s\n", j->arch, j->sc->name, j->dir);
+            }
+            fflush(stdout);
+            in[k] = nullptr;
+            done++;
+        }
+    }
+    if (job_count > 1) {
+        qsort(jobs, job_count, sizeof *jobs, by_time);
+        double sum = 0;
+        for (size_t i = 0; i < job_count; i++)
+            sum += jobs[i].took;
+        printf("vx: %zu runs in %.1f s, %lu at once; their times sum to %.1f s; the longest:\n",
+               job_count, seconds_since(&began), at_once, sum);
+        for (size_t i = 0; i < job_count && i < 10; i++)
+            printf("vx:   %7.1f s  %s %s\n", jobs[i].took, jobs[i].arch, jobs[i].sc->name);
+    }
+    return status;
 }
 
 int boot_faults(struct config *c, const char *arch)
@@ -1855,27 +2016,26 @@ int boot_faults(struct config *c, const char *arch)
         size_t n;
     } lists[] = {{scenarios, sizeof scenarios / sizeof *scenarios},
                  {launcher_scenarios, sizeof launcher_scenarios / sizeof *launcher_scenarios}};
-    int status = 0;
     for (unsigned k = 0; k < 2; k++) {
         for (size_t i = 0; i < lists[k].n; i++) {
-            const struct scenario *sc = &lists[k].v[i];
-            if (sc->faults && (!sc->arch || !strcmp(sc->arch, arch)))
-                status |= scenario_run(c, arch, sc);
+            if (lists[k].v[i].faults)
+                queue(arch, &lists[k].v[i]);
         }
     }
-    return status;
+    return run_jobs(c);
 }
 
-int boot(struct config *c, const char *arch)
+// The first boot of an architecture, alone: it prints what it timed. Then its
+// launcher scenarios are queued.
+static int first_boot(struct config *c, const char *arch)
 {
     if (c->slots) {
-        int status = 0;
-        for (size_t i = 0; i < sizeof scenarios / sizeof *scenarios; i++) {
-            if (!scenarios[i].arch || !strcmp(scenarios[i].arch, arch))
-                status |= scenario_run(c, arch, &scenarios[i]);
-        }
-        return status;
+        for (size_t i = 0; i < sizeof scenarios / sizeof *scenarios; i++)
+            queue(arch, &scenarios[i]);
+        return 0;
     }
+    struct timespec began;
+    clock_gettime(CLOCK_MONOTONIC, &began);
     const char *why;
     size_t n;
     const char *log = run(c, arch, nullptr, &why, &n);
@@ -1897,18 +2057,16 @@ int boot(struct config *c, const char *arch)
         printf("%s vx-bench: size.kernel %llu bytes\n", arch,
                (unsigned long long)kernel_size(c, arch));
         report_budgets(arch, log);
-        printf("vx: %s boot passed\n", arch);
-        int status = 0;
+        printf("vx: %s boot passed (%.1f s)\n", arch, seconds_since(&began));
         for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++) {
             const char *only = getenv("VX_SCENARIO");
             if (only && !strstr(launcher_scenarios[i].name, only))
                 continue;
             if (launcher_scenarios[i].debug_only && !strcmp(c->variant, "release"))
                 continue;
-            if (!launcher_scenarios[i].arch || !strcmp(launcher_scenarios[i].arch, arch))
-                status |= scenario_run(c, arch, &launcher_scenarios[i]);
+            queue(arch, &launcher_scenarios[i]);
         }
-        return status;
+        return 0;
     }
     // A run that ended some other way says why itself.
     if (strcmp(why, "QEMU exited") == 0)
@@ -1916,4 +2074,14 @@ int boot(struct config *c, const char *arch)
     fprintf(stderr, "vx: %s boot failed: %s\n", arch, why);
     print_tail(log, n);
     return 1;
+}
+
+int boot(struct config *c)
+{
+    int status = 0;
+    if (c->arches & ARCH_ARM64)
+        status |= first_boot(c, "arm64");
+    if (c->arches & ARCH_AMD64)
+        status |= first_boot(c, "amd64");
+    return status | run_jobs(c);
 }
