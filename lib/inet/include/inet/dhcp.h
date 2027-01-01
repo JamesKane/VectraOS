@@ -56,5 +56,8 @@ void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops,
 void dhcp_input(struct dhcp *d, const struct inet_udp *udp, uint64_t now);
 void dhcp_tick(struct dhcp *d, uint64_t now);
 uint64_t dhcp_deadline(const struct dhcp *d);
+// For an address set by hand: forgets the lease and says nothing more. The
+// interface is the caller's to configure.
+void dhcp_stop(struct dhcp *d);
 // The link came back: ask to keep the lease there was.
 void dhcp_link_up(struct dhcp *d, uint64_t now);

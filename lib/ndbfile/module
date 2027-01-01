@@ -1,0 +1,8 @@
+# The network database (services §3.2; system §15): ndb(6) entries, and what cs
+# asks of them. No I/O.
+name ndbfile
+kind lib
+targets user
+src ndb.c
+deps rt textrec inet sha256
+test test_ndb.c

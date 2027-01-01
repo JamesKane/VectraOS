@@ -138,10 +138,16 @@ static uint64_t now(void)
 static int dial(const char *address)
 {
     const char *colon = strrchr(address, ':');
-    // A bare IPv6 address has more than one: it takes the default port.
-    if (colon && strchr(address, ':') != colon)
+    // A bare IPv6 address has more than one: it takes the default port. One with
+    // a port is written [address]:port.
+    const char *close_at = address[0] == '[' ? strchr(address, ']') : nullptr;
+    if (close_at)
+        colon = close_at[1] == ':' ? close_at + 1 : nullptr;
+    else if (colon && strchr(address, ':') != colon)
         colon = nullptr;
-    char *host = colon ? fmt("%.*s", (int)(colon - address), address) : fmt("%s", address);
+    char *host = close_at ? fmt("%.*s", (int)(close_at - address - 1), address + 1)
+                 : colon  ? fmt("%.*s", (int)(colon - address), address)
+                          : fmt("%s", address);
     char *port = colon ? fmt("%s", colon + 1) : fmt("%u", GW_PORT);
     struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *found;
     int error = getaddrinfo(host, port, &hints, &found);

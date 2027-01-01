@@ -5,5 +5,5 @@ name gatepolicy
 kind lib
 targets user
 src policy.c
-deps rt sha256 crypto noise gatewire gateconn
+deps rt sha256 crypto noise gatewire gateconn inet
 test test_gatepolicy.c

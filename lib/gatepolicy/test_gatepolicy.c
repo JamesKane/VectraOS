@@ -3,7 +3,7 @@
 #include <string.h>
 #include <gatepolicy/gatepolicy.h>
 
-static void fill(struct gp_peer *p, unsigned at, bool confirmed, uint8_t roles, uint32_t source,
+static void fill(struct gp_peer *p, unsigned at, bool confirmed, uint8_t roles, uint64_t source,
                  uint64_t order)
 {
     p[at] = (struct gp_peer){true, confirmed, roles, source, order};
@@ -47,8 +47,13 @@ static void test_confirmed(void)
 
 static void test_source(void)
 {
-    uint32_t a = 0;
-    CHECK(gp_source("10.0.2.2!5001\n", 14, &a) && a == 0x0a000202);
+    uint64_t a = 0;
+    CHECK(gp_source("10.0.2.2!5001\n", 14, &a) && a == UINT64_C(0xffff0a000202));
+    // IPv6: a /64 is one source.
+    uint64_t b = 0, c = 0;
+    CHECK(gp_source("fe80::1!5001", 12, &a) && gp_source("fe80::ffff:2!7", 14, &b) && a == b);
+    CHECK(gp_source("2001:db8:0:1::1!7", 17, &c) && c != a && c == UINT64_C(0x20010db800000001));
+    CHECK(!gp_source("fe80::1::2!7", 12, &a) && !gp_source("fe80::1", 7, &a));
     CHECK(!gp_source("10.0.2!1", 8, &a));
     CHECK(!gp_source("10.0.2.256!1", 12, &a));
     CHECK(!gp_source("10.0.2.2", 8, &a));

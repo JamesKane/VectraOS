@@ -607,7 +607,7 @@ static void met(struct rpc *r, int32_t result, const struct node_batch_reply *re
     (void)r;
     struct link *net = &links[LINK_NET];
     size_t n = 0;
-    uint32_t source = 0;
+    uint64_t source = 0;
     const uint8_t *remote = result ? nullptr : read_result(reply, 2, &n);
     fid_clunk(net, listener.fid_remote);
     listener.fid_remote = 0;

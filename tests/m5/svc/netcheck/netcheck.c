@@ -88,16 +88,21 @@ struct conv {
     unsigned n;
 };
 
-static struct ns_file *open_in(struct ns *ns, unsigned n, const char *name)
+static struct ns_file *open_of(struct ns *ns, const char *proto, unsigned n, const char *name)
 {
     char path[64];
-    size_t length = vx_snprintf(path, sizeof path, "/net/tcp/%u/%s", n, name);
+    size_t length = vx_snprintf(path, sizeof path, "/net/%s/%u/%s", proto, n, name);
     path[length] = '\0';
     struct ns_file *f = nullptr;
     int32_t e = ns_open(ns, path, &f);
     if (e)
         vx_print("netcheck: open %s: %d", path, e);
     return e ? nullptr : f;
+}
+
+static struct ns_file *open_in(struct ns *ns, unsigned n, const char *name)
+{
+    return open_of(ns, "tcp", n, name);
 }
 
 // Opens path and reads the number it gives: a new conversation.
@@ -111,8 +116,9 @@ static bool made(struct ns *ns, const char *path, struct conv *c)
         return false;
     for (unsigned i = 0; i < got && text[i] >= '0' && text[i] <= '9'; i++)
         c->n = c->n * 10 + (unsigned)(text[i] - '0');
-    c->ctl = open_in(ns, c->n, "ctl");
-    c->data = open_in(ns, c->n, "data");
+    const char *proto = contains(path, "/udp/") ? "udp" : "tcp";
+    c->ctl = open_of(ns, proto, c->n, "ctl");
+    c->data = open_of(ns, proto, c->n, "data");
     return c->ctl && c->data;
 }
 
@@ -333,7 +339,8 @@ static void isolation(struct ns *ns)
     struct ns *other = ns_new(&(struct ns_config){.self = vx_self()});
     struct handle service = {};
     for (uint32_t i = 0; i < members && i < 16; i++) {
-        if (!strcmp(member[i].path, "/net"))
+        // The first member is net: ndb mounts after it.
+        if (!strcmp(member[i].path, "/net") && !service.value)
             EXPECT(vx_duplicate(member[i].service, VX_R_GRANT | VX_R_INSPECT | VX_R_BADGE_CALL,
                                 &service) == VX_OK);
     }
@@ -444,6 +451,287 @@ static void restart(struct ns *ns)
     verdict("restart");
 }
 
+// ---- IPv6, UDP, loopback and the names ----
+
+// The host's ports (vx boot's netpeer): TCP over IPv6, and UDP.
+static unsigned host_tcp6, host_udp;
+
+static bool ports(struct ns *ns)
+{
+    char text[64];
+    if (!text_of(ns, "/etc/test/netports", text, sizeof text))
+        return false;
+    const char *p = text;
+    unsigned *out[] = {&host_tcp6, &host_udp};
+    for (unsigned i = 0; i < 2; i++) {
+        while (*p == ' ')
+            p++;
+        for (*out[i] = 0; *p >= '0' && *p <= '9'; p++)
+            *out[i] = *out[i] * 10 + (unsigned)(*p - '0');
+    }
+    return host_tcp6 && host_udp;
+}
+
+static int32_t commandf(struct conv *c, const char *verb, const char *address, unsigned port)
+{
+    char line[96];
+    size_t n = vx_snprintf(line, sizeof line, "%s %s!%u", verb, address, port);
+    line[n] = '\0';
+    return command(c, line);
+}
+
+// The card's settings (node file `net`), SLAAC from the user network's router,
+// and TCP over IPv6 out to the host.
+static void six(struct ns *ns)
+{
+    EXPECT(wait_text(ns, "/net/ipifc/0/status", "addr6=fe80::"));
+    EXPECT(wait_text(ns, "/net/ipifc/0/status", "addr6=fec0::"));
+    EXPECT(wait_text(ns, "/net/ipifc/0/status", "gateway6=fe80::2"));
+    EXPECT(wait_text(ns, "/net/ipifc/0/status", "addr6=fd00:7665::15/64"));
+    verdict("settings");
+    // Settings and tables are for those granted the words; we are not.
+    EXPECT(ns_write_file(ns, "/net/ipifc/0/ctl", "dhcp", 4) == NODE_ERROR_DENIED);
+    char text[256];
+    EXPECT(text_of(ns, "/net/ndp", text, sizeof text) && !text[0]);
+    EXPECT(text_of(ns, "/net/ipifc/0/local", text, sizeof text) && contains(text, "::1\n"));
+
+    struct conv c;
+    EXPECT(made(ns, "/net/tcp/clone", &c));
+    if (!c.ctl)
+        return;
+    EXPECT(commandf(&c, "connect", "fec0::2", host_tcp6) == 0);
+    EXPECT(field(ns, &c, "status", "Established"));
+    EXPECT(field(ns, &c, "local", "fec0::"));
+    EXPECT(field(ns, &c, "remote", "fec0::2!"));
+    static uint8_t out[4096];
+    uint64_t sent = 0, received = 0;
+    for (unsigned k = 0; k < 48 && !failures; k++) {
+        for (uint32_t i = 0; i < sizeof out; i++)
+            out[i] = pattern(sent + i);
+        EXPECT(write_all(&c, out, sizeof out));
+        sent += sizeof out;
+        EXPECT(read_pattern(&c, &received, sent));
+    }
+    drop(&c);
+    verdict("tcp6");
+}
+
+// One datagram each way.
+static bool ping(struct conv *c, const char *word)
+{
+    uint32_t n = 0, size = (uint32_t)strlen(word);
+    char back[64] = {};
+    return !ns_write(c->data, 0, word, size, NODE_IO_FLAGS_WAIT, &n) && n == size &&
+           !ns_read(c->data, 0, back, sizeof back, NODE_IO_FLAGS_WAIT, &n) && n == size &&
+           !memcmp(back, word, size);
+}
+
+static void datagrams(struct ns *ns)
+{
+    static const char *const host[] = {"10.0.2.2", "fec0::2"};
+    for (unsigned i = 0; i < 2; i++) {
+        struct conv c;
+        EXPECT(made(ns, "/net/udp/clone", &c));
+        if (!c.ctl)
+            return;
+        EXPECT(commandf(&c, "connect", host[i], host_udp) == 0);
+        EXPECT(ping(&c, "one") && ping(&c, "a second datagram"));
+        // Longer than one frame carries: refused, not cut.
+        static uint8_t big[2000];
+        uint32_t n = 0;
+        EXPECT(ns_write(c.data, 0, big, sizeof big, 0, &n) == NODE_ERROR_INVALID);
+        EXPECT(command(&c, "close") == NODE_ERROR_UNSUPPORTED);
+        drop(&c);
+    }
+    verdict("udp");
+}
+
+// A UDP server and a client of it in one program, over ::1; and TCP to our own
+// link-local address.
+static void loopback(struct ns *ns)
+{
+    struct conv l, c, called;
+    EXPECT(made(ns, "/net/udp/clone", &l));
+    EXPECT(made(ns, "/net/udp/clone", &c));
+    if (!l.ctl || !c.ctl)
+        return;
+    EXPECT(command(&l, "announce *!9") == 0);
+    EXPECT(command(&c, "connect ::1!9") == 0);
+    uint32_t n = 0;
+    EXPECT(!ns_write(c.data, 0, "hello", 5, 0, &n) && n == 5);
+    char path[64], text[32] = {};
+    size_t length = vx_snprintf(path, sizeof path, "/net/udp/%u/listen", l.n);
+    path[length] = '\0';
+    EXPECT(made(ns, path, &called));
+    if (called.data) {
+        EXPECT(!ns_read(called.data, 0, text, sizeof text, NODE_IO_FLAGS_WAIT, &n) && n == 5);
+        EXPECT(!ns_write(called.data, 0, "back", 4, 0, &n));
+        EXPECT(!ns_read(c.data, 0, text, sizeof text, NODE_IO_FLAGS_WAIT, &n) && n == 4);
+        drop(&called);
+    }
+    drop(&c);
+    drop(&l);
+
+    static char status[512];
+    EXPECT(text_of(ns, "/net/ipifc/0/status", status, sizeof status));
+    char own[64] = {};
+    for (const char *p = status; *p; p++) {
+        if (!memcmp(p, "addr6=fe80::", 12)) {
+            size_t i = 0;
+            for (p += 6; *p && *p != '/' && i < sizeof own - 1; p++)
+                own[i++] = *p;
+            break;
+        }
+    }
+    EXPECT(made(ns, "/net/tcp/clone", &l));
+    EXPECT(made(ns, "/net/tcp/clone", &c));
+    if (!l.ctl || !c.ctl)
+        return;
+    EXPECT(command(&l, "announce *!9") == 0);
+    EXPECT(commandf(&c, "connect", own, 9) == 0);
+    length = vx_snprintf(path, sizeof path, "/net/tcp/%u/listen", l.n);
+    path[length] = '\0';
+    EXPECT(made(ns, path, &called));
+    if (called.data) {
+        EXPECT(field(ns, &called, "remote", own));
+        EXPECT(write_all(&c, (const uint8_t *)"six", 3));
+        EXPECT(!ns_read(called.data, 0, text, sizeof text, NODE_IO_FLAGS_WAIT, &n) && n == 3);
+        drop(&called);
+    }
+    drop(&c);
+    drop(&l);
+    verdict("loopback");
+}
+
+// ---- a DNS server for ndb to ask, on this machine ----
+
+// The reply to a query, with the question echoed: A 192.0.2.7 and AAAA
+// 2001:db8::7 for any name but no.test (no such name). Over UDP, big.test is
+// truncated.
+static size_t dns_answer(const uint8_t *q, size_t n, uint8_t *r, bool udp)
+{
+    size_t end = 12;
+    while (end < n && q[end])
+        end += 1u + q[end];
+    if (end + 5 > n)
+        return 0;
+    end += 5;
+    memcpy(r, q, end);
+    uint16_t type = (uint16_t)(q[end - 4] << 8 | q[end - 3]);
+    bool none = !memcmp(q + 12, "\002no\004test", 8), big = !memcmp(q + 12, "\003big\004test", 9);
+    r[2] = (uint8_t)(0x81 | (udp && big ? 2 : 0));
+    r[3] = (uint8_t)(0x80 | (none ? 3 : 0));
+    r[6] = r[7] = r[8] = r[9] = r[10] = r[11] = 0;
+    if (none || (udp && big) || (type != 1 && type != 28))
+        return end;
+    r[7] = 1;
+    static const uint8_t four[4] = {192, 0, 2, 7};
+    static const uint8_t sixteen[16] = {0x20, 0x01, 0x0d, 0xb8, [15] = 7};
+    uint8_t *a = r + end;
+    const uint8_t fixed[] = {
+        0xc0, 12, 0, (uint8_t)type, 0, 1, 0, 0, 0, 60, 0, (uint8_t)(type == 1 ? 4 : 16)};
+    memcpy(a, fixed, sizeof fixed);
+    memcpy(a + sizeof fixed, type == 1 ? four : sixteen, type == 1 ? 4 : 16);
+    return end + sizeof fixed + (type == 1 ? 4 : 16);
+}
+
+static struct conv server_udp, server_tcp;
+
+// Takes one call on the announced conversation and answers the query in it.
+static void serve_one(struct ns *ns, bool udp)
+{
+    struct conv *l = udp ? &server_udp : &server_tcp, called;
+    char path[64];
+    size_t length = vx_snprintf(path, sizeof path, "/net/%s/%u/listen", udp ? "udp" : "tcp", l->n);
+    path[length] = '\0';
+    EXPECT(made(ns, path, &called));
+    if (!called.data)
+        return;
+    static uint8_t q[600], r[700];
+    uint32_t n = 0, w = 0;
+    EXPECT(!ns_read(called.data, 0, q, sizeof q, NODE_IO_FLAGS_WAIT, &n) && n > 14);
+    size_t skip = udp ? 0 : 2;
+    size_t size = n > skip ? dns_answer(q + skip, n - skip, r + skip, udp) : 0;
+    EXPECT(size);
+    if (!udp) {
+        r[0] = (uint8_t)(size >> 8);
+        r[1] = (uint8_t)size;
+    }
+    EXPECT(!ns_write(called.data, 0, r, (uint32_t)(size + skip), NODE_IO_FLAGS_WAIT, &w));
+    drop(&called);
+}
+
+// One request of cs or dns, answering the queries it makes of us, and its answer.
+static int32_t ask(struct ns *ns, const char *file, const char *request, unsigned queries,
+                   bool then_tcp, char *out, size_t size)
+{
+    struct ns_file *f;
+    out[0] = '\0';
+    int32_t e = ns_open(ns, file, &f);
+    if (e)
+        return e;
+    uint32_t n = 0;
+    e = ns_write(f, 0, request, (uint32_t)strlen(request), 0, &n);
+    for (unsigned i = 0; !e && i < queries; i++)
+        serve_one(ns, true);
+    if (!e && then_tcp)
+        serve_one(ns, false);
+    if (!e) {
+        e = ns_read(f, 0, out, (uint32_t)size - 1, NODE_IO_FLAGS_WAIT, &n);
+        out[e ? 0 : n] = '\0';
+    }
+    ns_close(f);
+    return e;
+}
+
+static bool is(const char *got, const char *want)
+{
+    if (!strcmp(got, want))
+        return true;
+    vx_print("netcheck: got '%s', not '%s'", got, want);
+    return false;
+}
+
+static void names(struct ns *ns)
+{
+    EXPECT(made(ns, "/net/udp/clone", &server_udp));
+    EXPECT(made(ns, "/net/tcp/clone", &server_tcp));
+    if (!server_udp.ctl || !server_tcp.ctl)
+        return;
+    EXPECT(command(&server_udp, "announce 127.0.0.1!53") == 0);
+    EXPECT(command(&server_tcp, "announce 127.0.0.1!53") == 0);
+    static char out[512];
+    // The database alone.
+    EXPECT(!ask(ns, "/net/cs", "net!localhost!http", 0, false, out, sizeof out));
+    EXPECT(is(out, "tcp/clone ::1!80\ntcp/clone 127.0.0.1!80\n"));
+    EXPECT(!ask(ns, "/net/cs", "tcp!10.0.2.2!echo", 0, false, out, sizeof out));
+    EXPECT(is(out, "tcp/clone 10.0.2.2!7\n"));
+    EXPECT(!ask(ns, "/net/cs", "udp!*!domain", 0, false, out, sizeof out));
+    EXPECT(is(out, "udp/clone *!53\n"));
+    EXPECT(ask(ns, "/net/cs", "tcp!localhost!nosuch", 0, false, out, sizeof out) ==
+           NODE_ERROR_NOT_FOUND);
+    EXPECT(ask(ns, "/net/cs", "tcp!localhost", 0, false, out, sizeof out) == NODE_ERROR_INVALID);
+    verdict("cs");
+    // Asking a server: the database's for our network (the scenario's), which is
+    // us. IPv6 first, there being a way out.
+    EXPECT(!ask(ns, "/net/cs", "net!host.test!http", 2, false, out, sizeof out));
+    EXPECT(is(out, "tcp/clone 2001:db8::7!80\ntcp/clone 192.0.2.7!80\n"));
+    EXPECT(!ask(ns, "/net/dns", "Host.Test ip", 0, false, out, sizeof out)); // cached
+    EXPECT(is(out, "host.test ip 192.0.2.7\n"));
+    EXPECT(!ask(ns, "/net/dns", "other.test ipv6", 1, false, out, sizeof out));
+    EXPECT(is(out, "other.test ipv6 2001:db8::7\n"));
+    EXPECT(ask(ns, "/net/dns", "no.test ip", 1, false, out, sizeof out) == NODE_ERROR_NOT_FOUND);
+    // Truncated: again over TCP.
+    EXPECT(!ask(ns, "/net/dns", "big.test ip", 1, true, out, sizeof out));
+    EXPECT(is(out, "big.test ip 192.0.2.7\n"));
+    // refresh forgets the cache: it is asked again.
+    EXPECT(!ask(ns, "/net/cs", "refresh", 0, false, out, sizeof out));
+    EXPECT(!ask(ns, "/net/dns", "host.test ip", 1, false, out, sizeof out));
+    drop(&server_udp);
+    drop(&server_tcp);
+    verdict("dns");
+}
+
 int vx_main(void)
 {
     struct ns *ns = ns_from_startup();
@@ -457,6 +745,11 @@ int vx_main(void)
         hangup(ns);
         isolation(ns);
         listen(ns);
+        EXPECT(ports(ns));
+        six(ns);
+        datagrams(ns);
+        loopback(ns);
+        names(ns);
         card(ns);
         restart(ns);
     }

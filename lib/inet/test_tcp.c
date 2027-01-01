@@ -9,6 +9,9 @@
 #define A UINT32_C(0x0a000001)
 #define B UINT32_C(0x0a000002)
 #define S UINT64_C(1000000000)
+// The two ends' addresses, of whichever family the run is.
+static struct inet_addr addr_a, addr_b;
+static bool six;
 #define MS UINT64_C(1000000)
 #define QUEUE 2048
 #define CAP (64 * 1024)
@@ -49,21 +52,20 @@ static void on_send(void *ctx, const uint8_t *frame, size_t length)
     memcpy(e->queue[e->sent++].bytes, frame, length);
 }
 
-static void on_deliver(void *ctx, uint8_t protocol, uint32_t source, uint32_t destination,
-                       const uint8_t *payload, size_t length)
+static void on_deliver(void *ctx, uint8_t protocol, const struct inet_addr *source,
+                       const struct inet_addr *destination, const uint8_t *payload, size_t length)
 {
     struct end *e = ctx;
     if (protocol == INET_PROTO_TCP && !e->deaf)
         tcp_input(&e->tcp, source, destination, payload, length, now);
 }
 
-static void on_failed(void *ctx, uint8_t protocol, uint32_t destination, enum inet_unreachable why,
-                      uint16_t mtu, const uint8_t *head, size_t length)
+static void on_failed(void *ctx, uint8_t protocol, const struct inet_addr *destination,
+                      enum inet_unreachable why, uint16_t mtu, const uint8_t *head, size_t length)
 {
-    (void)mtu;
     struct end *e = ctx;
     if (protocol == INET_PROTO_TCP)
-        tcp_unreachable(&e->tcp, destination, why, head, length);
+        tcp_unreachable(&e->tcp, destination, why, mtu, head, length);
 }
 
 static struct tcp_conn *on_accept(void *ctx, struct tcp_conn *listener)
@@ -84,6 +86,8 @@ static void on_event(void *ctx, struct tcp_conn *c)
     ((struct end *)ctx)->events++;
 }
 
+static void drain(void);
+
 static void start(void)
 {
     static const uint8_t mac_a[6] = {2, 0, 0, 0, 0, 0xa}, mac_b[6] = {2, 0, 0, 0, 0, 0xb};
@@ -103,6 +107,21 @@ static void start(void)
     }
     now = S;
     loss = repeat = reorder = 0;
+    addr_a = inet_v4(A), addr_b = inet_v4(B);
+    if (six) {
+        // Each end's link-local address, checked (RFC 4862) before it is used.
+        for (int i = 0; i < 2; i++)
+            inet6_up(&ends[i]->stack, now);
+        for (int k = 0; k < 8; k++) {
+            drain();
+            now += INET_RETRY_NS;
+            for (int i = 0; i < 2; i++)
+                inet_tick(&ends[i]->stack, now);
+        }
+        drain();
+        addr_a = a.stack.six.address[0].address;
+        addr_b = b.stack.six.address[0].address;
+    }
 }
 
 // Carries one frame from `from`, as the link sees fit.
@@ -156,9 +175,9 @@ static uint8_t client_tx[CAP], client_rx[CAP];
 static void open_pair(void)
 {
     tcp_conn_init(&listener, nullptr, 0, nullptr, 0);
-    CHECK(tcp_listen(&b.tcp, &listener, 17019));
+    CHECK(tcp_listen(&b.tcp, &listener, nullptr, 17019));
     tcp_conn_init(&client, client_tx, CAP, client_rx, CAP);
-    CHECK(tcp_connect(&a.tcp, &client, 50000, B, 17019, now));
+    CHECK(tcp_connect(&a.tcp, &client, 50000, &addr_b, 17019, now));
     for (int i = 0; i < 40 && (client.state != TCP_ESTABLISHED || !b.calls ||
                                b.accepted[0].state != TCP_ESTABLISHED);
          i++) {
@@ -218,7 +237,7 @@ static void test_clean(void)
 {
     start();
     open_pair();
-    CHECK(client.mss == TCP_MSS && b.accepted[0].mss == TCP_MSS);
+    CHECK(client.mss == (six ? TCP_MSS - 20 : TCP_MSS) && b.accepted[0].mss == client.mss);
     transfer(1 << 20);
 }
 
@@ -240,8 +259,8 @@ static void test_refused(void)
 {
     start();
     tcp_conn_init(&client, client_tx, CAP, client_rx, CAP);
-    CHECK(tcp_connect(&a.tcp, &client, 50000, B, 9, now));
-    CHECK(!tcp_connect(&a.tcp, &listener, 50000, B, 9, now)); // taken
+    CHECK(tcp_connect(&a.tcp, &client, 50000, &addr_b, 9, now));
+    CHECK(!tcp_connect(&a.tcp, &listener, 50000, &addr_b, 9, now)); // taken
     drain();
     CHECK(client.state == TCP_CLOSED && client.error == TCP_REFUSED);
 }
@@ -250,10 +269,10 @@ static void test_no_one(void)
 {
     start();
     tcp_conn_init(&client, client_tx, CAP, client_rx, CAP);
-    CHECK(tcp_connect(&a.tcp, &client, 50000, B, 9, now));
+    CHECK(tcp_connect(&a.tcp, &client, 50000, &addr_b, 9, now));
     drain();
     CHECK(client.state == TCP_CLOSED); // refused; now one whose peer is silent
-    CHECK(tcp_connect(&a.tcp, &client, 50001, B, 9, now));
+    CHECK(tcp_connect(&a.tcp, &client, 50001, &addr_b, 9, now));
     for (int i = 0; i < 100 && client.state != TCP_CLOSED; i++) {
         b.deaf = true;
         drain();
@@ -303,19 +322,19 @@ static void test_forged(void)
         s[13] = kind == 0 ? 0x04 : kind == 1 ? 0x02 : 0x10; // RST, SYN, a wild ACK
         if (kind == 2)
             s[8] = (uint8_t)((server->snd_una >> 24) + 64);
-        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, &addr_a, &addr_b, s, sizeof s);
         s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
         b.sent = 0;
-        tcp_input(&b.tcp, A, B, s, sizeof s, now);
+        tcp_input(&b.tcp, &addr_a, &addr_b, s, sizeof s, now);
         CHECK(server->state == TCP_ESTABLISHED && b.sent == 1); // a challenge
         b.sent = 0;
     }
     for (int i = 0; i < 100; i++) {
         uint8_t s[20] = {50000 >> 8, 50000 & 0xff, 17019 >> 8, 17019 & 0xff};
         s[12] = 5 << 4, s[13] = 0x02;
-        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, &addr_a, &addr_b, s, sizeof s);
         s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
-        tcp_input(&b.tcp, A, B, s, sizeof s, now);
+        tcp_input(&b.tcp, &addr_a, &addr_b, s, sizeof s, now);
     }
     CHECK(b.sent <= 10);
     b.sent = 0;
@@ -330,9 +349,9 @@ static void syn(uint16_t port)
 {
     uint8_t s[20] = {(uint8_t)(port >> 8), (uint8_t)port, 17019 >> 8, 17019 & 0xff};
     s[12] = 5 << 4, s[13] = 0x02;
-    uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+    uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, &addr_a, &addr_b, s, sizeof s);
     s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
-    tcp_input(&b.tcp, A, B, s, sizeof s, now);
+    tcp_input(&b.tcp, &addr_a, &addr_b, s, sizeof s, now);
     b.sent = 0;
 }
 
@@ -340,7 +359,7 @@ static void test_half_open(void)
 {
     start();
     tcp_conn_init(&listener, nullptr, 0, nullptr, 0);
-    CHECK(tcp_listen(&b.tcp, &listener, 17019));
+    CHECK(tcp_listen(&b.tcp, &listener, nullptr, 17019));
     CHECK(!tcp_oldest_half_open(&b.tcp, &listener));
     syn(40000);
     syn(40001);
@@ -363,7 +382,7 @@ static void test_challenge_apart(void)
     static struct tcp_conn second;
     static uint8_t tx[CAP], rx[CAP];
     tcp_conn_init(&second, tx, CAP, rx, CAP);
-    CHECK(tcp_connect(&a.tcp, &second, 50001, B, 17019, now));
+    CHECK(tcp_connect(&a.tcp, &second, 50001, &addr_b, 17019, now));
     drain();
     CHECK(second.state == TCP_ESTABLISHED && b.accepted[1].state == TCP_ESTABLISHED);
     b.sent = 0;
@@ -372,10 +391,10 @@ static void test_challenge_apart(void)
     for (int way = 0; way < 2; way++) {
         uint8_t s[20] = {50001 >> 8, 50001 & 0xff, 17019 >> 8, 17019 & 0xff};
         s[12] = 5 << 4, s[13] = 0x02;
-        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, sizeof s);
+        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, &addr_a, &addr_b, s, sizeof s);
         s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
         b.sent = 0;
-        tcp_input(&b.tcp, A, B, s, sizeof s, now);
+        tcp_input(&b.tcp, &addr_a, &addr_b, s, sizeof s, now);
         CHECK(b.sent == 1);
     }
 }
@@ -390,30 +409,34 @@ static void test_damage(void)
     a.sent = 0;
     for (int i = 0; i < 20000; i++) {
         uint8_t s[INET_PAYLOAD_MAX];
-        size_t n = f.length - 34;
-        memcpy(s, f.bytes + 34, n);
+        size_t from = six ? 14 + 40 : 14 + 20, n = f.length - from;
+        memcpy(s, f.bytes + from, n);
         for (int k = 0; k < 3; k++)
             s[draw((unsigned)n)] = (uint8_t)draw(256);
         n = 1 + draw((unsigned)n);
         s[16] = s[17] = 0;
-        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, A, B, s, n);
+        uint16_t sum = inet_transport_checksum(INET_PROTO_TCP, &addr_a, &addr_b, s, n);
         if (n >= 18)
             s[16] = (uint8_t)(sum >> 8), s[17] = (uint8_t)sum;
-        tcp_input(&b.tcp, A, B, s, n, now);
+        tcp_input(&b.tcp, &addr_a, &addr_b, s, n, now);
         b.sent = 0;
     }
 }
 
 int main(void)
 {
-    test_clean();
-    test_bad_link();
-    test_refused();
-    test_no_one();
-    test_shut_window();
-    test_forged();
-    test_half_open();
-    test_challenge_apart();
-    test_damage();
+    // The same over IPv4 and over IPv6.
+    for (int family = 0; family < 2; family++) {
+        six = family;
+        test_clean();
+        test_bad_link();
+        test_refused();
+        test_no_one();
+        test_shut_window();
+        test_forged();
+        test_half_open();
+        test_challenge_apart();
+        test_damage();
+    }
     return TEST_RESULT();
 }

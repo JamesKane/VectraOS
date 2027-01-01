@@ -18,6 +18,8 @@
 #include <slot/slot.h>
 #include "gatetest.h"
 #include "looptest.h"
+#include "netpeer.h"
+#include "v6peer.h"
 #include "remote.h"
 #include "vx.h"
 
@@ -135,7 +137,7 @@ struct scenario {
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
     bool one_sector;        // the run writes the older record copy and no more
-    const char *expect[8];  // more that the log must hold
+    const char *expect[16]; // more that the log must hold
     const char *arch;       // the one it is for, null for both
     const char *cpu;        // null for the usual processor
     // Time counted in instructions, which makes the longest masked section a
@@ -148,11 +150,13 @@ struct scenario {
     // A boot of the system's own userboot, with the manifests of services/ and
     // of tests/m3/scenarios/<this> or tests/m5/scenarios/<this>.
     const char *system;
-    enum fault fault; // made by the host, whose end ends the run (remote-loop §8)
-    bool fixed_nic;   // the card has no reset of its own (amd64)
-    bool node_files;  // the image has vectra\node (M05-1 §3.4)
-    bool fails;       // the system is to stop with an error: expect says which
-    bool resets;      // it is to reset the machine, which ends the run
+    enum fault fault;     // made by the host, whose end ends the run (remote-loop §8)
+    bool fixed_nic;       // the card has no reset of its own (amd64)
+    bool node_files;      // the image has vectra\node (M05-1 §3.4)
+    const char *settings; // the node file `net` (M05-1 §3.4); null: none
+    bool six;             // gate is reached over IPv6 too (tools/vx/v6peer.c)
+    bool fails;           // the system is to stop with an error: expect says which
+    bool resets;          // it is to reset the machine, which ends the run
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
@@ -333,10 +337,14 @@ static const struct scenario launcher_scenarios[] = {
      .slot = 'a',
      .system = "net",
      .network = true,
+     .settings = "# read at net's start\nstatic6 fd00:7665::15/64\n",
      .expect = {"vx-check: m5.net.dhcp pass", "vx-check: m5.net.connect pass",
                 "vx-check: m5.net.refused pass", "vx-check: m5.net.isolation pass",
                 "vx-check: m5.net.listen pass", "vx-check: m5.net.restart pass",
-                "vx-check: m5.net.hangup pass", "vx-check: m5.net.card pass"}},
+                "vx-check: m5.net.hangup pass", "vx-check: m5.net.card pass",
+                "vx-check: m5.net.settings pass", "vx-check: m5.net.tcp6 pass",
+                "vx-check: m5.net.udp pass", "vx-check: m5.net.loopback pass",
+                "vx-check: m5.net.cs pass", "vx-check: m5.net.dns pass"}},
     // A node file reaches the one service whose manifest names it, and a
     // per-client server reads its caller's grant words (M05-1 S6, S8, S9).
     {.name = "launcher: node files and grant words",
@@ -482,6 +490,7 @@ static const struct scenario launcher_scenarios[] = {
      .slot = 'a',
      .system = "gate",
      .gate = true,
+     .six = true,
      .expect = {"vx-check: m5.gate.no-grant pass", "vx-check: m5.gate.host-done pass",
                 "vx-check: m5.gate.restarts pass", "factotum: ready, with the node key",
                 "gate: refused"}},
@@ -569,6 +578,29 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
     }
     if (exists(fmt("%s/%s", c->tools.root, scenario_dir(c, scenario))))
         add_manifests(c, files, count, scenario_dir(c, scenario));
+}
+
+// The host's echo, for a network scenario's image to name its ports.
+static struct netpeer peer;
+
+// ndb's base database (services §3.2), a scenario's own or the image's; and the
+// ports of the host's echo, where there is one.
+static void add_data(struct config *c, struct bootimg_file *files, size_t *count,
+                     const char *scenario)
+{
+    const char *path = fmt("%s/%s/ndb", c->tools.root, scenario_dir(c, scenario));
+    if (!exists(path))
+        path = fmt("%s/services/ndb/common", c->tools.root);
+    if (*count + 2 > TESTS_MAX)
+        die("too many files for the boot image");
+    files[*count] = (struct bootimg_file){.name = "etc/ndb/common"};
+    files[*count].data = load(path, &files[*count].size);
+    ++*count;
+    if (peer.pid) {
+        char *text = fmt("%u %u\n", peer.tcp6, peer.udp);
+        files[(*count)++] =
+            (struct bootimg_file){"etc/test/netports", (const uint8_t *)text, strlen(text)};
+    }
 }
 
 // The drivers' records, which devmgr matches devices against.
@@ -690,6 +722,7 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
     }
     if (!(sc && sc->masked_limit_ns)) {
         add_system_manifests(c, programs, &count, system ? sc->system : "boot");
+        add_data(c, programs, &count, system ? sc->system : "boot");
         add_driver_records(c, programs, &count);
     }
     const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
@@ -885,6 +918,15 @@ static const char *make_image(struct config *c, const char *arch, const struct s
         set_node_files(files, count);
     if (sc && sc->gate)
         gate_files(c, arch, files, count);
+    if (sc && sc->settings) {
+        enum { COPY = 256 };
+        static uint8_t copy[COPY];
+        if (!slot_envelope_encode(1, sc->settings, strlen(sc->settings), copy, COPY))
+            die("the settings do not fit");
+        struct image_file *f = file_named(files, count, "vectra/node/net.0");
+        f->data = copy;
+        f->size = COPY;
+    }
 
     uint8_t *image = xalloc(IMAGE_SIZE);
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
@@ -1007,6 +1049,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     const char *firmware =
         find_first(arm ? "VX_EDK2_ARM64" : "VX_EDK2_AMD64", arm ? edk2_arm : edk2_amd);
 
+    if (sc && sc->network)
+        peer = netpeer_start();
     const char *image = make_image(c, arch, sc);
 
     // What an update scenario pushes: this system without the first one's mark.
@@ -1055,11 +1099,30 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-netdev");
     uint16_t forwarded = sc && sc->network ? free_port() : 0;
     uint16_t gated = sc && sc->gate ? free_port() : 0;
+    // With a host of our own on the wire, the card's network is a hub of it and
+    // the user network. That one is then kept to IPv4: it answers for whatever it
+    // cannot route, the link's unicast frames that the hub copies to it too.
+    static struct v6peer six;
+    if (sc && sc->six)
+        six = v6peer_start(17019);
     push(&a, forwarded ? fmt("user,id=net0,guestfwd=tcp:10.0.2.100:7-cmd:/bin/cat,"
                              "hostfwd=tcp:127.0.0.1:%u-:7",
                              forwarded)
-             : gated   ? fmt("user,id=net0,hostfwd=tcp:127.0.0.1:%u-:17019", gated)
+             : gated   ? fmt("user,id=%s,hostfwd=tcp:127.0.0.1:%u-:17019",
+                             six.pid ? "user0,ipv6=off" : "net0", gated)
                        : "user,id=net0");
+    if (six.pid) {
+        push(&a, "-netdev");
+        push(&a, fmt("dgram,id=wire0,local.type=inet,local.host=127.0.0.1,local.port=%u,"
+                     "remote.type=inet,remote.host=127.0.0.1,remote.port=%u",
+                     six.qemu, six.ours));
+        push(&a, "-netdev");
+        push(&a, "hubport,id=hub0,hubid=0,netdev=user0");
+        push(&a, "-netdev");
+        push(&a, "hubport,id=hub1,hubid=0,netdev=wire0");
+        push(&a, "-netdev");
+        push(&a, "hubport,id=net0,hubid=0");
+    }
     push(&a, "-device");
     push(&a, fmt("virtio-net-pci,netdev=net0,%sdisable-legacy=on,iommu_platform=on",
                  sc && sc->fixed_nic ? "" : "bus=rp1,"));
@@ -1223,7 +1286,11 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         if (gated && !sc->update && !sc->loop && !sc->fault && !exchanged &&
             strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
-            peer_failure = gate_peer(c, arch, gated);
+            peer_failure = six.pid ? gate_peer6(c, arch, six.port) : nullptr;
+            if (!peer_failure && six.pid)
+                printf("vx: %s: gate answered over IPv6\n", arch);
+            if (!peer_failure)
+                peer_failure = gate_peer(c, arch, gated);
             if (peer_failure) {
                 why = "the host's side failed";
                 break;
@@ -1261,6 +1328,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         if (WIFEXITED(ended) && !WEXITSTATUS(ended))
             peer_failure = nullptr;
     }
+    netpeer_stop(&peer);
+    v6peer_stop(&six);
     write_file(fmt("%s/%s/%s-serial.log", c->build_dir, c->variant, arch), log, n);
     *why_out = why;
     *size = n;
@@ -1455,7 +1524,7 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         else
             printf("vx: %s %s: at most %llu ns masked\n", arch, sc->name, took);
     }
-    for (size_t i = 0; !failure && i < 8 && sc->expect[i]; i++) {
+    for (size_t i = 0; !failure && i < 16 && sc->expect[i]; i++) {
         if (!strstr(log, sc->expect[i]))
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);
     }

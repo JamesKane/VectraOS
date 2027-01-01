@@ -26,19 +26,20 @@ enum gp_status : uint32_t {
 struct gp_peer {
     bool used, confirmed;
     uint8_t roles;   // once confirmed
-    uint32_t source; // an IPv4 address
+    uint64_t source; // what gp_source gave
     uint64_t order;  // of accepting: the smaller is the older
 };
 
 // A new call from `source`: the slot to close first, or -1. A source at its
 // bound loses its own oldest; when all are taken, the oldest of all goes.
-int gp_evict(const struct gp_peer *peer, unsigned count, uint32_t source);
+int gp_evict(const struct gp_peer *peer, unsigned count, uint64_t source);
 // A first record has opened: whether a key with these roles may keep the
 // connection. One of the confirmed is kept for an admin.
 bool gp_may_confirm(const struct gp_peer *peer, unsigned count, unsigned roles);
 
-// "a.b.c.d!port", as net's remote file gives it.
-bool gp_source(const char *text, size_t n, uint32_t *address);
+// "address!port", as net's remote file gives it. What counts as one source: an
+// IPv4 address, or an IPv6 /64 (M05-1 §6).
+bool gp_source(const char *text, size_t n, uint64_t *source);
 
 // ---- refusals (§4.1) ----
 

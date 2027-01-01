@@ -76,9 +76,10 @@ static void finish(struct tcp *t, struct tcp_conn *c, enum tcp_error error)
 }
 
 // Puts a segment on the wire.
-static void emit(struct tcp *t, uint32_t remote, uint16_t local_port, uint16_t remote_port,
-                 uint32_t seq, uint32_t ack, uint8_t flags, uint16_t window, const uint8_t *options,
-                 size_t options_length, const uint8_t *data, size_t length, uint64_t now)
+static void emit(struct tcp *t, const struct inet_addr *local, const struct inet_addr *remote,
+                 uint16_t local_port, uint16_t remote_port, uint32_t seq, uint32_t ack,
+                 uint8_t flags, uint16_t window, const uint8_t *options, size_t options_length,
+                 const uint8_t *data, size_t length, uint64_t now)
 {
     uint8_t s[INET_PAYLOAD_MAX];
     size_t header = HEADER + options_length;
@@ -94,10 +95,15 @@ static void emit(struct tcp *t, uint32_t remote, uint16_t local_port, uint16_t r
         memcpy(s + HEADER, options, options_length);
     if (length)
         memcpy(s + header, data, length);
-    put_be16(s + 16,
-             inet_transport_checksum(INET_PROTO_TCP, t->inet->address, remote, s, header + length));
+    put_be16(s + 16, inet_transport_checksum(INET_PROTO_TCP, local, remote, s, header + length));
     // What cannot be sent now is sent again when its timer says.
-    (void)inet_send(t->inet, INET_PROTO_TCP, remote, s, header + length, now);
+    (void)inet_send(t->inet, INET_PROTO_TCP, local, remote, s, header + length, now);
+}
+
+// The largest segment our end of this path takes.
+static uint16_t mss_for(const struct inet_addr *remote)
+{
+    return (uint16_t)(inet_addr_is_v4(remote) ? TCP_MSS : TCP_MSS - 20);
 }
 
 static uint32_t receive_window(const struct tcp_conn *c)
@@ -123,7 +129,7 @@ static void segment(struct tcp *t, struct tcp_conn *c, uint32_t seq, uint8_t fla
     uint32_t window = receive_window(c);
     if (flags & SYN) {
         options[0] = 2, options[1] = 4;
-        put_be16(options + 2, TCP_MSS);
+        put_be16(options + 2, mss_for(&c->remote));
         options[4] = 1; // then window scale, aligned
         options[5] = 3, options[6] = 3, options[7] = c->rcv_scale;
         // Scaling is offered in a SYN, and answered only to one who offered it.
@@ -138,17 +144,17 @@ static void segment(struct tcp *t, struct tcp_conn *c, uint32_t seq, uint8_t fla
         c->ack_at = INET_NEVER;
         c->unacked_segments = 0;
     }
-    emit(t, c->remote, c->local_port, c->remote_port, seq, flags & ACK ? c->rcv_nxt : 0, flags,
-         field, options, options_length, data, length, now);
+    emit(t, &c->local, &c->remote, c->local_port, c->remote_port, seq, flags & ACK ? c->rcv_nxt : 0,
+         flags, field, options, options_length, data, length, now);
 }
 
 static uint32_t initial_sequence(struct tcp *t, const struct tcp_conn *c, uint64_t now)
 {
-    uint8_t id[10], digest[32];
-    put_be32(id, c->remote);
-    put_be16(id + 4, c->local_port);
-    put_be16(id + 6, c->remote_port);
-    put_be16(id + 8, 0);
+    uint8_t id[36], digest[32];
+    memcpy(id, c->local.b, 16);
+    memcpy(id + 16, c->remote.b, 16);
+    put_be16(id + 32, c->local_port);
+    put_be16(id + 34, c->remote_port);
     struct sha256 hash;
     sha256_init(&hash);
     sha256_update(&hash, t->secret, sizeof t->secret);
@@ -171,38 +177,47 @@ static void start_sending(struct tcp *t, struct tcp_conn *c, uint64_t now)
     t->conns = c;
 }
 
-static struct tcp_conn *find(struct tcp *t, uint16_t local_port, uint32_t remote,
-                             uint16_t remote_port)
+static struct tcp_conn *find(struct tcp *t, const struct inet_addr *local, uint16_t local_port,
+                             const struct inet_addr *remote, uint16_t remote_port)
 {
     for (struct tcp_conn *c = t->conns; c; c = c->next) {
-        if (c->state != TCP_LISTEN && c->local_port == local_port && c->remote == remote &&
-            c->remote_port == remote_port)
+        if (c->state != TCP_LISTEN && c->local_port == local_port &&
+            c->remote_port == remote_port && inet_addr_eq(&c->remote, remote) &&
+            inet_addr_eq(&c->local, local))
             return c;
     }
     return nullptr;
 }
 
-static struct tcp_conn *listener_on(struct tcp *t, uint16_t port)
+// One on the address itself before one on any.
+static struct tcp_conn *listener_on(struct tcp *t, const struct inet_addr *local, uint16_t port)
 {
+    struct tcp_conn *any = nullptr;
     for (struct tcp_conn *c = t->conns; c; c = c->next) {
-        if (c->state == TCP_LISTEN && c->local_port == port)
+        if (c->state != TCP_LISTEN || c->local_port != port)
+            continue;
+        if (inet_addr_eq(&c->local, local))
             return c;
+        if (inet_addr_any(&c->local))
+            any = c;
     }
-    return nullptr;
+    return any;
 }
 
-bool tcp_connect(struct tcp *t, struct tcp_conn *c, uint16_t local_port, uint32_t remote,
-                 uint16_t remote_port, uint64_t now)
+bool tcp_connect(struct tcp *t, struct tcp_conn *c, uint16_t local_port,
+                 const struct inet_addr *remote, uint16_t remote_port, uint64_t now)
 {
-    if (find(t, local_port, remote, remote_port))
+    struct inet_addr local;
+    if (inet_source(t->inet, remote, &local) || find(t, &local, local_port, remote, remote_port))
         return false;
     for (unsigned i = 0; i < TCP_TIME_WAITS; i++) {
         const struct tcp_time_wait *w = &t->wait[i];
-        if (w->until > now && w->local_port == local_port && w->remote == remote &&
-            w->remote_port == remote_port)
+        if (w->until > now && w->local_port == local_port && w->remote_port == remote_port &&
+            inet_addr_eq(&w->remote, remote) && inet_addr_eq(&w->local, &local))
             return false;
     }
-    c->remote = remote;
+    c->local = local;
+    c->remote = *remote;
     c->local_port = local_port;
     c->remote_port = remote_port;
     c->state = TCP_SYN_SENT;
@@ -212,10 +227,21 @@ bool tcp_connect(struct tcp *t, struct tcp_conn *c, uint16_t local_port, uint32_
     return true;
 }
 
-bool tcp_listen(struct tcp *t, struct tcp_conn *c, uint16_t port)
+bool tcp_listen(struct tcp *t, struct tcp_conn *c, const struct inet_addr *local, uint16_t port)
 {
-    if (listener_on(t, port))
-        return false;
+    static const struct inet_addr any;
+    if (!local)
+        local = &any;
+    // "0.0.0.0" and "::" are any, too.
+    const struct inet_addr zero4 = inet_v4(0);
+    if (inet_addr_eq(local, &zero4))
+        local = &any;
+    for (const struct tcp_conn *k = t->conns; k; k = k->next) {
+        if (k->state == TCP_LISTEN && k->local_port == port &&
+            (inet_addr_any(local) || inet_addr_any(&k->local) || inet_addr_eq(&k->local, local)))
+            return false;
+    }
+    c->local = *local;
     c->state = TCP_LISTEN;
     c->local_port = port;
     c->next = t->conns;
@@ -386,7 +412,8 @@ static void wait_out(struct tcp *t, struct tcp_conn *c, uint64_t now)
         if (t->wait[i].until < slot->until)
             slot = &t->wait[i]; // a free one, or the nearest to its end
     }
-    *slot = (struct tcp_time_wait){.remote = c->remote,
+    *slot = (struct tcp_time_wait){.local = c->local,
+                                   .remote = c->remote,
                                    .local_port = c->local_port,
                                    .remote_port = c->remote_port,
                                    .snd_nxt = c->snd_max,
@@ -396,7 +423,8 @@ static void wait_out(struct tcp *t, struct tcp_conn *c, uint64_t now)
 }
 
 // A reset in answer to a segment that belongs to nothing (RFC 9293 §3.10.7.1).
-static void refuse(struct tcp *t, uint32_t source, const uint8_t *s, size_t data, uint64_t now)
+static void refuse(struct tcp *t, const struct inet_addr *source,
+                   const struct inet_addr *destination, const uint8_t *s, size_t data, uint64_t now)
 {
     uint8_t flags = s[13];
     if (flags & RST)
@@ -404,9 +432,9 @@ static void refuse(struct tcp *t, uint32_t source, const uint8_t *s, size_t data
     uint32_t seq = be32(s + 4), ack = be32(s + 8);
     uint16_t from = be16(s), to = be16(s + 2);
     if (flags & ACK)
-        emit(t, source, to, from, ack, 0, RST, 0, nullptr, 0, nullptr, 0, now);
+        emit(t, destination, source, to, from, ack, 0, RST, 0, nullptr, 0, nullptr, 0, now);
     else
-        emit(t, source, to, from, 0,
+        emit(t, destination, source, to, from, 0,
              seq + (uint32_t)data + (flags & SYN ? 1 : 0) + (flags & FIN ? 1 : 0), RST | ACK, 0,
              nullptr, 0, nullptr, 0, now);
 }
@@ -436,7 +464,7 @@ static void options(struct tcp_conn *c, const uint8_t *o, size_t length)
         if (length - i < 2 || o[i + 1] < 2 || o[i + 1] > length - i)
             break;
         if (o[i] == 2 && o[i + 1] == 4 && be16(o + i + 2) >= 64)
-            c->mss = min32(be16(o + i + 2), TCP_MSS);
+            c->mss = min32(be16(o + i + 2), mss_for(&c->remote));
         if (o[i] == 3 && o[i + 1] == 3) {
             c->snd_scale = o[i + 2] > 14 ? 14 : o[i + 2];
             // Zero is a valid shift, but says the same as none to us.
@@ -590,10 +618,11 @@ static void receive(struct tcp *t, struct tcp_conn *c, uint32_t seq, const uint8
     event(t, c);
 }
 
-void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8_t *s,
-               size_t length, uint64_t now)
+void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_addr *destination,
+               const uint8_t *s, size_t length, uint64_t now)
 {
-    if (length < HEADER || destination != t->inet->address || !destination)
+    // No call is taken to, or from, a group or everyone.
+    if (length < HEADER || !inet_is_ours(t->inet, destination) || inet_addr_multicast(source))
         return;
     size_t header = (size_t)(s[12] >> 4) * 4;
     if (header < HEADER || header > length ||
@@ -605,12 +634,12 @@ void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8
     const uint8_t *data = s + header;
     size_t n = length - header;
 
-    struct tcp_conn *c = find(t, to, source, from);
+    struct tcp_conn *c = find(t, destination, to, source, from);
     if (!c) {
         for (unsigned i = 0; i < TCP_TIME_WAITS; i++) {
             struct tcp_time_wait *w = &t->wait[i];
-            if (w->until <= now || w->local_port != to || w->remote != source ||
-                w->remote_port != from)
+            if (w->until <= now || w->local_port != to || w->remote_port != from ||
+                !inet_addr_eq(&w->remote, source) || !inet_addr_eq(&w->local, destination))
                 continue;
             if (flags & RST) {
                 if (seq == w->rcv_nxt)
@@ -622,20 +651,21 @@ void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8
                 break;
             }
             if (n || flags & FIN) // the peer did not hear our last ACK
-                emit(t, source, to, from, w->snd_nxt, w->rcv_nxt, ACK, 0xffff, nullptr, 0, nullptr,
-                     0, now);
+                emit(t, destination, source, to, from, w->snd_nxt, w->rcv_nxt, ACK, 0xffff, nullptr,
+                     0, nullptr, 0, now);
             return;
         }
-        struct tcp_conn *listener = listener_on(t, to);
+        struct tcp_conn *listener = listener_on(t, destination, to);
         if (!listener || flags & (RST | ACK) || !(flags & SYN)) {
             if (!listener || flags & ACK)
-                refuse(t, source, s, n, now);
+                refuse(t, source, destination, s, n, now);
             return;
         }
         c = t->ops.accept(t->ops.ctx, listener);
         if (!c)
             return;
-        c->remote = source;
+        c->local = *destination;
+        c->remote = *source;
         c->local_port = to;
         c->remote_port = from;
         c->listener = listener;
@@ -653,7 +683,7 @@ void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8
 
     if (c->state == TCP_SYN_SENT) {
         if (flags & ACK && ack != c->iss + 1) {
-            refuse(t, source, s, n, now);
+            refuse(t, source, destination, s, n, now);
             return;
         }
         if (flags & RST) {
@@ -711,7 +741,7 @@ void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8
 
     if (c->state == TCP_SYN_RECEIVED) {
         if (ack != c->iss + 1) {
-            refuse(t, source, s, n, now);
+            refuse(t, source, destination, s, n, now);
             return;
         }
         c->snd_una = ack;
@@ -805,20 +835,28 @@ void tcp_input(struct tcp *t, uint32_t source, uint32_t destination, const uint8
         c->ack_at = now + TCP_ACK_DELAY_NS;
 }
 
-void tcp_unreachable(struct tcp *t, uint32_t destination, enum inet_unreachable why,
-                     const uint8_t *head, size_t length)
+void tcp_unreachable(struct tcp *t, const struct inet_addr *destination, enum inet_unreachable why,
+                     uint16_t mtu, const uint8_t *head, size_t length)
 {
     if (length < 8)
         return;
-    struct tcp_conn *c = find(t, be16(head), destination, be16(head + 2));
+    struct tcp_conn *c = nullptr;
+    for (struct tcp_conn *k = t->conns; k && !c; k = k->next) {
+        if (k->state != TCP_LISTEN && k->local_port == be16(head) &&
+            k->remote_port == be16(head + 2) && inet_addr_eq(&k->remote, destination))
+            c = k;
+    }
     if (!c)
         return;
     uint32_t seq = be32(head + 4);
     if (before(seq, c->snd_una) || after(seq, c->snd_max))
         return; // not about anything outstanding (RFC 5927)
     if (why == INET_UNREACHABLE_SIZE) {
-        if (c->mss > 536)
-            c->mss = 536;
+        // What the path takes, less the headers; in IPv4, where none may be
+        // said, what every path takes.
+        uint32_t most = inet_addr_is_v4(destination) ? 536 : (mtu ? mtu - 60u : 1220);
+        if (c->mss > most)
+            c->mss = most;
         return;
     }
     // While connecting it ends the attempt; later it may pass.

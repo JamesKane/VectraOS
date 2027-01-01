@@ -1,0 +1,7 @@
+# The connection server and DNS (services §3.2): /net/cs and /net/dns, over net.
+# Not of the remote set: a session holds without it.
+name ndb
+kind static
+targets user
+src main.c link.c
+deps ndbfile dns inet textrec nodeserve node ns dispatch session wire queue ring urt sys abi elf rt sha256

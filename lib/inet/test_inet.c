@@ -32,26 +32,26 @@ static void on_send(void *ctx, const uint8_t *frame, size_t length)
     e->length[e->sent++] = length;
 }
 
-static void on_deliver(void *ctx, uint8_t protocol, uint32_t source, uint32_t destination,
-                       const uint8_t *payload, size_t length)
+static void on_deliver(void *ctx, uint8_t protocol, const struct inet_addr *source,
+                       const struct inet_addr *destination, const uint8_t *payload, size_t length)
 {
     (void)destination;
     struct end *e = ctx;
     e->delivered++;
     e->protocol = protocol;
-    e->who = source;
+    e->who = inet_addr_v4(source);
     e->data_length = length;
     memcpy(e->data, payload, length);
 }
 
-static void on_unreachable(void *ctx, uint8_t protocol, uint32_t destination,
+static void on_unreachable(void *ctx, uint8_t protocol, const struct inet_addr *destination,
                            enum inet_unreachable why, uint16_t mtu, const uint8_t *head,
                            size_t length)
 {
     struct end *e = ctx;
     e->failed++;
     e->protocol = protocol;
-    e->who = destination;
+    e->who = inet_addr_v4(destination);
     e->why = why;
     e->mtu = mtu;
     e->data_length = length;
@@ -59,6 +59,13 @@ static void on_unreachable(void *ctx, uint8_t protocol, uint32_t destination,
 }
 
 static struct end a, b;
+
+static enum inet_error send(struct inet *s, uint8_t protocol, uint32_t to, const uint8_t *data,
+                            size_t length, uint64_t now)
+{
+    const struct inet_addr a4 = inet_v4(to);
+    return inet_send(s, protocol, nullptr, &a4, data, length, now);
+}
 
 static void start(void)
 {
@@ -116,7 +123,7 @@ static void test_ping(void)
     start();
     uint8_t m[64];
     size_t n = echo(m, 33); // an odd length
-    CHECK(inet_send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
     CHECK(a.sent == 1); // the request for B; the echo waits
     // ARP and its answer, the echo and the reply. B learned A unasked, so its
     // first use of that probes it: two more.
@@ -125,8 +132,8 @@ static void test_ping(void)
     CHECK(a.data_length == n && a.data[0] == 0 && !memcmp(a.data + 8, m + 8, 33));
     CHECK(!b.delivered);
     // Both know each other now.
-    CHECK(inet_send(&a.stack, INET_PROTO_ICMP, B, m, n, S) == INET_OK && run(S) == 2);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, m, n, S) == INET_OK && run(S) == 1);
+    CHECK(send(&a.stack, INET_PROTO_ICMP, B, m, n, S) == INET_OK && run(S) == 2);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, m, n, S) == INET_OK && run(S) == 1);
     CHECK(b.delivered == 1 && b.protocol == INET_PROTO_UDP && b.data_length == n);
 }
 
@@ -134,8 +141,8 @@ static void test_no_answer(void)
 {
     start();
     static const uint8_t data[12] = "first words";
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 7, data, 4, 0) == INET_OK);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 7, data, 12, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, A + 7, data, 4, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, A + 7, data, 12, 0) == INET_OK);
     CHECK(a.sent == 1);
     uint64_t now = 0;
     for (int i = 1; i < INET_TRIES; i++) {
@@ -154,20 +161,20 @@ static void test_stale(void)
 {
     start();
     uint8_t byte = 1;
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_OK);
     run(0);
     CHECK(inet_deadline(&a.stack) == INET_REACHABLE_NS);
     inet_tick(&a.stack, INET_REACHABLE_NS);
     CHECK(!a.sent && inet_deadline(&a.stack) == INET_NEVER); // kept, not asked
     // Used: sent at once with the old address, and checked.
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 40 * S) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 40 * S) == INET_OK);
     CHECK(a.sent == 2);
     run(40 * S);
     CHECK(b.delivered == 2);
     CHECK(inet_deadline(&a.stack) == 40 * S + INET_REACHABLE_NS);
     // A neighbour that has gone: probed, then forgotten, with nothing to report.
     inet_tick(&a.stack, 80 * S);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 80 * S) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 80 * S) == INET_OK);
     a.sent = 0;
     for (uint64_t t = 81; t < 85; t++)
         inet_tick(&a.stack, t * S);
@@ -178,18 +185,18 @@ static void test_routes(void)
 {
     start();
     uint8_t byte = 1;
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, 0x08080808, &byte, 1, 0) == INET_UNREACHABLE);
+    CHECK(send(&a.stack, INET_PROTO_UDP, 0x08080808, &byte, 1, 0) == INET_UNREACHABLE);
     inet_configure(&a.stack, A, 24, B);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, 0x08080808, &byte, 1, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, 0x08080808, &byte, 1, 0) == INET_OK);
     run(0);
     CHECK(b.stack.count.not_ours == 1); // it came to the gateway's card
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, a.data, INET_PAYLOAD_MAX + 1, 0) == INET_TOO_BIG);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, a.data, INET_PAYLOAD_MAX + 1, 0) == INET_TOO_BIG);
     // Broadcasts need no neighbour, and no address.
     inet_configure(&a.stack, 0, 0, 0);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_NO_ADDRESS);
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, INET_BROADCAST, &byte, 1, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_NO_ADDRESS);
+    CHECK(send(&a.stack, INET_PROTO_UDP, INET_BROADCAST, &byte, 1, 0) == INET_OK);
     CHECK(run(0) == 1 && b.delivered == 1);
-    CHECK(inet_send(&b.stack, INET_PROTO_UDP, B | 0xff, &byte, 1, 0) == INET_OK);
+    CHECK(send(&b.stack, INET_PROTO_UDP, B | 0xff, &byte, 1, 0) == INET_OK);
     CHECK(run(0) == 1 && a.delivered == 1); // and one with no address takes it
 }
 
@@ -198,15 +205,15 @@ static void test_table(void)
     start();
     uint8_t byte = 1;
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
-        CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 10 + i, &byte, 1, i) == INET_OK);
+        CHECK(send(&a.stack, INET_PROTO_UDP, A + 10 + i, &byte, 1, i) == INET_OK);
         a.sent = 0;
     }
     // All are being asked about: the oldest gives way.
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 100) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 100) == INET_OK);
     a.sent = 0;
     // An address of ours claimed by another is not learned.
     inet_configure(&b.stack, A, 24, 0);
-    CHECK(inet_send(&b.stack, INET_PROTO_UDP, A + 10, &byte, 1, 0) == INET_OK);
+    CHECK(send(&b.stack, INET_PROTO_UDP, A + 10, &byte, 1, 0) == INET_OK);
     run(100);
     CHECK(a.stack.count.conflicts == 1);
 }
@@ -214,7 +221,7 @@ static void test_table(void)
 static bool knows(const struct inet *s, uint32_t address)
 {
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
-        if (s->neighbour[i].state != INET_FREE && s->neighbour[i].address == address)
+        if (s->neighbour[i].state != INET_FREE && inet_addr_v4(&s->neighbour[i].address) == address)
             return true;
     }
     return false;
@@ -242,14 +249,14 @@ static void test_flood(void)
 {
     start();
     static const uint8_t byte = 1;
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_OK);
     run(0);
     // Made-up senders of ARP requests, then sends that nothing answers.
     for (uint32_t i = 0; i < 100; i++)
         arp_from(A + 10 + i, 1 + i);
     CHECK(knows(&a.stack, B));
     for (uint32_t i = 0; i < 100; i++) {
-        CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 120 + i, &byte, 1, 200 + i) == INET_OK);
+        CHECK(send(&a.stack, INET_PROTO_UDP, A + 120 + i, &byte, 1, 200 + i) == INET_OK);
         a.sent = 0;
     }
     CHECK(knows(&a.stack, B));
@@ -263,7 +270,7 @@ static void test_unreachable(void)
 {
     start();
     static const uint8_t data[9] = "12345678";
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, data, 9, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_UDP, B, data, 9, 0) == INET_OK);
     run(0);
     // B says the port is closed: an ICMP error carrying what A sent.
     uint8_t m[8 + 28] = {3, 3};
@@ -275,7 +282,7 @@ static void test_unreachable(void)
     memcpy(ip + 20, data, 8);
     uint16_t sum = inet_checksum_end(inet_checksum(m, sizeof m, 0));
     m[2] = (uint8_t)(sum >> 8), m[3] = (uint8_t)sum;
-    CHECK(inet_send(&b.stack, INET_PROTO_ICMP, A, m, sizeof m, 0) == INET_OK);
+    CHECK(send(&b.stack, INET_PROTO_ICMP, A, m, sizeof m, 0) == INET_OK);
     run(0);
     CHECK(a.failed == 1 && a.why == INET_UNREACHABLE_PORT && a.who == B && a.data_length == 8 &&
           !memcmp(a.data, data, 8));
@@ -288,14 +295,14 @@ static void test_damage(void)
     start();
     uint8_t m[64], frame[INET_FRAME_MAX];
     size_t n = echo(m, 20);
-    CHECK(inet_send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
+    CHECK(send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
     size_t arp_length = a.length[0];
     memcpy(frame, a.frame[0], arp_length);
     for (int round = 0; round < 2; round++) {
         size_t length = round ? a.length[0] : arp_length;
         if (round) {
             run(0);
-            CHECK(inet_send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
+            CHECK(send(&a.stack, INET_PROTO_ICMP, B, m, n, 0) == INET_OK);
             length = a.length[0];
             memcpy(frame, a.frame[0], length);
             a.sent = 0;

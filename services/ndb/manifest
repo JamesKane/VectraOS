@@ -1,0 +1,11 @@
+# The connection server and DNS (M05; services §3.2). Of net it may only talk to
+# DNS servers. Its database is the boot image's until there is a volume (M9).
+# Mounted by a client over net: mount /net ndb after.
+service ndb
+program ndb
+describe the connection server and DNS
+export per-client
+restart always
+mount /net net
+mount /etc/ndb bootfs/etc/ndb
+grant net dial udp!*!53 dial tcp!*!53

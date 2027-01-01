@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// TCP conversations and their files (services §3.1).
+// TCP and UDP conversations and their files (services §3.1).
 //
 //   tcp/clone    a read gives "N\n": a new conversation, owned by that open
 //                and gone when it is closed or its session ends
@@ -11,6 +11,12 @@
 //                owned by this open of listen
 //   tcp/N/{local,remote,status,err}
 //
+// udp/ is the same, but: connect sets the peer and is answered at once; data is
+// one datagram a read or write, cut to the reader's buffer; a call at listen is
+// a datagram from a peer no conversation has; there is no close.
+//
+// An address A is IPv4 or IPv6, as inet_addr_parse reads it.
+//
 // A conversation is its session's: nothing of it opens for another, and its
 // number gives nobody anything. Held reads and writes need the wait flag.
 //
@@ -19,8 +25,11 @@
 #include "net.h"
 
 enum {
-    CONVS = 64,      // TCP conversations, with those waiting to be accepted
-    PER_GRANT = 32,  // of them, one client's
+    TCP_CONVS = 64, // TCP conversations, with those waiting to be accepted
+    UDP_CONVS = 32,
+    CONVS = TCP_CONVS + UDP_CONVS,
+    DATAGRAMS = 8,   // what a UDP conversation keeps unread; more are dropped
+    PER_GRANT = 32,  // conversations of both, one client's
     BACKLOG = 8,     // calls a listener keeps
     RECEIVE = 16384, // what the card's receive slots take in one burst
     SEND = 64 * 1024,
@@ -39,8 +48,14 @@ enum kind : uint8_t {
     ORPHAN,
 };
 
+struct datagram {
+    uint16_t length;
+    uint8_t bytes[INET_UDP_MAX];
+};
+
 static struct conv {
     enum kind kind;
+    bool udp;
     uint32_t generation;
     struct tcp_conn conn;
     uint8_t *buffers; // SEND then RECEIVE
@@ -50,15 +65,21 @@ static struct conv {
     uint64_t order;      // its place in the backlog
     struct treenode *dir;
     struct nodetree_source source; // outlives every node: never cleared
+    // UDP: the addresses and ports, and what came and has not been read.
+    struct inet_addr local, remote;
+    uint16_t local_port, remote_port;
+    struct datagram *queue; // DATAGRAMS of them, from first
+    unsigned first, queued;
+    bool refused; // an ICMP error to be told once
     // A held connect: its target, until its outcome has been told.
-    uint32_t dialed;
+    struct inet_addr dialed;
     uint16_t dialed_port;
     bool connect_waits, dirty;
     uint64_t linger;
     const char *err;
 } convs[CONVS];
 
-static struct treenode *tcp_dir;
+static struct treenode *tcp_dir, *udp_dir;
 static struct dispatch_timer flush_timer;
 static uint64_t arrivals;
 
@@ -72,9 +93,22 @@ static const char *grant_word(const void *session, size_t *at)
 // The one place the grant words (inet/scope.h) are judged, for the caller whose
 // request is running. No words, no scope; the endpoint's holder has no grant and
 // needs none.
-static bool permitted(uint64_t grant, enum inet_scope what, uint32_t address, uint16_t port)
+static bool permitted_to(uint64_t grant, enum inet_scope what, const char *proto,
+                         const struct inet_addr *address, uint16_t port)
 {
-    return !grant || inet_scope_permits(grant_word, nodetree_caller(net.tree), what, address, port);
+    return !grant ||
+           inet_scope_permits(grant_word, nodetree_caller(net.tree), what, proto, address, port);
+}
+
+bool conv_permitted(enum inet_scope what)
+{
+    return permitted_to(nodetree_session_grant(nodetree_caller(net.tree)), what, "", nullptr, 0);
+}
+
+static unsigned number_of(const struct conv *c)
+{
+    unsigned i = (unsigned)(c - convs);
+    return i < TCP_CONVS ? i : i - TCP_CONVS;
 }
 
 // ---- the table ----
@@ -93,7 +127,7 @@ static void unused(struct conv *c)
 {
     if (c->kind == FREE)
         return;
-    if (net.started)
+    if (net.started && !c->udp)
         tcp_release(&net.tcp, &c->conn, net_now());
     if (c->dir) {
         struct treenode *dir = c->dir;
@@ -102,17 +136,19 @@ static void unused(struct conv *c)
     }
     vx_free(c->buffers);
     c->buffers = nullptr;
+    vx_free(c->queue);
+    c->queue = nullptr;
     c->owner = nullptr;
     c->parent = nullptr;
     c->kind = FREE;
     c->generation++;
 }
 
-// A free slot, made IDLE; an orphan gives way if there is none.
-static struct conv *take(void)
+// A free slot of the protocol's, made IDLE; an orphan gives way if there is none.
+static struct conv *take(bool udp)
 {
     struct conv *c = nullptr, *orphan = nullptr;
-    for (unsigned i = 0; i < CONVS && !c; i++) {
+    for (unsigned i = udp ? TCP_CONVS : 0; i < (udp ? CONVS : TCP_CONVS) && !c; i++) {
         if (convs[i].kind == FREE)
             c = &convs[i];
         else if (convs[i].kind == ORPHAN && (!orphan || convs[i].linger < orphan->linger))
@@ -126,16 +162,23 @@ static struct conv *take(void)
         return nullptr;
     tcp_conn_init(&c->conn, nullptr, 0, nullptr, 0);
     c->conn.owner = c;
+    c->udp = udp;
     c->kind = IDLE;
     c->err = "";
     c->connect_waits = false;
-    c->dialed = 0;
-    c->dialed_port = 0;
+    c->dialed = c->local = c->remote = (struct inet_addr){};
+    c->dialed_port = c->local_port = c->remote_port = 0;
+    c->first = c->queued = 0;
+    c->refused = false;
     return c;
 }
 
 static bool buffers(struct conv *c)
 {
+    if (c->udp) {
+        c->queue = vx_alloc(DATAGRAMS * sizeof *c->queue);
+        return c->queue != nullptr;
+    }
     c->buffers = vx_alloc(SEND + RECEIVE);
     if (!c->buffers)
         return false;
@@ -166,7 +209,7 @@ static void release(struct conv *c)
     bool connected =
         (c->kind == DIALED || c->kind == ACCEPTED) && c->conn.syn_acked && s != TCP_CLOSED;
     // Data nobody will read is answered with a reset (RFC 9293 §3.6).
-    if (!connected || c->conn.rx_len) {
+    if (c->udp || !connected || c->conn.rx_len) {
         unused(c);
         return;
     }
@@ -181,17 +224,26 @@ static void release(struct conv *c)
 
 static void end(struct conv *c, const char *why)
 {
-    if (net.started)
+    if (net.started && !c->udp)
         tcp_release(&net.tcp, &c->conn, net_now());
     c->kind = ENDED;
     c->err = why;
     wake(c);
 }
 
-void conv_drop_all(const char *why)
+// Whether a conversation is on the interface's IPv4 address.
+static bool on_v4(const struct conv *c)
+{
+    const struct inet_addr *local = c->udp ? &c->local : &c->conn.local;
+    return inet_addr_is_v4(local) && !inet_addr_loopback(local);
+}
+
+void conv_drop(const char *why, bool v4_only)
 {
     for (unsigned i = 0; i < CONVS; i++) {
         struct conv *c = &convs[i];
+        if (v4_only && !on_v4(c))
+            continue;
         if (c->kind == DIALED || c->kind == ACCEPTED)
             end(c, why);
         else if (c->kind == PENDING || c->kind == ORPHAN)
@@ -212,6 +264,88 @@ static const char *why_of(const struct conv *c)
 
 // ---- what the stack says ----
 
+// ---- UDP in ----
+
+static bool udp_local(const struct conv *c, const struct inet_addr *to)
+{
+    return inet_addr_any(&c->local) || inet_addr_eq(&c->local, to);
+}
+
+static void enqueue(struct conv *c, const struct inet_udp *udp)
+{
+    if (c->queued == DATAGRAMS || udp->length > INET_UDP_MAX)
+        return; // dropped, as a network may
+    struct datagram *d = &c->queue[(c->first + c->queued++) % DATAGRAMS];
+    d->length = (uint16_t)udp->length;
+    memcpy(d->bytes, udp->data, udp->length);
+    wake(c);
+}
+
+static unsigned waiting_at(const struct conv *l)
+{
+    unsigned waiting = 0;
+    for (unsigned i = 0; i < CONVS; i++)
+        waiting += convs[i].kind == PENDING && convs[i].parent == l;
+    return waiting;
+}
+
+void conv_udp_input(const struct inet_addr *source, const struct inet_addr *destination,
+                    const struct inet_udp *udp)
+{
+    struct conv *listener = nullptr;
+    for (unsigned i = TCP_CONVS; i < CONVS; i++) {
+        struct conv *c = &convs[i];
+        if (c->kind == FREE || c->local_port != udp->destination_port)
+            continue;
+        if (c->kind == LISTENING) {
+            if (udp_local(c, destination) && (!listener || !inet_addr_any(&c->local)))
+                listener = c;
+        } else if ((c->kind == DIALED || c->kind == ACCEPTED || c->kind == PENDING) &&
+                   c->remote_port == udp->source_port && inet_addr_eq(&c->remote, source) &&
+                   udp_local(c, destination)) {
+            enqueue(c, udp);
+            return;
+        }
+    }
+    if (!listener || !udp->source_port || waiting_at(listener) >= BACKLOG)
+        return;
+    struct conv *c = take(true);
+    if (!c || !buffers(c)) {
+        if (c)
+            c->kind = FREE;
+        return;
+    }
+    c->kind = PENDING;
+    c->parent = listener;
+    c->grant = listener->grant;
+    c->order = ++arrivals;
+    c->local = *destination;
+    c->local_port = udp->destination_port;
+    c->remote = *source;
+    c->remote_port = udp->source_port;
+    enqueue(c, udp);
+    wake(c);
+}
+
+void conv_udp_failed(const struct inet_addr *destination, enum inet_unreachable why,
+                     const uint8_t *head, size_t length)
+{
+    if (length < 4 || why == INET_UNREACHABLE_SIZE)
+        return;
+    uint16_t from = (uint16_t)(head[0] << 8 | head[1]), to = (uint16_t)(head[2] << 8 | head[3]);
+    for (unsigned i = TCP_CONVS; i < CONVS; i++) {
+        struct conv *c = &convs[i];
+        if ((c->kind == DIALED || c->kind == ACCEPTED) && c->local_port == from &&
+            c->remote_port == to && inet_addr_eq(&c->remote, destination)) {
+            c->refused = true;
+            c->err = why == INET_UNREACHABLE_PORT ? "refused" : "unreachable";
+            wake(c);
+        }
+    }
+}
+
+// ---- what TCP says ----
+
 struct tcp_conn *conv_accept(struct tcp_conn *listener)
 {
     struct conv *l = listener->owner;
@@ -228,7 +362,7 @@ struct tcp_conn *conv_accept(struct tcp_conn *listener)
             return nullptr;
         unused(old->owner);
     }
-    struct conv *c = take();
+    struct conv *c = take(false);
     if (!c || !buffers(c)) {
         if (c)
             c->kind = FREE;
@@ -255,7 +389,9 @@ static void flush(struct dispatch_timer *t)
         c->dirty = false;
         switch (c->kind) {
         case PENDING:
-            if (c->conn.state == TCP_CLOSED)
+            if (c->udp)
+                nodetree_ready(net.tree, &c->parent->source);
+            else if (c->conn.state == TCP_CLOSED)
                 unused(c); // it was reset before anyone took it
             else if (c->conn.syn_acked)
                 nodetree_ready(net.tree, &c->parent->source);
@@ -305,27 +441,17 @@ static bool number(const char **s, const char *end, uint32_t max, uint32_t *out)
     return true;
 }
 
-// "a.b.c.d!port", "*!port" or "port"; *address 0 for the last two.
-static bool target(const char *s, const char *end, uint32_t *address, uint16_t *port)
+// "addr!port", "*!port" or "port"; *address all zero for the last two.
+static bool target(const char *s, const char *end, struct inet_addr *address, uint16_t *port)
 {
     const char *bang = s;
     while (bang < end && *bang != '!')
         bang++;
-    *address = 0;
+    *address = (struct inet_addr){};
     if (bang < end) {
-        if (bang - s == 1 && *s == '*') {
-            s = bang;
-        } else {
-            for (unsigned i = 0; i < 4; i++) {
-                uint32_t part;
-                if (!number(&s, bang, 255, &part) || (i < 3 && (s == bang || *s++ != '.')))
-                    return false;
-                *address = *address << 8 | part;
-            }
-        }
-        if (s != bang)
+        if (!(bang - s == 1 && *s == '*') && !inet_addr_parse(s, (size_t)(bang - s), address))
             return false;
-        s++;
+        s = bang + 1;
     }
     uint32_t p;
     if (!number(&s, end, 65535, &p) || !p || s != end)
@@ -334,13 +460,59 @@ static bool target(const char *s, const char *end, uint32_t *address, uint16_t *
     return true;
 }
 
+// Whether any address at all: "::" and "0.0.0.0" are not.
+static bool one_address(const struct inet_addr *a)
+{
+    const struct inet_addr zero4 = inet_v4(0);
+    return !inet_addr_any(a) && !inet_addr_eq(a, &zero4);
+}
+
+static bool udp_port_used(uint16_t port)
+{
+    for (unsigned i = TCP_CONVS; i < CONVS; i++) {
+        if (convs[i].kind != FREE && convs[i].kind != IDLE && convs[i].local_port == port)
+            return true;
+    }
+    return false;
+}
+
+// A UDP conversation's peer is set at once: nothing is sent.
+static enum node_error udp_connect(struct conv *c, const struct inet_addr *address, uint16_t port)
+{
+    struct inet_addr local;
+    enum inet_error e = inet_source(&net.inet, address, &local);
+    if (e) {
+        c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
+        return NODE_ERROR_IO;
+    }
+    // A random source port (RFC 6056) that none of ours has.
+    uint16_t from = 0;
+    for (unsigned tries = 0; !from && tries < 16; tries++) {
+        uint16_t p = (uint16_t)(EPHEMERAL + net_random() % 16384);
+        if (!udp_port_used(p))
+            from = p;
+    }
+    if (!from)
+        return NODE_ERROR_NO_SPACE;
+    if (!buffers(c))
+        return NODE_ERROR_NO_SPACE;
+    c->local = local;
+    c->local_port = from;
+    c->remote = *address;
+    c->remote_port = port;
+    c->kind = DIALED;
+    return NODE_OK;
+}
+
 static enum node_error connect_to(struct conv *c, const char *s, const char *end_of)
 {
-    uint32_t address;
+    struct inet_addr address;
     uint16_t port;
-    if (!target(s, end_of, &address, &port) || !address)
+    if (!target(s, end_of, &address, &port) || !one_address(&address) ||
+        inet_addr_multicast(&address))
         return NODE_ERROR_INVALID;
-    bool same = c->kind == DIALED && c->dialed == address && c->dialed_port == port;
+    bool same = c->kind == DIALED && !c->udp && inet_addr_eq(&c->dialed, &address) &&
+                c->dialed_port == port;
     // The held write, tried again, or one more for the same place.
     if (same && c->connect_waits) {
         if (c->conn.syn_acked) {
@@ -359,14 +531,18 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
     }
     if (c->kind != IDLE)
         return NODE_ERROR_EXISTS;
-    if (!permitted(c->grant, INET_SCOPE_DIAL, address, port))
+    if (!permitted_to(c->grant, INET_SCOPE_DIAL, c->udp ? "udp" : "tcp", &address, port))
         return NODE_ERROR_DENIED;
-    if (!net.started || !net.inet.address) {
-        c->err = "no address";
+    if (!net.started) {
+        c->err = "no interface";
         return NODE_ERROR_IO;
     }
-    if ((address & net.inet.mask) != (net.inet.address & net.inet.mask) && !net.inet.gateway) {
-        c->err = "unreachable";
+    if (c->udp)
+        return udp_connect(c, &address, port);
+    struct inet_addr local;
+    enum inet_error e = inet_source(&net.inet, &address, &local);
+    if (e) {
+        c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
         return NODE_ERROR_IO;
     }
     if (!buffers(c))
@@ -375,7 +551,7 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
     bool started = false;
     for (unsigned tries = 0; !started && tries < 16; tries++)
         started = tcp_connect(&net.tcp, &c->conn, (uint16_t)(EPHEMERAL + net_random() % 16384),
-                              address, port, net_now());
+                              &address, port, net_now());
     if (!started) {
         vx_free(c->buffers);
         c->buffers = nullptr;
@@ -390,24 +566,40 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
 
 static enum node_error announce(struct conv *c, const char *s, const char *end_of)
 {
-    uint32_t address;
+    struct inet_addr address;
     uint16_t port;
     if (!target(s, end_of, &address, &port))
         return NODE_ERROR_INVALID;
     if (c->kind != IDLE)
         return NODE_ERROR_EXISTS;
-    if (!permitted(c->grant, INET_SCOPE_LISTEN, address, port))
+    if (!permitted_to(c->grant, INET_SCOPE_LISTEN, c->udp ? "udp" : "tcp", &address, port))
         return NODE_ERROR_DENIED;
-    // One interface: its address is the only one there is to honour.
-    if (address && (!net.started || address != net.inet.address)) {
-        c->err = "not our address";
-        return NODE_ERROR_INVALID;
-    }
     if (!net.started) {
         c->err = "no interface";
         return NODE_ERROR_IO;
     }
-    if (!tcp_listen(&net.tcp, &c->conn, port)) {
+    if (!one_address(&address)) {
+        address = (struct inet_addr){};
+    } else if (!inet_is_ours(&net.inet, &address)) {
+        c->err = "not our address";
+        return NODE_ERROR_INVALID;
+    }
+    if (c->udp) {
+        // The DHCP client's.
+        bool taken = port == DHCP_CLIENT_PORT;
+        for (unsigned i = TCP_CONVS; i < CONVS && !taken; i++) {
+            const struct conv *k = &convs[i];
+            taken = k->kind == LISTENING && k->local_port == port &&
+                    (inet_addr_any(&address) || inet_addr_any(&k->local) ||
+                     inet_addr_eq(&k->local, &address));
+        }
+        if (taken) {
+            c->err = "address in use";
+            return NODE_ERROR_EXISTS;
+        }
+        c->local = address;
+        c->local_port = port;
+    } else if (!tcp_listen(&net.tcp, &c->conn, &address, port)) {
         c->err = "address in use";
         return NODE_ERROR_EXISTS;
     }
@@ -431,7 +623,7 @@ static enum node_error command(struct conv *c, const char *s, size_t n)
             end(c, "hung up");
         return NODE_OK;
     }
-    if (n == 5 && !memcmp(s, "close", 5)) {
+    if (n == 5 && !memcmp(s, "close", 5) && !c->udp) {
         if ((c->kind != DIALED && c->kind != ACCEPTED) || !c->conn.syn_acked ||
             c->conn.state == TCP_CLOSED) {
             c->err = "not connected";
@@ -465,8 +657,7 @@ static enum node_error open_owned(void *ctx, void **open)
 static enum node_error open_seen(void *ctx, void **open)
 {
     struct conv *c = ctx;
-    if (!owns(c) &&
-        !permitted(nodetree_session_grant(nodetree_caller(net.tree)), INET_SCOPE_INSPECT, 0, 0))
+    if (!owns(c) && !conv_permitted(INET_SCOPE_INSPECT))
         return NODE_ERROR_DENIED;
     *open = (void *)(uintptr_t)(c->generation + 1);
     return NODE_OK;
@@ -508,6 +699,20 @@ static enum node_error data_read(void *ctx, void *open, uint64_t offset, uint8_t
         return NODE_ERROR_IO;
     if (c->kind != DIALED && c->kind != ACCEPTED)
         return NODE_ERROR_INVALID;
+    if (c->udp) {
+        if (c->refused) {
+            c->refused = false;
+            return NODE_ERROR_IO;
+        }
+        if (!c->queued)
+            return NODE_ERROR_WOULD_BLOCK;
+        const struct datagram *d = &c->queue[c->first];
+        *count = d->length < max ? d->length : max;
+        memcpy(buffer, d->bytes, *count);
+        c->first = (c->first + 1) % DATAGRAMS;
+        c->queued--;
+        return NODE_OK;
+    }
     if (!c->conn.syn_acked)
         return c->conn.state == TCP_CLOSED ? NODE_ERROR_IO : NODE_ERROR_WOULD_BLOCK;
     *count = (uint32_t)tcp_read(&net.tcp, &c->conn, buffer, max, net_now());
@@ -530,6 +735,24 @@ static enum node_error data_write(void *ctx, void *open, uint64_t offset, const 
         return NODE_ERROR_IO;
     if (c->kind != DIALED && c->kind != ACCEPTED)
         return NODE_ERROR_INVALID;
+    if (c->udp) {
+        if (c->refused) {
+            c->refused = false;
+            return NODE_ERROR_IO;
+        }
+        enum inet_error e = inet_udp_send(&net.inet, c->local_port, &c->local, &c->remote,
+                                          c->remote_port, data, size, net_now());
+        if (e == INET_TOO_BIG) {
+            c->err = "too long";
+            return NODE_ERROR_INVALID;
+        }
+        if (e) {
+            c->err = "unreachable";
+            return NODE_ERROR_IO;
+        }
+        *count = size;
+        return NODE_OK;
+    }
     if (c->conn.state == TCP_CLOSED || c->conn.closing)
         return NODE_ERROR_IO;
     if (!c->conn.syn_acked)
@@ -546,10 +769,24 @@ static void give_text(const char *text, size_t n, uint64_t offset, uint8_t *buff
         memcpy(buffer, text + offset, *count);
 }
 
-static size_t endpoint_text(char *out, size_t size, uint32_t a, uint16_t port)
+static size_t endpoint_text(char *out, size_t size, const struct inet_addr *a, uint16_t port)
 {
-    return vx_snprintf(out, size, "%u.%u.%u.%u!%u\n", a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255,
-                       port);
+    char text[INET_ADDR_TEXT] = "*";
+    if (!inet_addr_any(a))
+        inet_addr_format(text, a);
+    return vx_snprintf(out, size, "%s!%u\n", text, port);
+}
+
+static size_t local_text(const struct conv *c, char *out, size_t size)
+{
+    return c->udp ? endpoint_text(out, size, &c->local, c->local_port)
+                  : endpoint_text(out, size, &c->conn.local, c->conn.local_port);
+}
+
+static size_t remote_text(const struct conv *c, char *out, size_t size)
+{
+    return c->udp ? endpoint_text(out, size, &c->remote, c->remote_port)
+                  : endpoint_text(out, size, &c->conn.remote, c->conn.remote_port);
 }
 
 static const char *state_name(const struct conv *c)
@@ -557,7 +794,22 @@ static const char *state_name(const struct conv *c)
     static const char *const tcp[] = {"Closed",      "Listen",   "Syn_sent", "Syn_received",
                                       "Established", "Finwait1", "Finwait2", "Close_wait",
                                       "Closing",     "Last_ack"};
-    return c->kind == IDLE ? "Idle" : c->kind == ENDED ? "Closed" : tcp[c->conn.state];
+    if (c->kind == IDLE)
+        return "Idle";
+    if (c->kind == ENDED)
+        return "Closed";
+    if (c->udp)
+        return c->kind == LISTENING ? "Announced" : "Connected";
+    return tcp[c->conn.state];
+}
+
+static size_t status_text(const struct conv *c, char *out, size_t size)
+{
+    if (c->udp)
+        return vx_snprintf(out, size, "udp/%u %s queued=%u\n", number_of(c), state_name(c),
+                           c->queued);
+    return vx_snprintf(out, size, "tcp/%u %s rx=%llu tx=%llu\n", number_of(c), state_name(c),
+                       (unsigned long long)c->conn.rx_len, (unsigned long long)c->conn.tx_len);
 }
 
 #define TEXT_READ(name, ...)                                                                       \
@@ -574,13 +826,9 @@ static const char *state_name(const struct conv *c)
         return NODE_OK;                                                                            \
     }
 
-TEXT_READ(local_read, endpoint_text(text, sizeof text, c->kind == IDLE ? 0 : net.inet.address,
-                                    c->conn.local_port))
-TEXT_READ(remote_read, endpoint_text(text, sizeof text, c->conn.remote, c->conn.remote_port))
-TEXT_READ(status_read,
-          vx_snprintf(text, sizeof text, "tcp/%u %s rx=%llu tx=%llu\n", (unsigned)(c - convs),
-                      state_name(c), (unsigned long long)c->conn.rx_len,
-                      (unsigned long long)c->conn.tx_len))
+TEXT_READ(local_read, local_text(c, text, sizeof text))
+TEXT_READ(remote_read, remote_text(c, text, sizeof text))
+TEXT_READ(status_read, status_text(c, text, sizeof text))
 TEXT_READ(err_read, vx_snprintf(text, sizeof text, "%s\n", why_of(c)))
 
 static const struct nodetree_file_ops ctl_ops = {
@@ -605,11 +853,15 @@ struct made {
 
 static enum node_error made_open(void *ctx, void **open)
 {
-    // listen opens only for its conversation's owner; clone for anyone.
-    if (ctx && !owns(ctx))
-        return NODE_ERROR_DENIED;
+    (void)ctx;
     *open = vx_alloc(sizeof(struct made));
     return *open ? NODE_OK : NODE_ERROR_NO_SPACE;
+}
+
+// listen opens only for its conversation's owner.
+static enum node_error listen_open(void *ctx, void **open)
+{
+    return owns(ctx) ? made_open(ctx, open) : NODE_ERROR_DENIED;
 }
 
 static void made_close(void *ctx, void *open)
@@ -625,7 +877,7 @@ static void made_read(const struct made *m, uint64_t offset, uint8_t *buffer, ui
                       uint32_t *count)
 {
     char text[8];
-    size_t n = vx_snprintf(text, sizeof text, "%u\n", (unsigned)(m->conv - convs));
+    size_t n = vx_snprintf(text, sizeof text, "%u\n", number_of(m->conv));
     give_text(text, n, offset, buffer, max, count);
 }
 
@@ -647,9 +899,9 @@ static bool publish(struct conv *c, struct made *m)
         {"err", &err_ops, NODE_RIGHTS_READ},
     };
     char name[8];
-    size_t n = vx_snprintf(name, sizeof name, "%u", (unsigned)(c - convs));
+    size_t n = vx_snprintf(name, sizeof name, "%u", number_of(c));
     name[n] = '\0';
-    c->dir = nodetree_add_dir(tcp_dir, name);
+    c->dir = nodetree_add_dir(c->udp ? udp_dir : tcp_dir, name);
     if (!c->dir)
         return false;
     for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {
@@ -687,8 +939,9 @@ static enum node_error listen_read(void *ctx, void *open, uint64_t offset, uint8
     struct conv *c = nullptr;
     for (unsigned i = 0; i < CONVS; i++) {
         struct conv *k = &convs[i];
-        if (k->kind == PENDING && k->parent == l && k->conn.syn_acked &&
-            k->conn.state != TCP_CLOSED && (!c || k->order < c->order))
+        if (k->kind == PENDING && k->parent == l &&
+            (k->udp || (k->conn.syn_acked && k->conn.state != TCP_CLOSED)) &&
+            (!c || k->order < c->order))
             c = k;
     }
     if (!c)
@@ -709,20 +962,20 @@ static enum node_error listen_read(void *ctx, void *open, uint64_t offset, uint8
 }
 
 static const struct nodetree_file_ops listen_file = {
-    .open = made_open, .close = made_close, .read = listen_read};
+    .open = listen_open, .close = made_close, .read = listen_read};
 
 static enum node_error clone_read(void *ctx, void *open, uint64_t offset, uint8_t *buffer,
                                   uint32_t max, uint32_t *count)
 {
-    (void)ctx;
     struct made *m = open;
+    bool udp = ctx != nullptr;
     *count = 0;
     if (!m->conv) {
         struct nodetree_session *s = nodetree_caller(net.tree);
         uint64_t grant = nodetree_session_grant(s);
         if (held_by(grant) >= PER_GRANT)
             return NODE_ERROR_NO_SPACE;
-        struct conv *c = take();
+        struct conv *c = take(udp);
         if (!c)
             return NODE_ERROR_NO_SPACE;
         c->owner = s;
@@ -740,13 +993,21 @@ static enum node_error clone_read(void *ctx, void *open, uint64_t offset, uint8_
 static const struct nodetree_file_ops clone_ops = {
     .open = made_open, .close = made_close, .read = clone_read};
 
+// One protocol's directory with its clone. udp: any pointer but null.
+static struct treenode *protocol(struct treenode *root, const char *name, bool udp)
+{
+    struct treenode *dir = nodetree_add_dir(root, name);
+    struct treenode *clone =
+        dir ? nodetree_add_file(dir, "clone", &clone_ops, udp ? convs : nullptr) : nullptr;
+    if (!clone)
+        return nullptr;
+    nodetree_set_rights(clone, NODE_RIGHTS_READ);
+    return dir;
+}
+
 bool conv_setup(struct treenode *root)
 {
-    tcp_dir = nodetree_add_dir(root, "tcp");
-    struct treenode *clone =
-        tcp_dir ? nodetree_add_file(tcp_dir, "clone", &clone_ops, nullptr) : nullptr;
-    if (!clone)
-        return false;
-    nodetree_set_rights(clone, NODE_RIGHTS_READ);
-    return true;
+    tcp_dir = protocol(root, "tcp", false);
+    udp_dir = protocol(root, "udp", true);
+    return tcp_dir && udp_dir;
 }

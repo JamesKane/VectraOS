@@ -1,9 +1,9 @@
 # The network stack (services §3.1), as a library with no I/O: frames and the
-# time in, frames and deliveries out. `net` runs it. So far Ethernet, ARP, IPv4
-# and ICMP; UDP, DHCP, TCP and IPv6 follow.
+# time in, frames and deliveries out. `net` runs it. Ethernet, ARP, IPv4,
+# ICMP, IPv6 with neighbour discovery and SLAAC, UDP, DHCP and TCP.
 name inet
 kind lib
 targets user
-src inet.c udp.c tcp.c dhcp.c scope.c
+src addr.c inet.c ip6.c udp.c tcp.c dhcp.c scope.c netconf.c
 deps rt sha256
-test test_inet.c test_tcp.c test_dhcp.c test_scope.c
+test test_inet.c test_ip6.c test_tcp.c test_dhcp.c test_scope.c test_damage.c test_netconf.c

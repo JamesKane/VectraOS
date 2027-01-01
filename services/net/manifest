@@ -7,3 +7,5 @@ describe the network
 export per-client
 restart always
 mount /dev devmgr/dev optional
+# The node's network settings (M05-1 §3.4): /node/net.
+resource node-net

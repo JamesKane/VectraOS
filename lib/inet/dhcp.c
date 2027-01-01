@@ -74,8 +74,9 @@ static void send(struct dhcp *d, uint8_t type, uint64_t now)
         m[n++] = 1, m[n++] = 3, m[n++] = 6;
     }
     m[n++] = 255;
-    uint32_t to = d->state == DHCP_RENEWING ? d->lease.server : INET_BROADCAST;
-    (void)inet_udp_send(d->inet, DHCP_CLIENT_PORT, to, DHCP_SERVER_PORT, m, sizeof m, now);
+    struct inet_addr to = inet_v4(d->state == DHCP_RENEWING ? d->lease.server : INET_BROADCAST);
+    struct inet_addr from = inet_v4(d->inet->address); // 0.0.0.0 until there is one
+    (void)inet_udp_send(d->inet, DHCP_CLIENT_PORT, &from, &to, DHCP_SERVER_PORT, m, sizeof m, now);
 }
 
 static void ask(struct dhcp *d, enum dhcp_state state, uint64_t now)
@@ -110,6 +111,13 @@ void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops,
     memcpy(d->secret, secret, sizeof d->secret);
     inet_configure(inet, 0, 0, 0);
     ask(d, DHCP_SELECTING, now);
+}
+
+void dhcp_stop(struct dhcp *d)
+{
+    d->state = DHCP_OFF;
+    d->lease = (struct dhcp_lease){};
+    inet_probe(d->inet, 0);
 }
 
 void dhcp_link_up(struct dhcp *d, uint64_t now)

@@ -242,7 +242,7 @@ error.
 
 ### 3.8 ESP disk image
 
-`vx` writes, itself (no mtools): a 64 MiB raw disk, protective MBR, primary and
+`vx` writes, itself (no mtools): a 96 MiB raw disk, protective MBR, primary and
 backup GPT, one EFI System Partition from 1 MiB, FAT32 with 512-byte clusters,
 8.3 and long names, files from a list of (path, bytes). Every GUID, serial and
 timestamp is fixed, so equal inputs give equal images. It refuses a file set
@@ -326,7 +326,7 @@ except inside the one wait.
 | path | 1024 bytes | error |
 | `module` file | 64 KiB | error |
 | one header hashed | 1 MiB | error |
-| FAT files; image | 256; 64 MiB | error before writing |
+| FAT files; image | 256; 96 MiB | error before writing |
 | proof image in memory | 16 MiB | loader refuses |
 
 ## 7. Tests
