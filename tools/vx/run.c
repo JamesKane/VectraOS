@@ -1083,7 +1083,8 @@ void node_disk(struct config *c, const char *arch, const struct node_contents *n
                const char *image_path_out, const char *esp_dir)
 {
     enum { COPY = 4096 };
-    static const struct scenario sc = {.system = "none", .node = true, .cmdline = {"trace=1\n"}};
+    const struct scenario sc = {
+        .system = node->stray ? "node-stray" : "none", .node = true, .cmdline = {"trace=1\n"}};
     struct image_esp esp = {.arm64 = !strcmp(arch, "arm64")};
     esp.loader.data = load(image_path(c, arch, "efi", module_named(c, "loader")), &esp.loader.size);
     static struct slot_data slot;

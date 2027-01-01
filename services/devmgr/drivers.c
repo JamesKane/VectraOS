@@ -680,6 +680,13 @@ bool drivers_unplug(const char *name)
     return true;
 }
 
+void drivers_stray_all(void)
+{
+    for (unsigned i = 0; i < drivers.count; i++)
+        if (drivers.bound[i].ready)
+            (void)vx_signal_raise(drivers.bound[i].ping, DRV_STRAY);
+}
+
 bool drivers_fault(const char *name, uint64_t bit)
 {
     const struct bound *b = named(name);

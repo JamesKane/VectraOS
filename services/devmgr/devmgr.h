@@ -70,6 +70,10 @@ struct segment *segment_of(struct machine *m, uint16_t number);
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree);
 // ctl "restart NAME", NAME as under dev/<class>/.
 bool drivers_restart(const char *name);
+#if VX_DEBUG
+// DRV_STRAY to every ready driver: for a board, where nothing outside can name one.
+void drivers_stray_all(void);
+#endif
 // Every driver quiesced and ended for good, for a warm boot or power off.
 void drivers_shutdown(void);
 #if VX_DEBUG

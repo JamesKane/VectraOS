@@ -107,6 +107,14 @@ static uint64_t clock_now(void *ctx)
     return drv_now();
 }
 
+void drv_say_faults(const char *name, const struct vx_stream_fault *fault, uint64_t count)
+{
+    for (uint64_t i = 0; i < count; i++)
+        vx_print("%s: DMA refused: %s at %llx, %llu times", name,
+                 fault[i].direction & VX_MAP_WRITE ? "write" : "read",
+                 (unsigned long long)fault[i].address, (unsigned long long)fault[i].count);
+}
+
 struct dispatcher *drv_begin(const struct driver *driver)
 {
     memset(&host, 0, sizeof host);

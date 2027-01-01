@@ -167,6 +167,13 @@ static void die(struct dispatch_timer *t)
     (void)t;
     vx_exits(1, "devmgr: told to die");
 }
+
+static void stray_all(struct dispatch_timer *t)
+{
+    (void)t;
+    vx_print("devmgr: told to stray: each driver's next DMA is refused");
+    drivers_stray_all();
+}
 #endif
 
 int vx_main(void)
@@ -207,6 +214,13 @@ int vx_main(void)
         vx_exits(2, "devmgr: cannot serve");
     for (unsigned i = 1; vx_arg(i); i++) {
 #if VX_DEBUG
+        // A board's provoked DMA fault (M06 exit), once the session is up.
+        if (!strcmp(vx_arg(i), "stray")) {
+            static struct dispatch_timer astray;
+            dispatch_timer_arm(&devmgr.loop, &astray, devmgr_now() + UINT64_C(30000000000), 0,
+                               stray_all);
+            continue;
+        }
         // The boot scenario of its own death: once its drivers have started.
         if (!strcmp(vx_arg(i), "die")) {
             static struct dispatch_timer death;

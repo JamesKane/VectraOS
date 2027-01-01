@@ -356,6 +356,7 @@ static void interrupted(void)
     struct vx_stream_fault fault[4];
     uint64_t faults = 0;
     if (vx_stream_faults(blk.drv->stream, fault, 4, &faults) == VX_OK && faults) {
+        drv_say_faults("virtio-blk", fault, faults);
         after_reset(drvq_reset(&blk.q, PORT_ERROR_IO), PORT_ERROR_IO);
         return;
     }

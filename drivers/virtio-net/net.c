@@ -23,6 +23,8 @@
 #define SENDS 32u
 #define SLOTS (PORT_CLIENTS * PORT_DEPTH)
 
+static bool astray; // a test: the next frame's DMA goes somewhere it may not
+
 static struct {
     struct drv *drv;
     struct drv_virtio dev;
@@ -114,6 +116,10 @@ static bool transmit(void *ctx, unsigned n, struct port_io *io)
     for (unsigned i = 0; i < io->segments; i++)
         s[i + 1] =
             (struct virtq_segment){io->segment[i].address, (uint32_t)io->segment[i].length, false};
+    // A gigabyte outside every attach.
+    if (astray)
+        s[1].address += UINT64_C(1) << 30;
+    astray = false;
     // The cookie is the slot's number, from 1.
     if (!virtq_add(&net.tx, s, io->segments + 1, (void *)(uintptr_t)(n + 1)))
         return false;
@@ -239,6 +245,7 @@ static void interrupted(void)
     struct vx_stream_fault fault[4];
     uint64_t faults = 0;
     if (vx_stream_faults(net.drv->stream, fault, 4, &faults) == VX_OK && faults) {
+        drv_say_faults("virtio-net", fault, faults);
         after_reset(drvq_reset(&net.q, PORT_ERROR_IO));
         return;
     }
@@ -332,6 +339,11 @@ static bool quiesce(void)
     return virtio_reset(&net.dev.hw) == VIRTIO_OK;
 }
 
+static void stray(void)
+{
+    astray = true;
+}
+
 int vx_main(void)
 {
     static const struct driver driver = {.name = "virtio-net",
@@ -341,6 +353,7 @@ int vx_main(void)
                                          .quiesce = quiesce,
                                          .deadline = deadline,
                                          .expired = expired,
+                                         .stray = stray,
                                          .port = &net.port,
                                          .host = &host};
     drv_run(&driver);

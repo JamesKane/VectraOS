@@ -45,6 +45,7 @@ static struct {
     struct port_io *watch[PORT_CLIENTS]; // link requests
     uint64_t poll_at;                    // look again then; 0: no need
     bool quiet;                          // quiesced: the chip is not started, unmasked or fed again
+    bool stray;                          // a test: the next frame's DMA goes astray
     uint64_t received, sent, dropped, errors, interrupts;
 } rge;
 
@@ -200,8 +201,13 @@ static bool transmit(void *ctx, unsigned n, struct port_io *io)
         unsigned i = (first + k) % TX_RING;
         struct rge_desc *d = tx_desc(i);
         d->word[1] = 0;
-        d->word[2] = (uint32_t)io->segment[k].address;
-        d->word[3] = (uint32_t)(io->segment[k].address >> 32);
+        uint64_t address = io->segment[k].address;
+        // A test: the frame read 256 GiB away, outside every attach.
+        if (rge.stray)
+            address += UINT64_C(1) << 38;
+        rge.stray = false;
+        d->word[2] = (uint32_t)address;
+        d->word[3] = (uint32_t)(address >> 32);
         uint32_t command = RGE_DESC_OWN | (uint32_t)io->segment[k].length |
                            (i == TX_RING - 1 ? RGE_DESC_EOR : 0) | (k == 0 ? RGE_DESC_SOF : 0) |
                            (k == io->segments - 1 ? RGE_DESC_EOF : 0);
@@ -429,6 +435,7 @@ static void interrupted(void)
     struct vx_stream_fault fault[4];
     uint64_t faults = 0;
     if (vx_stream_faults(rge.drv->stream, fault, 4, &faults) == VX_OK && faults) {
+        drv_say_faults("rge", fault, faults);
         after_reset(drvq_reset(&rge.q, PORT_ERROR_IO));
         return;
     }
@@ -547,6 +554,11 @@ static bool quiesce(void)
     return rge_stop(&rge.chip);
 }
 
+static void stray(void)
+{
+    rge.stray = true;
+}
+
 int vx_main(void)
 {
     static const struct driver driver = {.name = "rge",
@@ -556,6 +568,7 @@ int vx_main(void)
                                          .quiesce = quiesce,
                                          .deadline = deadline,
                                          .expired = expired,
+                                         .stray = stray,
                                          .port = &rge.port,
                                          .host = &host};
     drv_run(&driver);

@@ -231,6 +231,7 @@ static int node(int argc, char **argv)
 static int disk(int argc, char **argv)
 {
     const char *name = nullptr, *out = nullptr, *esp = nullptr, *net = nullptr, *arch = "arm64";
+    bool stray = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             config.variant = "release";
@@ -241,16 +242,19 @@ static int disk(int argc, char **argv)
             esp = argv[++i];
         else if (!strcmp(argv[i], "--net") && i + 1 < argc)
             net = argv[++i];
+        else if (!strcmp(argv[i], "--stray"))
+            stray = true;
         else if (!name)
             name = argv[i];
         else if (!out)
             out = argv[i];
         else
-            die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release]");
+            die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release] "
+                "[--stray]");
     }
     if (!out)
-        die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release]");
-    struct node_contents contents = {};
+        die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release] [--stray]");
+    struct node_contents contents = {.stray = stray};
     uint8_t public[32], host[32];
     remote_node_key(name, contents.key, public);
     remote_host_public(host);

@@ -113,6 +113,8 @@ struct node_contents {
     uint8_t key[32];   // the node's private key
     const char *trust; // the trust list
     const char *net;   // the network settings; null: none
+    // devmgr has its drivers' DMA go astray after 30 s (a debug build).
+    bool stray;
 };
 // This tree's system as a disk image (platform §3.6) at image_path, and its
 // ESP's files as a tree under esp_dir (null: not wanted).

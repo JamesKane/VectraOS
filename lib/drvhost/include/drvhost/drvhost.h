@@ -30,6 +30,8 @@ struct driver {
     const struct port_host_ops *host;
 };
 
+// Says what a unit refused this driver's device: the log's evidence of a fault.
+void drv_say_faults(const char *name, const struct vx_stream_fault *fault, uint64_t count);
 // Everything up to the loop, which a host test steps itself: probes, serves and
 // says ready. A device that cannot be driven ends the program.
 struct dispatcher *drv_begin(const struct driver *driver);

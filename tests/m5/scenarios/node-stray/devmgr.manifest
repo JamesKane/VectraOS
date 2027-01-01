@@ -1,0 +1,13 @@
+# devmgr, which has each driver's DMA go astray after 30 s: a board's provoked
+# fault (M06 exit). `vx disk --stray`.
+service devmgr
+program devmgr
+arg stray
+describe devices and their drivers
+# Per client: a grant's words say who may command a driver.
+export per-client
+shutdown ctl shutdown
+resource mmio
+loads
+mount /bin bootfs/bin
+mount /boot/drivers bootfs/drivers

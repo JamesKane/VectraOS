@@ -436,7 +436,7 @@ static void check_net(struct ns *ns)
     unsigned buffer = 0;
     uint8_t *at = nullptr;
     uint64_t mac = 0, mtu = 0, link = 0;
-    bool open = false;
+    [[maybe_unused]] bool open = false; // read by an assert
     while (ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) ||
            port_open(&p, vx_self(), service))
         awaiting("net0");
