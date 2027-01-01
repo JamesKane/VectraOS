@@ -181,7 +181,7 @@ static void solicit_routers(struct inet *s)
 enum inet_error inet6_source(const struct inet *s, const struct inet_addr *destination,
                              struct inet_addr *source)
 {
-    if (inet_addr_loopback(destination) || inet_is_ours(s, destination)) {
+    if (inet_addr_loopback(destination) || inet_owns(s, destination)) {
         *source = *destination;
         return INET_OK;
     }
@@ -244,6 +244,27 @@ static bool next_hop(const struct inet *s, const struct inet_addr *destination,
     return false;
 }
 
+unsigned inet6_reach(const struct inet *s, const struct inet_addr *destination)
+{
+    if (!s->six.up)
+        return 0;
+    if (inet_addr_linklocal(destination) || inet_addr_multicast(destination)) {
+        for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
+            if (s->neighbour[i].state != INET_FREE &&
+                inet_addr_eq(&s->neighbour[i].address, destination))
+                return 3;
+        }
+        return s->six.address[0].state == INET6_PREFERRED ? 1 : 0;
+    }
+    bool global = false;
+    for (unsigned i = 1; i < INET6_ADDRESSES; i++)
+        global = global || usable(&s->six.address[i]);
+    struct inet_addr next;
+    if (!global || !next_hop(s, destination, &next))
+        return global ? 1 : 0;
+    return inet_addr_eq(&next, destination) ? 3 : 2;
+}
+
 enum inet_error inet6_send(struct inet *s, uint8_t protocol, const struct inet_addr *source,
                            const struct inet_addr *destination, const uint8_t *payload,
                            size_t length, uint64_t now)
@@ -260,7 +281,7 @@ enum inet_error inet6_send(struct inet *s, uint8_t protocol, const struct inet_a
     }
     uint8_t packet[INET_FRAME_MAX - ETHER];
     uint8_t hops = s->six.hop_limit ? s->six.hop_limit : TTL;
-    if (inet_is_ours(s, destination)) {
+    if (inet_owns(s, destination)) {
         inet_loop(s, packet, header(packet, protocol, &from, destination, payload, length, hops));
         return INET_OK;
     }
@@ -668,7 +689,7 @@ static void error(struct inet *s, const uint8_t *m, size_t length)
     struct inet_addr source, destination;
     memcpy(source.b, ip + 8, 16);
     memcpy(destination.b, ip + 24, 16);
-    if (!inet_is_ours(s, &source))
+    if (!inet_owns(s, &source))
         return;
     enum inet_unreachable why = INET_UNREACHABLE_HOST;
     uint32_t mtu = 0;
@@ -737,7 +758,7 @@ static void icmp6(struct inet *s, const uint8_t *frame_mac, const struct inet_ad
 
 static bool for_us(const struct inet *s, const struct inet_addr *to)
 {
-    if (inet_addr_eq(to, &all_nodes) || inet_is_ours(s, to))
+    if (inet_addr_eq(to, &all_nodes) || inet_owns(s, to))
         return !inet_addr_loopback(to);
     for (unsigned i = 0; i < INET6_ADDRESSES; i++) {
         const struct inet6_address *a = &s->six.address[i];
@@ -780,7 +801,7 @@ void inet6_input(struct inet *s, const uint8_t *frame_mac, const uint8_t *ip, si
             return;
         }
         const struct inet6_address *mine = address_of(s, &from);
-        if (mine && usable(mine)) {
+        if ((mine && usable(mine)) || inet_is_ours(s, &from)) {
             s->count.conflicts++;
             return;
         }

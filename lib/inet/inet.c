@@ -321,7 +321,20 @@ static enum inet_error send4(struct inet *s, uint8_t protocol, const struct inet
     return INET_OK;
 }
 
-bool inet_is_ours(const struct inet *s, const struct inet_addr *address)
+bool inet_join(struct inet_set *set, struct inet *s)
+{
+    unsigned i = 0;
+    while (i < set->count && set->at[i] != s)
+        i++;
+    if (i == INET_INTERFACES)
+        return false;
+    set->at[i] = s;
+    set->count += i == set->count;
+    s->set = set;
+    return true;
+}
+
+bool inet_owns(const struct inet *s, const struct inet_addr *address)
 {
     if (inet_addr_loopback(address))
         return true;
@@ -336,10 +349,67 @@ bool inet_is_ours(const struct inet *s, const struct inet_addr *address)
     return false;
 }
 
+// The interface of s's set that has the address, or null.
+static struct inet *owner(const struct inet *s, const struct inet_addr *address)
+{
+    for (unsigned i = 0; i < s->set->count; i++) {
+        if (inet_owns(s->set->at[i], address))
+            return s->set->at[i];
+    }
+    return nullptr;
+}
+
+bool inet_is_ours(const struct inet *s, const struct inet_addr *address)
+{
+    return s->set ? owner(s, address) != nullptr : inet_owns(s, address);
+}
+
+// As inet6_reach, for IPv4: a network the destination is on, the longest
+// first, then a gateway, then any address.
+static unsigned reach4(const struct inet *s, uint32_t destination)
+{
+    if (!s->address)
+        return 0;
+    if (s->mask && (destination & s->mask) == (s->address & s->mask))
+        return 3 + (unsigned)__builtin_popcount(s->mask);
+    return s->gateway ? 2 : 1;
+}
+
+// The interface something for `destination` leaves by, when no source says.
+static struct inet *route(const struct inet *s, const struct inet_addr *destination)
+{
+    struct inet *best = (struct inet *)s;
+    if (!s->set || inet_addr_loopback(destination))
+        return best;
+    struct inet *own = owner(s, destination);
+    if (own)
+        return own;
+    bool four = inet_addr_is_v4(destination);
+    uint32_t to = four ? inet_addr_v4(destination) : 0;
+    if (four && (to == INET_BROADCAST || multicast(to)))
+        return best;
+    unsigned most = four ? reach4(s, to) : inet6_reach(s, destination);
+    for (unsigned i = 0; i < s->set->count; i++) {
+        struct inet *k = s->set->at[i];
+        unsigned r = four ? reach4(k, to) : inet6_reach(k, destination);
+        if (r > most)
+            best = k, most = r;
+    }
+    return best;
+}
+
 enum inet_error inet_send(struct inet *s, uint8_t protocol, const struct inet_addr *source,
                           const struct inet_addr *destination, const uint8_t *payload,
                           size_t length, uint64_t now)
 {
+    struct inet *by = nullptr;
+    // To ourselves first, whichever address is the source's.
+    if (s->set && !inet_addr_loopback(destination)) {
+        by = owner(s, destination);
+        if (!by && source && !inet_addr_loopback(source))
+            by = owner(s, source);
+    }
+    s = by ? by : route(s, destination);
     if (inet_addr_is_v4(destination))
         return send4(s, protocol, source, inet_addr_v4(destination), payload, length, now);
     return inet6_send(s, protocol, source, destination, payload, length, now);
@@ -410,6 +480,7 @@ uint64_t inet_deadline(const struct inet *s)
 
 size_t inet_payload_max(const struct inet *s, const struct inet_addr *destination)
 {
+    s = route(s, destination);
     if (inet_addr_is_v4(destination))
         return INET_PAYLOAD_MAX;
     return (size_t)(s->six.mtu ? s->six.mtu : INET_FRAME_MAX - ETHER) - IPV6;
@@ -418,6 +489,7 @@ size_t inet_payload_max(const struct inet *s, const struct inet_addr *destinatio
 enum inet_error inet_source(const struct inet *s, const struct inet_addr *destination,
                             struct inet_addr *source)
 {
+    s = route(s, destination);
     if (!inet_addr_is_v4(destination))
         return inet6_source(s, destination, source);
     uint32_t to = inet_addr_v4(destination);
@@ -492,6 +564,71 @@ static void icmp_input(struct inet *s, uint32_t source, uint32_t destination, co
     }
 }
 
+// One IPv4 fragment: `n` bytes at `offset` of the datagram it is part of. The
+// whole datagram when this was the last piece missing, else null. Anything odd
+// gives the datagram up: a piece over another, two ends, more than fits.
+static struct inet_reassembly *reassemble(struct inet *s, const uint8_t *ip, const uint8_t *data,
+                                          size_t n, uint64_t now)
+{
+    uint16_t field = be16(ip + 6), id = be16(ip + 4);
+    size_t offset = (size_t)(field & 0x1fff) * 8, end = offset + n;
+    bool more = field & 0x2000;
+    uint32_t source = be32(ip + 12), destination = be32(ip + 16);
+    struct inet_reassembly *r = nullptr, *room = nullptr;
+    for (unsigned i = 0; i < INET_REASSEMBLIES; i++) {
+        struct inet_reassembly *k = &s->reassembly[i];
+        if (k->until && now >= k->until) {
+            k->until = 0;
+            s->count.fragments++;
+        }
+        if (k->until && k->source == source && k->destination == destination && k->id == id &&
+            k->protocol == ip[9])
+            r = k;
+        else if (!room || k->until < room->until) // a free one, else the oldest
+            room = k;
+    }
+    // All but the last are whole blocks of 8, and none is empty.
+    bool bad = !n || (more && n % 8) || end > INET_PAYLOAD_MAX;
+    if (!bad && r)
+        bad = r->total ? (more ? end >= r->total : true) : false;
+    if (!bad && r) {
+        for (size_t b = offset / 8; !bad && b < (end + 7) / 8; b++)
+            bad = r->have[b / 64] >> (b % 64) & 1;
+        // An end short of what is already held.
+        for (size_t b = (end + 7) / 8; !bad && !more && b < sizeof r->have * 8; b++)
+            bad = r->have[b / 64] >> (b % 64) & 1;
+    }
+    if (bad) {
+        if (r)
+            r->until = 0;
+        s->count.fragments++;
+        return nullptr;
+    }
+    if (!r) {
+        r = room;
+        if (r->until)
+            s->count.fragments++; // it gives way
+        r->until = now + INET_REASSEMBLY_NS;
+        r->source = source;
+        r->destination = destination;
+        r->id = id;
+        r->protocol = ip[9];
+        r->total = r->received = 0;
+        memset(r->have, 0, sizeof r->have);
+    }
+    memcpy(r->data + offset, data, n);
+    for (size_t b = offset / 8; b < (end + 7) / 8; b++)
+        r->have[b / 64] |= UINT64_C(1) << (b % 64);
+    r->received = (uint16_t)(r->received + n);
+    if (!more)
+        r->total = (uint16_t)end;
+    // Nothing overlaps and nothing lies past the end, so the count says it all.
+    if (!r->total || r->received != r->total)
+        return nullptr;
+    r->until = 0;
+    return r;
+}
+
 static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_t now, bool looped)
 {
     if (length < IPV4 || ip[0] >> 4 != 4) {
@@ -520,21 +657,26 @@ static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_
             s->count.not_ours++;
             return;
         }
-        if (broadcast(s, source) || multicast(source) || (s->address && source == s->address)) {
+        const struct inet_addr sender = inet_v4(source);
+        if (broadcast(s, source) || multicast(source) || inet_is_ours(s, &sender)) {
             s->count.malformed++;
             return;
         }
     }
-    if (be16(ip + 6) & 0x3fff) { // more fragments, or an offset
-        s->count.fragments++;
-        return;
-    }
     const uint8_t *payload = ip + header;
+    size_t size = total - header;
+    if (be16(ip + 6) & 0x3fff) { // more fragments, or an offset
+        const struct inet_reassembly *r = reassemble(s, ip, payload, size, now);
+        if (!r)
+            return;
+        payload = r->data; // the slot is free, and nothing fills it before we return
+        size = r->total;
+    }
     if (ip[9] == INET_PROTO_ICMP)
-        icmp_input(s, source, destination, payload, total - header, now);
+        icmp_input(s, source, destination, payload, size, now);
     else {
         const struct inet_addr from = inet_v4(source), to = inet_v4(destination);
-        s->ops.deliver(s->ops.ctx, ip[9], &from, &to, payload, total - header);
+        s->ops.deliver(s->ops.ctx, ip[9], &from, &to, payload, size);
     }
 }
 

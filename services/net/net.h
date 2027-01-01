@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Between the files of net (services §3.1). One thread, the dispatcher's, owns
-// the stack, the conversations and the card.
+// the stack, the conversations and the cards.
 #pragma once
 #include <inet/dhcp.h>
 #include <inet/netconf.h>
@@ -14,20 +14,29 @@
 
 #define SECOND UINT64_C(1000000000)
 
+// ipifc/N: a card's interface. N is the card's, netN under /dev/net. 0 is there
+// from the start; the others from when their card is first seen. None goes.
+struct iface {
+    unsigned index;
+    struct inet inet;
+    struct dhcp dhcp;
+    struct netconf config; // what ctl has changed, and of 0 the node file's
+    uint8_t seed[32];      // for DHCP's ids
+    bool started;          // it has a MAC address
+    bool link;             // the card's port is open and its link up
+};
+
 struct net {
     struct dispatcher loop;
     struct dispatch_timer timer; // the stack's next deadline
     struct nodetree *tree;
     struct nodeserve serve;
 
-    struct inet inet;
-    struct tcp tcp;
-    struct dhcp dhcp;
-    struct netconf config; // the node file's, and what ctl has changed since
-    uint8_t seed[32];      // for DHCP's ids
-    bool started;          // the stack has a MAC address
-    bool link;             // the card's port is open and its link up
-    bool relinquish;       // the address went: connections are to be dropped
+    struct inet_set set;
+    struct iface *iface[INET_INTERFACES]; // null: no card has had that number
+    struct tcp tcp;                       // one over all the interfaces
+    bool started;                         // some interface has a MAC address
+    bool relinquish;                      // an address went: its connections are to be dropped
 };
 
 extern struct net net;
@@ -37,27 +46,34 @@ uint32_t net_random(void);
 
 // ---- nic.c ----
 
-// Opens the card's port if it is not open. Waits for other services, so it is
-// not for a dispatcher's handler.
+// Opens the port of each card that is not open. Waits for other services, so it
+// is not for a dispatcher's handler.
 void nic_open(struct ns *ns);
-bool nic_is_open(void);
-void nic_send(const uint8_t *frame, size_t length);
-uint64_t nic_dropped(void);
+// No card is open, or one that was is not: it is looked for often.
+bool nic_waiting(void);
+void nic_send(unsigned index, const uint8_t *frame, size_t length);
+uint64_t nic_dropped(unsigned index);
 
 // ---- the stack (main.c) ----
 
-// A frame from the card.
-void net_input(const uint8_t *frame, size_t length);
-// The card is open, with this address.
-void net_link(const uint8_t mac[INET_MAC], bool up);
+// Makes ipifc/index if it is not there. False: no memory.
+bool net_add_interface(unsigned index);
+// What the conversations ask through: interface 0's, which sees them all.
+struct inet *net_stack(void);
+// A frame from card `index`.
+void net_input(unsigned index, const uint8_t *frame, size_t length);
+// Card `index` is open, with this address.
+void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up);
+// Card `index`'s port has been closed.
+void net_unlink(unsigned index);
 
 // ---- conv.c ----
 
 bool conv_setup(struct treenode *root);
 struct tcp_conn *conv_accept(struct tcp_conn *listener);
 void conv_event(struct tcp_conn *c);
-// An address is gone: every connection, or those on the IPv4 one.
-void conv_drop(const char *why, bool v4_only);
+// An address is gone: every connection that was on one that is ours no more.
+void conv_drop(const char *why);
 void conv_udp_input(const struct inet_addr *source, const struct inet_addr *destination,
                     const struct inet_udp *udp);
 void conv_udp_failed(const struct inet_addr *destination, enum inet_unreachable why,

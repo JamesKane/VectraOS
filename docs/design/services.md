@@ -91,7 +91,7 @@ Every wait takes a deadline and a leeway ([kernel §3.1](kernel.md)). Any wait o
 
 (The "kept" rows for gate, factotum, plumber are proposed; the original keeps none of them.)
 
-What gate and net need in order to be reached (the node files: node key, trusted keys, network settings) must be readable before any volume opens. It is kept unencrypted in `\vectra\node\` on the ESP (decision 25), so anyone with the disk can impersonate the node. The boot stage reads it and it arrives in memory at userboot ([platform §3.3](platform.md)), so holding a session needs no disk driver. Changes (`trust`, settings) are written back through the ESP service; where that is not up they last until reset.
+What gate and net need in order to be reached (the node files: node key, trusted keys, network settings) must be readable before any volume opens. It is kept unencrypted in `\vectra\node\` on the ESP (decision 25), so anyone with the disk can impersonate the node. The boot stage reads it and it arrives in memory at userboot ([platform §3.3](platform.md)), so holding a session needs no disk driver. Changes (`trust`, settings) are written back through the ESP service; where that is not up they last until reset. (M5 writes `trust` back and not the network settings, §3.1.)
 
 ### 2.6 Persistent files
 Replace files atomically: write `name.new`, sync, rename. Never overwrite in place then truncate `[changed: F-services-17]`. One mount point for the writable volume for all services: `/data` `[changed: F-services-30]`.
@@ -157,6 +157,16 @@ Internal structure (proposed):
 - Table sizes are one constant per protocol, and the number advertised equals the number that works: e.g. 64 TCP and 32 UDP conversations, TIME-WAIT kept outside the connection table `[changed: F-services-21]`. Buffers allocated per live connection (proposed 256 KiB each way, grown on demand).
 
 `ipifc/N/status` reports only real values `[changed: F-services-29]`.
+
+**As built in M5.**
+
+- *Tree.* `tcp`, `udp`, `ipifc/N`, `iproute`, `arp`, `ndp` and `ctl` (the launcher's grant records); `cs` and `dns` come from ndb's union mount. Not built: `log` (net's messages go to the kernel log, which the log service serves, §3.6a) and `ether0/` (devmgr publishes a card as one port service, `/dev/net/netN`, with no tree to mount).
+- *ctl.* `keepalive [ms]` is off until written (RFC 9293 §3.8.4), 30000 without a number, 0 off, otherwise 100 to 3600000; three probes unanswered end the connection. gate writes it to every connection it takes or dials. `ttl` and `tos` are refused.
+- *Data path.* A read or a write of `data` is a call. No ring attaches (D67/D93): the server library and the node session have no bulk attach for a file yet, so `net.stream_calls` and `net.copies` (§5) are not checked. A connection has 64 KiB to send and 16 KiB to receive, allocated when it connects or is accepted, not 256 KiB grown on demand: 12 receive buffers are posted to a card and there is no SACK, so a wider window would be lost in part and sent again.
+- *IPv4 fragments* are reassembled into at most 1480 bytes of payload (what one unfragmented datagram carries here), four datagrams at once per interface, each for 15 s; an overlap or an odd field drops the datagram. Ours go out with DF set. IPv6 fragments are dropped.
+- *Interfaces.* Up to four; `ipifc/N` is card `netN`. `ipifc/0` is there from the start, another from when its card is first seen (within 10 s once net has run for 30 s). The node file sets interface 0; the others ask DHCP until their `ctl` says otherwise. One TCP spans them. A datagram leaves by the interface that has its source address, else the one whose network (longest first), then gateway (lowest number), leads to the destination; there are no metrics, no zone in an address (a link-local peer not yet heard from is asked on interface 0), and nothing is forwarded from one to another. Broadcasts leave by interface 0. ndb reads `ipifc/0/status` alone, so the DNS servers another interface is told of are not used.
+- *Settings* changed through `ctl` are not written back: `node-net` is read-only ([M05-1](../milestones/lld/M05-1-session-trust.md) §3.4), which is followed where §2.5 says otherwise.
+- *TCP* has no timestamps or SACK.
 
 ### 3.2 ndb: cs and dns
 

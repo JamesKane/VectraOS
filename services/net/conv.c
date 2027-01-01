@@ -4,7 +4,8 @@
 //   tcp/clone    a read gives "N\n": a new conversation, owned by that open
 //                and gone when it is closed or its session ends
 //   tcp/N/ctl    one command a write: connect A!P (held until it is answered),
-//                announce [A!|*!]P, hangup (abort), close (send FIN)
+//                announce [A!|*!]P, hangup (abort), close (send FIN),
+//                keepalive [ms] (connected; 30000 with no number, 0 turns it off)
 //   tcp/N/data   a read waits for bytes, 0 at the peer's FIN; a write waits for
 //                room and may take less than it is given
 //   tcp/N/listen a read waits for a call and gives "M\n": a new conversation,
@@ -35,6 +36,9 @@ enum {
     SEND = 64 * 1024,
 };
 #define LINGER_NS (30 * SECOND)
+// The shortest and longest keep-alive interval taken, in milliseconds.
+#define KEEPALIVE_MIN_MS 100u
+#define KEEPALIVE_MAX_MS 3600000u
 #define EPHEMERAL 49152u
 
 enum kind : uint8_t {
@@ -231,18 +235,20 @@ static void end(struct conv *c, const char *why)
     wake(c);
 }
 
-// Whether a conversation is on the interface's IPv4 address.
-static bool on_v4(const struct conv *c)
+// Whether a conversation's own address is one we have no longer.
+static bool stranded(const struct conv *c)
 {
     const struct inet_addr *local = c->udp ? &c->local : &c->conn.local;
-    return inet_addr_is_v4(local) && !inet_addr_loopback(local);
+    // A datagram to a group made its call: that address was never ours.
+    return !inet_addr_any(local) && !inet_addr_multicast(local) &&
+           !inet_is_ours(net_stack(), local);
 }
 
-void conv_drop(const char *why, bool v4_only)
+void conv_drop(const char *why)
 {
     for (unsigned i = 0; i < CONVS; i++) {
         struct conv *c = &convs[i];
-        if (v4_only && !on_v4(c))
+        if (!stranded(c))
             continue;
         if (c->kind == DIALED || c->kind == ACCEPTED)
             end(c, why);
@@ -480,7 +486,7 @@ static bool udp_port_used(uint16_t port)
 static enum node_error udp_connect(struct conv *c, const struct inet_addr *address, uint16_t port)
 {
     struct inet_addr local;
-    enum inet_error e = inet_source(&net.inet, address, &local);
+    enum inet_error e = inet_source(net_stack(), address, &local);
     if (e) {
         c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
         return NODE_ERROR_IO;
@@ -540,7 +546,7 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
     if (c->udp)
         return udp_connect(c, &address, port);
     struct inet_addr local;
-    enum inet_error e = inet_source(&net.inet, &address, &local);
+    enum inet_error e = inet_source(net_stack(), &address, &local);
     if (e) {
         c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
         return NODE_ERROR_IO;
@@ -580,7 +586,7 @@ static enum node_error announce(struct conv *c, const char *s, const char *end_o
     }
     if (!one_address(&address)) {
         address = (struct inet_addr){};
-    } else if (!inet_is_ours(&net.inet, &address)) {
+    } else if (!inet_is_ours(net_stack(), &address)) {
         c->err = "not our address";
         return NODE_ERROR_INVALID;
     }
@@ -604,6 +610,22 @@ static enum node_error announce(struct conv *c, const char *s, const char *end_o
         return NODE_ERROR_EXISTS;
     }
     c->kind = LISTENING;
+    return NODE_OK;
+}
+
+// text: the milliseconds, or null for the usual interval.
+static enum node_error keepalive(struct conv *c, const char *text, const char *end_of)
+{
+    uint32_t ms = (uint32_t)(TCP_KEEPALIVE_NS / 1000000);
+    if (text && (!number(&text, end_of, KEEPALIVE_MAX_MS, &ms) || text != end_of ||
+                 (ms && ms < KEEPALIVE_MIN_MS)))
+        return NODE_ERROR_INVALID;
+    if ((c->kind != DIALED && c->kind != ACCEPTED) || !c->conn.syn_acked ||
+        c->conn.state == TCP_CLOSED) {
+        c->err = "not connected";
+        return NODE_ERROR_INVALID;
+    }
+    tcp_keepalive(&net.tcp, &c->conn, (uint64_t)ms * 1000000, net_now());
     return NODE_OK;
 }
 
@@ -633,7 +655,9 @@ static enum node_error command(struct conv *c, const char *s, size_t n)
         wake(c);
         return NODE_OK;
     }
-    // keepalive, ttl and tos are not built: refused, never ignored.
+    if (n >= 9 && !memcmp(s, "keepalive", 9) && (n == 9 || s[9] == ' ') && !c->udp)
+        return keepalive(c, n == 9 ? nullptr : s + 10, end_of);
+    // ttl and tos are not built: refused, never ignored.
     return NODE_ERROR_UNSUPPORTED;
 }
 
@@ -740,7 +764,7 @@ static enum node_error data_write(void *ctx, void *open, uint64_t offset, const 
             c->refused = false;
             return NODE_ERROR_IO;
         }
-        enum inet_error e = inet_udp_send(&net.inet, c->local_port, &c->local, &c->remote,
+        enum inet_error e = inet_udp_send(net_stack(), c->local_port, &c->local, &c->remote,
                                           c->remote_port, data, size, net_now());
         if (e == INET_TOO_BIG) {
             c->err = "too long";

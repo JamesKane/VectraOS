@@ -205,7 +205,14 @@ static void echo(struct ns *ns)
     EXPECT(field(ns, &c, "local", "10.0.2.15!"));
     EXPECT(field(ns, &c, "remote", ECHO));
     EXPECT(command(&c, "connect " ECHO) == NODE_ERROR_EXISTS);
-    EXPECT(command(&c, "keepalive") == NODE_ERROR_UNSUPPORTED);
+    // Keep-alive on a short interval: the connection outlasts several, since the
+    // host answers the probes.
+    EXPECT(command(&c, "ttl 3") == NODE_ERROR_UNSUPPORTED);
+    EXPECT(command(&c, "keepalive 5") == NODE_ERROR_INVALID);
+    EXPECT(command(&c, "keepalive") == 0);
+    EXPECT(command(&c, "keepalive 100") == 0);
+    nap(700);
+    EXPECT(field(ns, &c, "status", "Established"));
 
     // Both ways, a piece at a time.
     static uint8_t out[4096];
@@ -732,14 +739,104 @@ static void names(struct ns *ns)
     verdict("dns");
 }
 
+// ---- table limits (services §3.1: 64 TCP, 32 UDP, 32 a client) ----
+
+// A clone open and read: the conversation is held until the file is closed.
+static int32_t take(struct ns *ns, const char *path, struct ns_file **f)
+{
+    char text[16];
+    uint32_t got = 0;
+    *f = nullptr;
+    int32_t e = ns_open(ns, path, f);
+    if (!e)
+        e = ns_read(*f, 0, text, sizeof text, NODE_IO_FLAGS_WAIT, &got);
+    if (e && *f) {
+        ns_close(*f);
+        *f = nullptr;
+    }
+    return e;
+}
+
+static void count_conv(void *ctx, const char *name, enum node_kind kind)
+{
+    (void)kind;
+    *(unsigned *)ctx += name[0] >= '0' && name[0] <= '9';
+}
+
+// The conversations with a directory: those some client holds.
+static bool wait_convs(struct ns *ns, const char *dir, unsigned least, unsigned most)
+{
+    unsigned n = 0;
+    for (unsigned tries = 0; tries < 600; tries++, nap(50)) {
+        n = 0;
+        if (!ns_list(ns, dir, count_conv, &n) && n >= least && n <= most)
+            return true;
+    }
+    vx_print("netcheck: %s has %u conversations", dir, n);
+    return false;
+}
+
+// Run as `arg fill`, twice over: a client holds all it may, until netcheck
+// opens a UDP conversation.
+static void fill(struct ns *ns)
+{
+    static struct ns_file *held[32];
+    for (unsigned i = 0; i < 32; i++)
+        EXPECT(!take(ns, "/net/tcp/clone", &held[i]));
+    struct ns_file *more;
+    EXPECT(take(ns, "/net/tcp/clone", &more) == NODE_ERROR_NO_SPACE);
+    EXPECT(take(ns, "/net/udp/clone", &more) == NODE_ERROR_NO_SPACE); // of both together
+    verdict("limit-client");
+    EXPECT(wait_convs(ns, "/net/udp", 1, 32));
+    for (unsigned i = 0; i < 32; i++) {
+        if (held[i])
+            ns_close(held[i]);
+    }
+}
+
+static void limits(struct ns *ns)
+{
+    // The fillers hold 64, and this client none: the next is one too many.
+    EXPECT(wait_convs(ns, "/net/tcp", 64, 64));
+    struct ns_file *more;
+    EXPECT(take(ns, "/net/tcp/clone", &more) == NODE_ERROR_NO_SPACE);
+    // UDP: a listener, 23 talking to it and the 8 calls it keeps are 32, with
+    // 24 of them this client's.
+    static struct conv l, c[23];
+    EXPECT(made(ns, "/net/udp/clone", &l));
+    EXPECT(l.ctl && command(&l, "announce *!9") == 0);
+    for (unsigned i = 0; i < 23; i++) {
+        uint32_t n = 0;
+        EXPECT(made(ns, "/net/udp/clone", &c[i]));
+        EXPECT(c[i].ctl && command(&c[i], "connect 127.0.0.1!9") == 0);
+        EXPECT(c[i].data && !ns_write(c[i].data, 0, "x", 1, 0, &n));
+        nap(5);
+    }
+    nap(200);
+    EXPECT(take(ns, "/net/udp/clone", &more) == NODE_ERROR_NO_SPACE);
+    for (unsigned i = 0; i < 23; i++)
+        drop(&c[i]);
+    drop(&l);
+    EXPECT(wait_convs(ns, "/net/tcp", 0, 0));
+    verdict("limits");
+}
+
 int vx_main(void)
 {
     struct ns *ns = ns_from_startup();
     if (!ns)
         return 2;
+    for (unsigned i = 0; vx_arg(i); i++) {
+        if (!strcmp(vx_arg(i), "fill")) {
+            fill(ns);
+            for (;;)
+                nap(60000); // a service that ends would be started again
+        }
+    }
     EXPECT(wait_text(ns, "/net/ipifc/0/status", "dhcp=bound addr=10.0.2.15 prefix=24"));
     verdict("dhcp");
     if (!failures) {
+        limits(ns);
         echo(ns);
         refused(ns);
         hangup(ns);

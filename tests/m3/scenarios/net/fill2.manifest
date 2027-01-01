@@ -1,0 +1,5 @@
+# One of two clients that fill net's TCP table (netcheck's limits test).
+service fill2
+program netcheck
+arg fill
+mount /net net

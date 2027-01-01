@@ -30,6 +30,8 @@ void inet_output(struct inet *s, const struct inet_addr *next, const uint8_t *pa
                  uint64_t now);
 // Queues a datagram to ourselves.
 void inet_loop(struct inet *s, const uint8_t *packet, size_t length);
+// Whether the address is this interface's, or a loopback one.
+bool inet_owns(const struct inet *s, const struct inet_addr *address);
 
 // ---- ip6.c ----
 
@@ -42,6 +44,8 @@ enum inet_error inet6_send(struct inet *s, uint8_t protocol, const struct inet_a
 void inet6_solicit(struct inet *s, const struct inet_addr *target, const uint8_t *mac);
 void inet6_tick(struct inet *s, uint64_t now);
 uint64_t inet6_deadline(const struct inet *s);
+// How well this interface leads to `destination`: 0 not at all.
+unsigned inet6_reach(const struct inet *s, const struct inet_addr *destination);
 enum inet_error inet6_source(const struct inet *s, const struct inet_addr *destination,
                              struct inet_addr *source);
 // Whether frames to this multicast MAC are for us.

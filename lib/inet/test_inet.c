@@ -325,8 +325,99 @@ static void test_damage(void)
     CHECK(b.stack.count.checksum && b.stack.count.malformed);
 }
 
+// A fragment of a UDP datagram from B to A: `n` bytes of the pattern at
+// `offset`.
+static void fragment(uint16_t id, size_t offset, size_t n, bool more, uint64_t now)
+{
+    uint8_t f[INET_FRAME_MAX] = {0};
+    memcpy(f, a.stack.mac, 6);
+    memcpy(f + 6, b.stack.mac, 6);
+    f[12] = 8;
+    uint8_t *ip = f + 14;
+    ip[0] = 0x45;
+    ip[2] = (uint8_t)((20 + n) >> 8), ip[3] = (uint8_t)(20 + n);
+    ip[4] = (uint8_t)(id >> 8), ip[5] = (uint8_t)id;
+    uint16_t field = (uint16_t)(offset / 8 | (more ? 0x2000 : 0));
+    ip[6] = (uint8_t)(field >> 8), ip[7] = (uint8_t)field;
+    ip[8] = 64, ip[9] = INET_PROTO_UDP;
+    ip[12] = 10, ip[15] = 2, ip[16] = 10, ip[19] = 1;
+    uint16_t sum = inet_checksum_end(inet_checksum(ip, 20, 0));
+    ip[10] = (uint8_t)(sum >> 8), ip[11] = (uint8_t)sum;
+    for (size_t i = 0; i < n; i++)
+        ip[20 + i] = (uint8_t)((offset + i) * 7);
+    inet_input(&a.stack, f, 34 + n, now);
+}
+
+static bool whole(size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (a.data[i] != (uint8_t)(i * 7))
+            return false;
+    }
+    return a.data_length == n;
+}
+
+static void test_fragments(void)
+{
+    start();
+    // In order, and backwards.
+    fragment(1, 0, 800, true, 0);
+    CHECK(!a.delivered);
+    fragment(1, 800, 301, false, 0);
+    CHECK(a.delivered == 1 && whole(1101));
+    fragment(2, 1472, 8, false, 0);
+    fragment(2, 736, 736, true, 0);
+    CHECK(a.delivered == 1);
+    fragment(2, 0, 736, true, 0);
+    CHECK(a.delivered == 2 && whole(INET_PAYLOAD_MAX) && !a.stack.count.fragments);
+    // Too big, empty, and a middle one that is not whole blocks.
+    fragment(3, 1472, 16, false, 0);
+    fragment(3, 65528, 100, false, 0);
+    fragment(3, 0, 0, true, 0);
+    fragment(3, 0, 13, true, 0);
+    CHECK(a.stack.count.fragments == 4);
+    // One over another gives the datagram up.
+    fragment(4, 0, 16, true, 0);
+    fragment(4, 8, 16, true, 0);
+    fragment(4, 16, 8, false, 0);
+    CHECK(a.delivered == 2);
+    // So do two ends, and an end short of what came.
+    fragment(5, 32, 8, false, 0);
+    fragment(5, 16, 8, false, 0);
+    fragment(6, 64, 8, true, 0);
+    fragment(6, 16, 8, false, 0);
+    fragment(6, 0, 16, true, 0);
+    CHECK(a.delivered == 2);
+    // A piece past the end that is known.
+    fragment(7, 16, 8, false, 0);
+    fragment(7, 24, 8, true, 0);
+    CHECK(a.delivered == 2);
+    // One never finished is forgotten: its tail does not complete it later.
+    start();
+    fragment(8, 0, 8, true, 0);
+    fragment(8, 8, 8, false, INET_REASSEMBLY_NS);
+    CHECK(!a.delivered && a.stack.count.fragments == 1);
+    // More at once than there is room for: the oldest goes.
+    start();
+    for (uint16_t id = 0; id <= INET_REASSEMBLIES; id++)
+        fragment(id, 0, 8, true, id);
+    fragment(INET_REASSEMBLIES, 8, 8, false, 10);
+    CHECK(a.delivered == 1);
+    fragment(0, 8, 8, false, 10);
+    CHECK(a.delivered == 1);
+    // Whatever the fields say.
+    uint32_t r = 1;
+    for (int i = 0; i < 200000; i++) {
+        r = r * 1103515245 + 12345;
+        uint32_t v = r >> 8;
+        fragment((uint16_t)(v % 3), (v >> 2) % 200 * 8, (v >> 10) % 400, v >> 19 & 1,
+                 (uint64_t)i * 1000000);
+    }
+}
+
 int main(void)
 {
+    test_fragments();
     test_checksum();
     test_ping();
     test_no_answer();

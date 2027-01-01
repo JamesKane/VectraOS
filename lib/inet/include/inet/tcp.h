@@ -18,6 +18,8 @@
 // since it holds a place in the listener's backlog.
 #define TCP_SYN_RETRIES 2
 #define TCP_ACK_DELAY_NS UINT64_C(200000000)
+#define TCP_KEEPALIVE_NS UINT64_C(30000000000) // services §2.4
+#define TCP_KEEPALIVE_PROBES 3                 // unanswered, then the peer is gone
 
 enum tcp_state : uint8_t {
     TCP_CLOSED,
@@ -74,6 +76,9 @@ struct tcp_conn {
     uint64_t retransmit_at, ack_at; // INET_NEVER: not running
     uint64_t challenge_window;      // this connection's own bound (RFC 5961 §7)
     unsigned challenges;
+    uint64_t keepalive_ns; // 0: off
+    uint64_t keepalive_at; // INET_NEVER: not running
+    uint8_t probes;        // sent since the peer was heard
 
     void *owner; // the caller's
     struct tcp_conn *listener;
@@ -129,6 +134,11 @@ void tcp_release(struct tcp *t, struct tcp_conn *c, uint64_t now);
 // The call for `listener` that has waited longest for its handshake to end, for
 // a caller whose backlog is full to drop; null if there is none.
 struct tcp_conn *tcp_oldest_half_open(const struct tcp *t, const struct tcp_conn *listener);
+// Keep-alive (RFC 9293 §3.8.4), off until asked for: after `interval` with
+// nothing heard the peer is probed, each interval again, and after
+// TCP_KEEPALIVE_PROBES unanswered ones the connection ends TCP_TIMED_OUT.
+// interval 0 turns it off. For a connected connection.
+void tcp_keepalive(struct tcp *t, struct tcp_conn *c, uint64_t interval, uint64_t now);
 // A segment, as delivered for INET_PROTO_TCP.
 void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_addr *destination,
                const uint8_t *segment, size_t length, uint64_t now);

@@ -305,6 +305,57 @@ static void test_shut_window(void)
     CHECK(got == total);
 }
 
+// A quiet connection is probed, stays while the probes are answered, and ends
+// when they are not.
+static void test_keepalive(void)
+{
+    start();
+    open_pair();
+    struct tcp_conn *server = &b.accepted[0];
+    drain();
+    for (int i = 0; i < 20 && tcp_deadline(&a.tcp) != INET_NEVER; i++) {
+        advance();
+        drain();
+    }
+    CHECK(tcp_deadline(&a.tcp) == INET_NEVER);
+    uint64_t began = now;
+    tcp_keepalive(&a.tcp, &client, TCP_KEEPALIVE_NS, now);
+    CHECK(tcp_deadline(&a.tcp) == began + TCP_KEEPALIVE_NS);
+    for (int i = 0; i < 20; i++) {
+        now = tcp_deadline(&a.tcp);
+        tcp_tick(&a.tcp, now);
+        CHECK(a.sent == 1);
+        drain();
+    }
+    CHECK(client.state == TCP_ESTABLISHED && server->state == TCP_ESTABLISHED && !client.probes);
+    CHECK(now - began >= 20 * TCP_KEEPALIVE_NS);
+    // Data after probes is not disturbed by them.
+    CHECK(tcp_write(&a.tcp, &client, "hello", 5, now) == 5);
+    drain();
+    char got[8];
+    CHECK(tcp_read(&b.tcp, server, got, sizeof got, now) == 5 && !memcmp(got, "hello", 5));
+    for (int i = 0; i < 20 && client.tx_len; i++) {
+        advance();
+        drain();
+    }
+    // The peer goes silent.
+    began = now;
+    for (int i = 0; i < 20 && client.state != TCP_CLOSED; i++) {
+        now = tcp_deadline(&a.tcp);
+        tcp_tick(&a.tcp, now);
+        a.sent = 0;
+    }
+    CHECK(client.state == TCP_CLOSED && client.error == TCP_TIMED_OUT);
+    CHECK(now - began <= (TCP_KEEPALIVE_PROBES + 1) * TCP_KEEPALIVE_NS);
+    CHECK(tcp_deadline(&a.tcp) == INET_NEVER);
+    // Turned off, it asks nothing.
+    start();
+    open_pair();
+    tcp_keepalive(&a.tcp, &client, S, now);
+    tcp_keepalive(&a.tcp, &client, 0, now);
+    CHECK(client.keepalive_at == INET_NEVER);
+}
+
 // Segments made up by one who does not know where the connection stands.
 static void test_forged(void)
 {
@@ -434,6 +485,7 @@ int main(void)
         test_no_one();
         test_shut_window();
         test_forged();
+        test_keepalive();
         test_half_open();
         test_challenge_apart();
         test_damage();
