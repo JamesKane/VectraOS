@@ -78,8 +78,12 @@ M6 then has nothing left to invent but hardware.
 ## Findings to close
 
 - F-platform-01, -02, -03, -16 (retrieval; the board half is M6), -30, -31, -32.
-- F-services-01, -02, -03, -05, -06, -07, -08, -09, -10, -11, -13, -14, -15,
+- F-services-01, -02, -03, -06, -07, -08, -11, -13, -14, -15,
   -19 to -29, -34 (follow with sequence numbers), -45 (for these services).
+- Moved: F-services-05, -09 and -10 to M11, with `session <command>`
+  ([M05-1](lld/M05-1-session-trust.md) §1.1 S5, §8). F-services-03 is closed
+  for the step protocol; its SCRAM half (verifiers at rest) comes with
+  `scram-sha-256`, which M5 does not build (S3).
 - Proved here, closed where the code lives: F-platform-04, -05, -06 (M1);
   F-drivers-01, -03, -04, -05 and F-kernel-02 (M4).
 
@@ -130,6 +134,10 @@ are those of `vx boot --slots`.
 | warm boot time and push MB/s | printed by launcher: remote loop |
 | trial `auto` and `manual`, `rollback`, `reboot other`, batch and record, `update` by the base's client | launcher: trial modes and rollback |
 | `panic-record` over a session | fault: kernel panics after the supervisor starts |
+| a commit tells the kernel: the boot's panic is then a confirmed boot's | launcher: warm boot, committed, panic (halts); warm boot, panic (resets) |
+| status says there is no watchdog | launcher: warm boot (`watchdog=none`) |
+| `gate` stops answering when `factotum` or `net` hangs (M05-1 §4.2) | launcher: gate, factotum hung; gate, net hung |
+| without an entropy source `factotum` is never ready (M05-1 §7) | launcher: no seed |
 | `import`: read, a dropped peer, redial, `unimport` (item 7) | launcher: import |
 | the IOMMU unit adopted across a warm boot (arm64, ranges given by `test.rmr`) | launcher: warm boot, reserved streams; remote loop, reserved streams |
 
@@ -208,8 +216,11 @@ Differences from the design, to settle or to fold into its pages:
   reserved streams). Still M6's: firmware's own RMR nodes, a unit that is not
   coherent, a display scanning across a warm boot, and take-over. A deferred
   unit is M10's.
-- Of drivers §4.5's order: no bus-mastering sweep of functions with no driver,
-  no platform reset or power cut, no provider step.
+- Of drivers §4.5's order: the sweep takes bus mastering off every function but
+  bridges and displays (a display keeps what may be scanned out, as at boot).
+  One still with a transaction pending after 500 ms is reported, and refuses
+  nothing. There is no provider step, no provider existing yet, and resetting
+  platform devices and cutting power are the board's (M6).
 - On a unit with no IOMMU a driver's report that it reset its device releases
   the device's DMA at shutdown.
 - A warm boot is refused where a redistributor cannot turn LPIs off.
@@ -234,4 +245,3 @@ host model.
 ## Questions
 
 None. Decided (46): `vx` is written in C23.
-hosted target here, so the wire and handshake code exists once.
