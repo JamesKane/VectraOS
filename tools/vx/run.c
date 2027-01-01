@@ -86,6 +86,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no message interrupt arrived";
     if (!strstr(log, "vx-check: devmgr.discovery pass"))
         return "the device manager found no devices";
+    if (!strstr(log, "vx-check: devmgr.acpi pass"))
+        return "the host bridges' windows are not known from ACPI";
     if (!strstr(log, "vx-check: virtio-blk.read pass"))
         return "the virtio disk was not read";
     if (!strstr(log, "vx-check: m3.port.disk pass") ||
@@ -360,6 +362,24 @@ static const struct scenario launcher_scenarios[] = {
      .system = "hwdies",
      .resets = true,
      .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 003 sets"}},
+    // acpid's death, and its never ending: the host windows are unknown and the
+    // drivers start all the same (M06-1 §7).
+    {.name = "launcher: acpid dies",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "acpidies",
+     .expect = {"devmgr: segment 0: host windows unknown: no answer from acpid",
+                "virtio-net: link up"}},
+    {.name = "launcher: acpid hangs",
+     .timed = true,
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "acpihangs",
+     .expect = {"devmgr: acpid did not end",
+                "devmgr: segment 0: host windows unknown: no answer from acpid",
+                "virtio-net: link up"}},
     // net (M5): DHCP, TCP out to the user network's echo (guestfwd), TCP in
     // from vx (hostfwd), and net's restart.
     {.name = "launcher: net",

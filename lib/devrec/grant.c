@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+#include <acpidev/acpidev.h>
 #include <devrec/devrec.h>
 #include <rt/string.h>
 
@@ -31,22 +32,37 @@ static struct span occupied(const struct pci_bar *b, uint64_t page)
     return pages(b->base, b->flags & PCI_BAR_BAD ? 1 : b->size, page);
 }
 
+static bool inside(const struct vx_range *window, size_t n, uint64_t base, uint64_t end)
+{
+    for (size_t i = 0; i < n; i++)
+        if (base >= window[i].base && end <= window[i].base + window[i].length)
+            return true;
+    return false;
+}
+
 // Whether every bridge above f forwards all of s: else the device only claims
-// those addresses, and they are someone else's. A function of the root bus is
-// taken at its word until the host bridge's windows are read (M6).
+// those addresses, and they are someone else's. A function of a root bus is held
+// to its host bridge's windows where they are known, and else taken at its word.
 static bool forwarded(const struct devrec_bus *bus, const struct pci_function *f, struct span s)
 {
     for (unsigned depth = 0; f->parent != PCI_NONE && depth < 32; depth++) {
         if (f->parent >= bus->functions)
             return false;
         f = &bus->function[f->parent];
-        bool inside = false;
+        bool forwards = false;
         for (unsigned w = 0; w < 2; w++)
-            inside |= s.base >= f->window_base[w] && s.end <= f->window_end[w];
-        if (!inside)
+            forwards |= s.base >= f->window_base[w] && s.end <= f->window_end[w];
+        if (!forwards)
             return false;
     }
-    return f->parent == PCI_NONE;
+    if (f->parent != PCI_NONE)
+        return false;
+    for (size_t i = 0; i < bus->hosts; i++) {
+        const struct devrec_host *h = &bus->host[i];
+        if (h->segment == f->segment && f->bus >= h->first && f->bus <= h->last)
+            return inside(h->window, h->windows, s.base, s.end);
+    }
+    return true;
 }
 
 // Whether memory BAR b of function which may be given to it.
@@ -228,5 +244,125 @@ size_t devrec_excluded(const struct pci_function *functions, size_t count, uint1
         for (unsigned w = 0; w < 2; w++)
             n = above(out, n, max, f->window_base[w], f->window_end[w]);
     }
+    return n;
+}
+
+// ---- host bridge windows (M06-1 §4.3) ----
+
+#define WINDOW_END (UINT64_C(1) << 48)
+
+static const char *host_of(const void *answer, const struct devrec_alloc *a,
+                           struct devrec_host *out)
+{
+    const struct acpidev_record *r = nullptr, *found = nullptr;
+    while ((r = acpidev_next(answer, r))) {
+        if (!(r->flags & ACPIDEV_HOST) || r->flags & ACPIDEV_BUS_UNKNOWN || r->seg != a->segment ||
+            r->bbn != a->first)
+            continue;
+        if (found)
+            return "two host bridges claim an allocation";
+        found = r;
+    }
+    if (!found)
+        return "no host bridge for an allocation";
+    if (found->flags & ACPIDEV_CRS_FAILED)
+        return "a host bridge's resources were not read";
+    *out = (struct devrec_host){.segment = a->segment, .first = a->first, .last = a->last};
+    bool buses = false;
+    for (unsigned i = 0; i < found->resources; i++) {
+        const struct acpidev_resource *x = &acpidev_resources(found)[i];
+        if (x->kind == ACPIDEV_BUS) {
+            if (buses || x->base != a->first || x->length != (uint64_t)a->last - a->first + 1)
+                return "a host bridge's buses are not its allocation's";
+            buses = true;
+        } else if (x->kind == ACPIDEV_MEMORY) {
+            if (x->translation || !x->length || x->base >= WINDOW_END ||
+                x->length > WINDOW_END - x->base)
+                return "a host window is translated, empty or out of range";
+            if (out->windows == DEVREC_HOST_WINDOWS)
+                return "a host bridge has too many windows";
+            out->window[out->windows++] = (struct vx_range){x->base, x->length};
+        }
+    }
+    if (!buses || !out->windows)
+        return "a host bridge gives no bus range or no memory window";
+    return nullptr;
+}
+
+const char *devrec_host_windows(const void *answer, const struct devrec_alloc *alloc, size_t allocs,
+                                uint16_t segment, const struct pci_function *functions,
+                                size_t count, struct devrec_host *host, size_t max, size_t *hosts)
+{
+    *hosts = 0;
+    if (!answer)
+        return "no answer from acpid";
+    const struct acpidev_header *h = answer;
+    if (!(h->flags & ACPIDEV_COMPLETE))
+        return "the namespace was not read whole";
+    if (h->flags & ACPIDEV_HOST_LOST)
+        return "a host bridge's record was lost";
+    size_t n = 0;
+    for (size_t i = 0; i < allocs; i++) {
+        if (alloc[i].segment != segment)
+            continue;
+        if (n == max)
+            return "too many allocations";
+        const char *why = host_of(answer, &alloc[i], &host[n]);
+        if (why)
+            return why;
+        for (size_t k = 0; k < count; k++) {
+            const struct pci_function *f = &functions[k];
+            if (f->segment != segment || f->bus < alloc[i].first || f->bus > alloc[i].last)
+                continue;
+            for (unsigned w = 0; w < 2; w++)
+                if (f->window_end[w] > f->window_base[w] &&
+                    !inside(host[n].window, host[n].windows, f->window_base[w], f->window_end[w]))
+                    return "a bridge forwards what its host bridge does not";
+        }
+        n++;
+    }
+    *hosts = n;
+    return nullptr;
+}
+
+static size_t within(struct vx_range *out, size_t n, size_t max, uint64_t base, uint64_t length)
+{
+    if (!length || base >= ADDRESS_END || length > ADDRESS_END - base)
+        return n;
+    return insert(out, n, max, base, base + length);
+}
+
+size_t devrec_known_excluded(const void *answer, const struct devrec_alloc *alloc, size_t allocs,
+                             uint16_t segment, const struct pci_function *functions, size_t count,
+                             struct vx_range *out, size_t max)
+{
+    if (max < 2)
+        return 0;
+    size_t n = 0;
+    const struct acpidev_record *r = nullptr;
+    while ((r = acpidev_next(answer, r))) {
+        if (!(r->flags & ACPIDEV_HOST) || r->seg != segment)
+            continue;
+        for (unsigned i = 0; i < r->resources; i++) {
+            const struct acpidev_resource *x = &acpidev_resources(r)[i];
+            if (x->kind == ACPIDEV_MEMORY && !x->translation)
+                n = within(out, n, max, x->base, x->length);
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        const struct pci_function *f = &functions[i];
+        if (f->segment != segment)
+            continue;
+        for (unsigned b = 0; b < PCI_BARS; b++) {
+            struct span s = occupied(&f->bar[b], 1);
+            n = within(out, n, max, s.base, s.end - s.base);
+        }
+        for (unsigned w = 0; w < 2; w++)
+            if (f->window_end[w] > f->window_base[w])
+                n = within(out, n, max, f->window_base[w], f->window_end[w] - f->window_base[w]);
+    }
+    for (size_t i = 0; i < allocs; i++)
+        if (alloc[i].segment == segment)
+            n = within(out, n, max, alloc[i].ecam.base, alloc[i].ecam.length);
     return n;
 }

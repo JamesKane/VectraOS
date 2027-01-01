@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Inside devmgr.
 #pragma once
+#include <acpi/acpi.h>
 #include <devrec/devrec.h>
 #include <dispatch/dispatch.h>
 #include <node/tree.h>
@@ -33,6 +34,7 @@ struct segment {
     struct mapping bus;
     uint64_t refused; // a bus with no window: not asked for again
     struct pci_ops ops;
+    struct machine *machine; // a segment may have several allocations
 };
 
 struct machine {
@@ -41,7 +43,21 @@ struct machine {
     unsigned segments;
     struct pci_function function[DEVICES_MAX];
     size_t functions, left_out;
+    // The MCFG allocations, as segment[] is; the host bridges whose windows are
+    // known; and what acpid said, or null.
+    struct devrec_alloc alloc[SEGMENTS_MAX];
+    struct devrec_host host[SEGMENTS_MAX];
+    size_t hosts;
+    const void *acpi;
+    bool windows_known; // of every segment
 };
+
+// devmgr's namespace, made on first use; null if there is none.
+struct ns *devmgr_ns(void);
+// Runs acpid over the definition blocks and returns its answer, checked, or null.
+const void *acpi_ask(const struct acpi_platform *p, const struct acpi_memory *m);
+// "die" or "hang" where a debug build's boot test asked acpid to; else null.
+const char *acpi_fault(void);
 
 // Reads the firmware's tables and enumerates every segment, and tells the kernel
 // each segment's ranges no DMA may be given. Bus mastering goes off on every

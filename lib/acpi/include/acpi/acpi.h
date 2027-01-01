@@ -8,6 +8,7 @@
 
 #define ACPI_CPUS_MAX 256
 #define ACPI_ECAM_MAX 64
+#define ACPI_AML_MAX 16
 
 enum acpi_arch {
     ACPI_ARM64,
@@ -63,6 +64,15 @@ struct acpi_platform {
     uint32_t ecams;
     uint64_t iort; // physical address, 0 if none
     uint32_t iort_length;
+
+    // The definition blocks, for the AML interpreter: the DSDT first (its
+    // length 0 if there is none), then the SSDTs as the XSDT lists them.
+    struct {
+        uint64_t base;
+        uint32_t length;
+    } aml[ACPI_AML_MAX];
+    uint32_t amls; // 1 + the SSDTs
+    bool aml_left_out;
 };
 
 enum acpi_error {

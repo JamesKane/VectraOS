@@ -19,7 +19,7 @@ static const char *const names[] = {
     "bin/net",       "bin/factotum",       "bin/gate",
     "bin/log",       "manifests/bootfs",   "manifests/devmgr",
     "manifests/net", "manifests/factotum", "manifests/gate",
-    "manifests/log",
+    "manifests/log", "bin/acpid",
 };
 enum { NAMES = sizeof names / sizeof *names };
 

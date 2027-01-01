@@ -3,7 +3,8 @@
 // reading a bus no allocation decodes. Both are read through windows of the
 // lease on all hardware.
 #include "devmgr.h"
-#include <acpi/acpi.h>
+#include <acpidev/acpidev.h>
+#include <ns/ns.h>
 #include <rt/string.h>
 
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
@@ -65,6 +66,12 @@ static const void *table_map(void *context, uint64_t phys, size_t len)
 static volatile uint8_t *config_at(struct segment *s, uint32_t bdf, uint32_t offset)
 {
     uint32_t bus = bdf >> 8;
+    // Another allocation of the same segment may be the one that decodes it.
+    for (unsigned i = 0; (bus < s->first || bus > s->last) && i < s->machine->segments; i++) {
+        struct segment *other = &s->machine->segment[i];
+        if (other->number == s->number && bus >= other->first && bus <= other->last)
+            s = other;
+    }
     if (bus < s->first || bus > s->last || offset >= 4096)
         return nullptr;
     uint64_t base = s->base + bus * BUS_BYTES;
@@ -141,15 +148,33 @@ static void enumerate(struct machine *m, struct segment *s)
     }
 }
 
-// Before the first stream of the segment (drivers §3.4). The kernel takes it
-// only for a segment a unit serves.
+// Before the first stream of the segment (drivers §3.4), once. The kernel takes
+// it only for a segment a unit serves.
 static void exclude(struct machine *m, uint16_t segment)
 {
     // With functions unrecorded their ranges are unknown; the grant plan refuses
     // them all (devrec_grant), so no stream is made.
     struct vx_range ranges[32];
-    size_t n = devrec_excluded(m->function, m->functions, segment, ranges, 32);
-    enum vx_status status = vx_stream_exclude(m->lease, segment, ranges, (uint32_t)n);
+    size_t hosts = 0;
+    const char *why =
+        devrec_host_windows(m->acpi, m->alloc, m->segments, segment, m->function, m->functions,
+                            &m->host[m->hosts], SEGMENTS_MAX - m->hosts, &hosts);
+    enum vx_status status = VX_INVALID;
+    if (!why) {
+        size_t n = devrec_known_excluded(m->acpi, m->alloc, m->segments, segment, m->function,
+                                         m->functions, ranges, 32);
+        status = vx_stream_exclude(m->lease, segment, ranges, (uint32_t)n);
+        if (status == VX_OK || status == VX_BUSY)
+            m->hosts += hosts;
+        else
+            why = "the kernel refused the ranges";
+    }
+    if (why) {
+        vx_print("devmgr: segment %u: host windows unknown: %s", segment, why);
+        m->windows_known = false;
+        size_t n = devrec_excluded(m->function, m->functions, segment, ranges, 32);
+        status = vx_stream_exclude(m->lease, segment, ranges, (uint32_t)n);
+    }
     if (status != VX_OK)
         vx_print("devmgr: segment %u has no DMA ranges set aside: %d", segment, status);
 }
@@ -165,6 +190,8 @@ bool discover(struct machine *m, uint64_t rsdp)
 #else
     enum acpi_error error = acpi_parse(&memory, rsdp, ACPI_AMD64, &platform);
 #endif
+    if (error == ACPI_OK)
+        m->acpi = acpi_ask(&platform, &memory);
     for (unsigned i = 0; i < tables.count; i++)
         unmap_range(&tables.map[i]);
     tables.count = 0;
@@ -176,15 +203,27 @@ bool discover(struct machine *m, uint64_t rsdp)
         const struct acpi_ecam *e = &platform.ecam[i];
         if (e->first_bus > e->last_bus || e->base % BUS_BYTES)
             continue;
+        m->alloc[m->segments] =
+            (struct devrec_alloc){.segment = e->segment,
+                                  .first = e->first_bus,
+                                  .last = e->last_bus,
+                                  .ecam = {e->base + e->first_bus * BUS_BYTES,
+                                           (uint64_t)(e->last_bus - e->first_bus + 1) * BUS_BYTES}};
         struct segment *s = &m->segment[m->segments++];
         *s = (struct segment){.base = e->base,
                               .number = e->segment,
                               .first = e->first_bus,
                               .last = e->last_bus,
-                              .lease = m->lease};
+                              .lease = m->lease,
+                              .machine = m};
         s->ops = (struct pci_ops){config_read, config_write, sleep_us, s};
-        enumerate(m, s);
-        exclude(m, s->number);
     }
+    for (unsigned i = 0; i < m->segments; i++)
+        enumerate(m, &m->segment[i]);
+    // Every allocation of a segment is read before its ranges are said.
+    m->windows_known = m->segments != 0;
+    for (unsigned i = 0; i < m->segments; i++)
+        if (segment_of(m, m->segment[i].number) == &m->segment[i])
+            exclude(m, m->segment[i].number);
     return true;
 }

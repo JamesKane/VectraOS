@@ -88,6 +88,23 @@ struct devrec_grant {
     uint32_t refused_bars; // a bit for each BAR withheld as not its own
 };
 
+// One MCFG allocation, and what its host bridge forwards, from the ACPI
+// namespace (M06-1 §4.3).
+#define DEVREC_HOST_WINDOWS 8
+
+struct devrec_alloc {
+    uint16_t segment;
+    uint8_t first, last; // buses
+    struct vx_range ecam;
+};
+
+struct devrec_host {
+    uint16_t segment;
+    uint8_t first, last;
+    unsigned windows;
+    struct vx_range window[DEVREC_HOST_WINDOWS];
+};
+
 struct devrec_bus {
     const struct pci_function *function; // every one enumerated
     size_t functions;
@@ -95,7 +112,25 @@ struct devrec_bus {
     size_t ecams;
     uint64_t page_size;
     size_t left_out; // functions there was no room for: nothing is granted
+    // The host bridges whose windows are known. A function of a root bus behind
+    // one of them is given only what is inside a window of it.
+    const struct devrec_host *host;
+    size_t hosts;
 };
+
+// Whether segment's host windows are known from answer (null: there is none; else
+// one that acpidev_check passed), and if so, into host, one for each allocation
+// of the segment (at most max). Null: known; else why not.
+const char *devrec_host_windows(const void *answer, const struct devrec_alloc *alloc, size_t allocs,
+                                uint16_t segment, const struct pci_function *functions,
+                                size_t count, struct devrec_host *host, size_t max, size_t *hosts);
+
+// What stream_exclude is told of a segment whose windows are known: every memory
+// window of every host bridge of it, every BAR and bridge window enumerated, and
+// every allocation's config space.
+size_t devrec_known_excluded(const void *answer, const struct devrec_alloc *alloc, size_t allocs,
+                             uint16_t segment, const struct pci_function *functions, size_t count,
+                             struct vx_range *out, size_t max);
 
 // The grant of bus->function[which], whose 4 KiB of config space is at config.
 // vectors: how many the driver wants. A BAR is refused if its pages hold

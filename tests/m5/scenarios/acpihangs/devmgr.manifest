@@ -1,0 +1,9 @@
+# devmgr, whose acpid is told to hang (M06-1 §7).
+service devmgr
+program devmgr
+arg acpid-hang
+export per-client
+resource mmio
+loads
+mount /bin bootfs/bin
+mount /boot/drivers bootfs/drivers

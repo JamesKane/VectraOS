@@ -76,7 +76,7 @@ static void test_records(void)
 
 static struct pci_function functions[3];
 static const struct vx_range ecam[1] = {{ECAM, 0x10000000}};
-static const struct devrec_bus bus = {functions, 3, ecam, 1, PAGE, 0};
+static const struct devrec_bus bus = {functions, 3, ecam, 1, PAGE, 0, nullptr, 0};
 
 static void build(void)
 {

@@ -248,7 +248,8 @@ static bool grant_of(struct bound *b)
         ecam[i] = (struct vx_range){e->base + e->first * BUS_BYTES,
                                     (uint64_t)(e->last - e->first + 1) * BUS_BYTES};
     }
-    const struct devrec_bus bus = {m->function, m->functions, ecam, m->segments, PAGE, m->left_out};
+    const struct devrec_bus bus = {m->function, m->functions, ecam,    m->segments,
+                                   PAGE,        m->left_out,  m->host, m->hosts};
     uint64_t config = s->base + (uint64_t)pci_bdf(f) * PAGE;
     return devrec_grant(&bus, b->function, config, 1, &b->grant);
 }
@@ -588,6 +589,9 @@ static void sweep(struct machine *m)
     size_t swept = 0;
     for (unsigned k = 0; k < m->segments; k++) {
         const struct segment *s = &m->segment[k];
+        // Once a segment: its ops reach every allocation of it.
+        if (segment_of(m, s->number) != s)
+            continue;
         if (!pci_sweep(&s->ops, s->number, m->function, m->functions, &swept))
             continue;
         for (size_t i = 0; i < m->functions; i++) {
@@ -693,7 +697,7 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
         !nodetree_add_text(root, "events", events_text, nullptr, nullptr) ||
         !nodetree_add_text(root, "trust", trust_text, nullptr, nullptr))
         return false;
-    drivers.ns = ns_from_startup();
+    drivers.ns = devmgr_ns();
     if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
         dispatch_add(loop, drivers.deaths, 1, died, nullptr) < 0)
         return false;

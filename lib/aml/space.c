@@ -132,11 +132,15 @@ enum aml_error aml_load(struct aml *a, const uint8_t *table, size_t length)
         a->width = table[8] < 2 ? 4 : 8;
     a->temp.used = 0;
     a->steps = 0;
-    a->first_skip = AML_OK;
     a->loading = true;
     enum aml_error error = exec_table(a, table + 36, table + said);
     a->loading = false;
-    return error != AML_OK ? error : a->first_skip;
+    return error;
+}
+
+enum aml_error aml_first_skip(const struct aml *a)
+{
+    return a->first_skip;
 }
 
 struct aml_node *aml_root(struct aml *a)

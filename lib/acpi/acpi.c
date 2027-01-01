@@ -187,6 +187,13 @@ static void parse_dbg2(const struct table *t, struct acpi_console *out)
 static void parse_fadt(const struct table *t, const struct acpi_memory *m, enum acpi_arch arch,
                        struct acpi_platform *out)
 {
+    uint64_t dsdt_at = field(t, 140, 8) ? field(t, 140, 8) : field(t, 40, 4);
+    struct table dsdt;
+    bool has_dsdt = open_table(m, dsdt_at, "DSDT", &dsdt);
+    if (has_dsdt) {
+        out->aml[0].base = dsdt.phys;
+        out->aml[0].length = dsdt.length;
+    }
     if (arch == ACPI_ARM64) {
         uint16_t flags = (uint16_t)field(t, 129, 2);
         out->psci = flags & 1;
@@ -198,9 +205,7 @@ static void parse_fadt(const struct table *t, const struct acpi_memory *m, enum 
 
     // \_S5 in the DSDT: a name followed by a package of byte values. Only that
     // shape is read; there is no AML interpreter here.
-    uint64_t dsdt_at = field(t, 140, 8) ? field(t, 140, 8) : field(t, 40, 4);
-    struct table dsdt;
-    if (!open_table(m, dsdt_at, "DSDT", &dsdt))
+    if (!has_dsdt)
         return;
     for (uint32_t at = HEADER; at + 5 < dsdt.length; at++) {
         if (memcmp(dsdt.data + at, "_S5_", 4) != 0 || dsdt.data[at + 4] != 0x12)
@@ -257,6 +262,7 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
                            struct acpi_platform *out)
 {
     memset(out, 0, sizeof *out);
+    out->amls = 1; // the DSDT's place
     const uint8_t *r = rsdp ? m->map(m->context, rsdp, 36) : nullptr;
     if (!r || memcmp(r, "RSD PTR ", 8) != 0 || !sums_to_zero(r, 20) || r[15] < 2 ||
         !sums_to_zero(r, 36))
@@ -291,6 +297,13 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
         } else if (memcmp(t.data, "IORT", 4) == 0) {
             out->iort = t.phys;
             out->iort_length = t.length;
+        } else if (memcmp(t.data, "SSDT", 4) == 0) {
+            if (out->amls < ACPI_AML_MAX) {
+                out->aml[out->amls].base = t.phys;
+                out->aml[out->amls++].length = t.length;
+            } else {
+                out->aml_left_out = true;
+            }
         }
     }
     // DBG2 before SPCR (platform §3.3): the Sky1 names its console there.

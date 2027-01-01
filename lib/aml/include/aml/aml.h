@@ -73,9 +73,11 @@ struct aml *aml_new(const struct aml_host *host, void *arena, size_t arena_size,
                     size_t scratch_size);
 // A DSDT or SSDT, header included, the DSDT first. It must stay readable and
 // unchanged for as long as the interpreter is used. A term that cannot be run
-// is skipped where its length says where it ends (§4.1); the first such error
-// is returned and kept for aml_skipped_under.
+// is skipped where its length says where it ends (§4.1), and the load goes on:
+// aml_skipped_under says where. The error is what stopped the table.
 enum aml_error aml_load(struct aml *a, const uint8_t *table, size_t length);
+// The first error a term was skipped for, or AML_OK.
+enum aml_error aml_first_skip(const struct aml *a);
 
 struct aml_node *aml_root(struct aml *a);
 struct aml_node *aml_child(struct aml_node *n, struct aml_node *after);

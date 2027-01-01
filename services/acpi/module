@@ -1,0 +1,8 @@
+# The AML interpreter as a program (M06-1): devmgr starts it at boot with the
+# definition blocks and a page for its answer, and ends it. It has no lease and
+# so no hardware.
+name acpid
+kind static
+targets user
+src main.c
+deps drv acpidev aml urt sys abi elf rt

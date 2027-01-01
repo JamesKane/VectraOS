@@ -12,7 +12,9 @@
 // grant command.
 #include <drv/drv.h>
 #include "devmgr.h"
+#include <acpidev/acpidev.h>
 #include <nodeserve/nodeserve.h>
+#include <ns/ns.h>
 #include <rt/format.h>
 #include <rt/string.h>
 
@@ -37,6 +39,38 @@ uint64_t devmgr_now(void)
     return ticks / hz * UINT64_C(1000000000) + ticks % hz * UINT64_C(1000000000) / hz;
 }
 
+struct ns *devmgr_ns(void)
+{
+    static struct ns *ns;
+    if (!ns)
+        ns = ns_from_startup();
+    return ns;
+}
+
+static uint32_t acpi_devices(const struct machine *m)
+{
+    const struct acpidev_header *h = m->acpi;
+    return h ? h->count : 0;
+}
+
+// The records acpid gave (M06-1 §4.3): a line a device, then one a resource.
+static void acpi_text(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    static const char *const kinds[] = {"mem", "io", "bus", "irq"};
+    const void *answer = devmgr.machine.acpi;
+    const struct acpidev_record *r = nullptr;
+    while (answer && (r = acpidev_next(answer, r))) {
+        nodetree_printf(out, "%s hid=%s uid=%s status=%x\n", r->path, *r->hid ? r->hid : "-",
+                        *r->uid ? r->uid : "-", r->status);
+        for (unsigned i = 0; i < r->resources; i++) {
+            const struct acpidev_resource *x = &acpidev_resources(r)[i];
+            nodetree_printf(out, "  %s %llx %llx\n", kinds[x->kind], (unsigned long long)x->base,
+                            (unsigned long long)x->length);
+        }
+    }
+}
+
 static void status(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
@@ -49,6 +83,8 @@ static void status(void *ctx, struct nodetree_text *out)
                         f->segment, f->bus, f->device, f->function, f->vendor, f->id, f->class_code,
                         f->subclass, f->progif, *bound ? bound : " state=unbound");
     }
+    nodetree_printf(out, "acpi devices=%u windows=%s\n", acpi_devices(m),
+                    m->windows_known ? "known" : "unknown");
     if (m->left_out)
         nodetree_printf(out, "left-out=%llu\n", (unsigned long long)m->left_out);
 }
@@ -147,6 +183,9 @@ int vx_main(void)
     vx_print("devmgr: %llu functions on %u segments", (unsigned long long)devmgr.machine.functions,
              devmgr.machine.segments);
     vx_print("vx-check: devmgr.discovery %s", found && devmgr.machine.functions ? "pass" : "fail");
+    if (!acpi_fault())
+        vx_print("vx-check: devmgr.acpi %s",
+                 devmgr.machine.windows_known && acpi_devices(&devmgr.machine) ? "pass" : "fail");
 #if VX_DEBUG
     vx_print("vx-check: trace.clock %s", trace_clock_check(devmgr.machine.lease) ? "pass" : "fail");
 #endif
@@ -156,7 +195,8 @@ int vx_main(void)
         vx_exits(2, "devmgr: no memory");
     struct treenode *root = nodetree_root(devmgr.tree);
     if (!nodetree_add_text(root, "status", status, nullptr, nullptr) ||
-        !nodetree_add_text(root, "ctl", nullptr, control, nullptr))
+        !nodetree_add_text(root, "ctl", nullptr, control, nullptr) ||
+        !nodetree_add_text(root, "acpi", acpi_text, nullptr, nullptr))
         vx_exits(2, "devmgr: no memory");
     if (dispatch_init(&devmgr.loop, &(struct dispatch_config){}) != VX_OK ||
         nodeserve_start(&devmgr.serve, &(struct nodeserve_config){.self = vx_self(),
@@ -174,7 +214,7 @@ int vx_main(void)
             continue;
         }
 #endif
-        if (strncmp(vx_arg(i), "rsdp ", 5) &&
+        if (strncmp(vx_arg(i), "rsdp ", 5) && strncmp(vx_arg(i), "acpid-", 6) &&
             nodeserve_command(&devmgr.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("devmgr: refused '%s'", vx_arg(i));
     }

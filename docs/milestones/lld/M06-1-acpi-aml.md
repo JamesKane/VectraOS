@@ -191,7 +191,7 @@ keeps the first. A skip or stop at or above a `PNP0A08` device clears
 `acpi` walks `\_SB` depth first and evaluates each object of §3.3. A failed
 evaluation marks that field unknown and goes on. `Sleep` and `Stall` are
 honoured up to 100 ms in total, then return at once. When done it writes the
-answer, raises its Signal and exits.
+answer and exits.
 
 On the board every `_STA` that reads firmware memory ends unknown; `BAT0._STA`,
 which goes through the embedded controller and writes registers, ends
@@ -202,7 +202,7 @@ which goes through the embedded controller and writes registers, ends
 | Step | Action |
 |---|---|
 | 1 | static tables (as now) |
-| 2 | copy DSDT and SSDTs; start `acpi`; wait for the Signal or its death, at most 10 s |
+| 2 | copy DSDT and SSDTs; start `acpid`; wait for its death, at most 5 s |
 | 3 | end the domain, copy the answer, parse it |
 | 4 | enumerate PCI over MCFG, every allocation; match each to the host bridge record with its `_SEG` and with `_BBN` equal to its start bus |
 | 5 | exclude DMA ranges, once per segment, for the union of its allocations; then match and start drivers |
@@ -260,7 +260,7 @@ of devmgr is running yet.
 | package elements | 4,096 | `AML_LIMIT` |
 | records, resources, properties | 512; 32 and 32 a record | `ACPIDEV_TRUNCATED` |
 | log lines | 64 a run, 120 bytes, control bytes removed | dropped, counted |
-| devmgr's wait | 10 s, a hang limit | unknown |
+| devmgr's wait | 5 s, a hang limit under the launcher's 10 s of silence | unknown |
 
 The parser recurses, so its depth bound times its largest frame fits the
 thread's stack; a host test runs the deepest input on a stack of that size.
@@ -276,7 +276,7 @@ thread's stack; a host test runs the deepest input on a stack of that size.
 | memory safety | a fuzz target over `aml_load` and every node's evaluation, seeded with the fixtures and, where present, the board's tables |
 | the answer is untrusted | a fuzz target over the record parser; truncated and overlapping records |
 | `acpi` dies | boot scenario: devmgr says `windows=unknown`, drivers still start |
-| `acpi` hangs | boot scenario at the milestone's exit (it waits out the 10 s) |
+| `acpi` hangs | boot scenario at the milestone's exit (it waits out the 5 s) |
 | windows | host tests of §4.3's rule: incomplete answer, no record for an allocation, two records for one, translation nonzero, an empty or wrapping window, a bridge window outside its host, two allocations in one segment where the second's BARs must be excluded |
 
 Fixtures are our own ASL, compiled once with `iasl`; the bytes are committed
@@ -307,3 +307,13 @@ are known).
 | 1 | unbounded recursions | yes (5) | §6: value nesting, reference chains, namespace depth, enclosing PkgLength |
 | 1 | advisories 6-8, 10-16 | no | taken: §3.3, §4.1, §4.3, §6, §7. 9 falls with the windows; 11's claim withdrawn |
 | 2 | A-F: reference cycles, bridge windows not read, `HOST_LOST`, M6's page, the table | no | taken; B stands: a QEMU boot test shows a bus range that differs |
+
+## 10. As built [changed: M6]
+
+- The program is `acpid` (`services/acpi`): a module may not share the name of
+  `lib/acpi`.
+- There is no Signal. devmgr reads the answer only once `acpid` is dead, so its
+  death is the signal.
+- The wait is 5 s, not 10: the launcher ends a service silent for 10 s, and
+  devmgr serves nothing while it waits. Found by the hang scenario.
+- `aml_new` returns the interpreter it made in the arena (§3.1's `aml_init`).
