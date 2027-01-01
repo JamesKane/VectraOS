@@ -123,7 +123,12 @@ struct smmu3 {
     struct lock events;                // the event queue's reader: an interrupt, or stream_faults
     uint32_t event_cons;
     struct smmu_domain domain[DOMAINS];
-    bool used, adopted;
+    bool used, adopted, taken;
+    // The lines' interrupts, under events: those since window, and those in a
+    // row that found nothing.
+    uint64_t window;
+    uint32_t in_window, empty;
+    bool stormed;
 
     // Reserved streams, fixed at start. With any, the unit's tables are kept.
     struct smmu3_reserved range[IOMMU_RESERVED];
@@ -649,12 +654,19 @@ static uint32_t kind_of(uint32_t type)
     }
 }
 
-// The queue was not empty after `more` were taken.
-bool smmu3_interrupt(struct smmu3 *u)
+// A storm: this many interrupts in a second, or this many in a row that found
+// no event and no error.
+#define STORM_INTERRUPTS 1000u
+#define STORM_EMPTY 100u
+#define STORM_WINDOW_NS UINT64_C(1000000000)
+
+// Under events. *any: whether there was an event or an error. True if events
+// are left.
+static bool events_take(struct smmu3 *u, bool *any)
 {
-    LOCKED(&u->events);
     uint32_t mask = (2u << EVENTQ_LOG2) - 1;
     uint32_t prod = rd(u, R_EVENTQ_PROD);
+    *any = (prod ^ u->event_cons) & mask;
     // The interrupt is an edge on empty to not empty: the queue is read until
     // it is seen empty, and what is left at the bound the caller comes back for.
     for (unsigned found = 0; found < 64 && ((prod ^ u->event_cons) & mask); found++) {
@@ -676,12 +688,39 @@ bool smmu3_interrupt(struct smmu3 *u)
         prod = rd(u, R_EVENTQ_PROD);
     }
     // The command queue's error is the waiter's, and a service failure stays.
-    uint32_t others = (rd(u, R_GERROR) ^ rd(u, R_GERRORN)) & ~(GERROR_CMDQ | GERROR_SFM);
+    uint32_t active = rd(u, R_GERROR) ^ rd(u, R_GERRORN);
+    *any = *any || active;
+    uint32_t others = active & ~(GERROR_CMDQ | GERROR_SFM);
     if (others) {
         LOCKED(&u->unit->lock);
         wr(u, R_GERRORN, rd(u, R_GERRORN) ^ others);
     }
     return (prod ^ u->event_cons) & mask;
+}
+
+bool smmu3_interrupt(struct smmu3 *u)
+{
+    LOCKED(&u->events);
+    bool any;
+    return events_take(u, &any);
+}
+
+bool smmu3_line_interrupt(struct smmu3 *u, bool *left)
+{
+    LOCKED(&u->events);
+    bool any;
+    *left = events_take(u, &any);
+    uint64_t now = machine_now();
+    if (now - u->window >= STORM_WINDOW_NS) {
+        u->window = now;
+        u->in_window = 0;
+    }
+    u->in_window++;
+    u->empty = any ? 0 : u->empty + 1;
+    if (u->stormed || (u->in_window <= STORM_INTERRUPTS && u->empty < STORM_EMPTY))
+        return false;
+    u->stormed = true;
+    return true;
 }
 
 // ---- bring-up (M04-2 §4.1) ----
@@ -1009,6 +1048,20 @@ static uint32_t bring_up(struct smmu3 *u, const struct boot_kept *named, bool *m
     return VX_OK;
 }
 
+// A unit firmware left enabled, with nothing behind it that must go on
+// reaching memory: aborting, off, then as one found off. Its tables and queues
+// are not written. GBPA first, so that there is no instant at which a disabled
+// unit lets anything by.
+static uint32_t take_over(struct smmu3 *u)
+{
+    if (!abort_all(u) || !set_cr0(u, 0))
+        return VX_TIMED_OUT;
+    bool made = false; // no range, so nothing kept
+    uint32_t status = bring_up(u, nullptr, &made);
+    u->taken = status == VX_OK;
+    return status;
+}
+
 // Whether the dead kernel's header and first level are what this kernel would
 // have written for this unit.
 static bool adoptable(struct smmu3 *u, const struct boot_kept *k, uint32_t *bank)
@@ -1152,6 +1205,7 @@ uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, const struct smmu3_co
     u->base = c->base;
     u->doorbell = c->doorbell;
     bool enabled = rd(u, R_CR0) & CR0_SMMUEN;
+    bool ranged = c->ranged || c->reserved_count;
     bool made = false;
     uint32_t status;
     if (!take_ranges(u, c)) {
@@ -1160,8 +1214,9 @@ uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, const struct smmu3_co
         status = VX_UNSUPPORTED;
         if (!enabled && !c->reserved_count)
             (void)abort_all(u);
+    } else if (enabled && c->take_over && !ranged) {
+        status = take_over(u);
     } else if (enabled) {
-        // Take-over is the board's (M6): only a kept unit is taken up again.
         status = adopt(u, c->kept);
     } else {
         status = bring_up(u, c->kept, &made);
@@ -1169,11 +1224,13 @@ uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, const struct smmu3_co
     if (status == VX_OK)
         status = iommu_add_unit(&ops, u, true, u->coherent, u->oas_bits, &u->unit);
     if (status != VX_OK) {
-        if (!enabled) {
-            bool off = set_cr0(u, 0);
-            if (!u->ranges)
-                (void)abort_all(u);
+        if (!enabled || !ranged) {
+            // Aborting first: a unit that cannot be made to abort is not
+            // disabled if it was found enabled.
+            bool aborting = u->ranges || abort_all(u);
+            bool off = (aborting || !enabled) && set_cr0(u, 0);
             if (off) {
+                wr(u, R_IRQ_CTRL, 0); // nor a message of its errors
                 if (made)
                     kept_free(u);
                 if (!u->ranges && u->strtab)
@@ -1211,6 +1268,11 @@ bool smmu3_strayed(void)
 bool smmu3_adopted(const struct smmu3 *u)
 {
     return u->adopted;
+}
+
+bool smmu3_taken(const struct smmu3 *u)
+{
+    return u->taken;
 }
 
 bool smmu3_kept(const struct smmu3 *u, struct boot_kept *out)
