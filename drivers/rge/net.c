@@ -44,6 +44,7 @@ static struct {
     struct port_io *posted[SLOTS];       // receives, waiting for a frame
     struct port_io *watch[PORT_CLIENTS]; // link requests
     uint64_t poll_at;                    // look again then; 0: no need
+    bool quiet;                          // quiesced: the chip is not started, unmasked or fed again
     uint64_t received, sent, dropped, errors, interrupts;
 } rge;
 
@@ -183,6 +184,8 @@ static void complete(void *ctx, struct port_io *io, int32_t status, uint32_t cou
 static bool transmit(void *ctx, unsigned n, struct port_io *io)
 {
     (void)ctx;
+    if (rge.quiet)
+        return false;
     if (!rge.speed) {
         (void)drvq_take(&rge.q, n);
         rge.dropped++;
@@ -298,6 +301,8 @@ static bool stop(void *ctx)
 
 static const char *bring_up(void)
 {
+    if (rge.quiet)
+        return "it is quiesced";
     // Stopped before the rings are rewritten: it may be running over them.
     if (!rge_stop(&rge.chip))
         return "its reset does not end";
@@ -391,6 +396,8 @@ static uint32_t take_causes(void)
 // by the timer, so that a busy chip does not hold the loop.
 static void serve_chip(void)
 {
+    if (rge.quiet)
+        return;
     uint32_t causes = take_causes();
     for (unsigned turn = 0;; turn++) {
         if (causes & RGE_ISR_SYSTEM_ERR) {
@@ -417,6 +424,8 @@ static void interrupted(void)
     // Ack before the chip is read: a vector is never masked (drivers §3.5).
     (void)vx_line_ack(rge.drv->line, 1);
     rge.interrupts++;
+    if (rge.quiet)
+        return;
     struct vx_stream_fault fault[4];
     uint64_t faults = 0;
     if (vx_stream_faults(rge.drv->stream, fault, 4, &faults) == VX_OK && faults) {
@@ -436,6 +445,8 @@ static bool watched(void)
 
 static uint64_t deadline(void)
 {
+    if (rge.quiet)
+        return 0;
     // Autonegotiation's end is looked for too, should its interrupt be lost.
     if (!rge.poll_at && !rge.speed && watched())
         rge.poll_at = drv_now() + LINK_POLL_NS;
@@ -445,6 +456,8 @@ static uint64_t deadline(void)
 
 static void expired(void)
 {
+    if (rge.quiet)
+        return;
     uint64_t at = drv_now();
     if (rge.poll_at && rge.poll_at <= at) {
         rge.poll_at = 0;
@@ -528,7 +541,9 @@ static void status(void *ctx, struct nodetree_text *out)
 static bool quiesce(void)
 {
     // The PHY is not touched: the link stays up for the next instance, or the
-    // next kernel, to keep.
+    // next kernel, to keep. The instance may go on running a while: nothing of
+    // it touches the chip's mask or rings after this.
+    rge.quiet = true;
     return rge_stop(&rge.chip);
 }
 

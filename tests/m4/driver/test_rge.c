@@ -304,6 +304,31 @@ static void test_quiesce_and_restart(void)
     works();
 }
 
+// The instance goes on running after it has said it is quiet.
+static void test_quiet_stays(void)
+{
+    fresh();
+    struct queue_cqe done = {};
+    model.silent = true;
+    CHECK(!sends(1, 60, &done));
+    ask(DRV_QUIESCE);
+    unsigned resets = model.resets;
+    CHECK(port_submit(&client, NET_OP_TRANSMIT, 0, 0, 0, 60, 70));
+    for (unsigned i = 0; i < 4; i++)
+        pass(NET_SEND_NS + SECOND);
+    CHECK(model.resets == resets && !reg_get(RGE_IMR, 4));
+    CHECK(!(reg_get(RGE_CMD, 1) & (RGE_CMD_TXENB | RGE_CMD_RXENB)));
+
+    // With the link down and watched, no poll opens the mask again.
+    power_on();
+    start_instance();
+    CHECK(port_submit(&client, NET_OP_LINK, 0, 0, 0, 0, 71) && !finished(&done));
+    ask(DRV_QUIESCE);
+    for (unsigned i = 0; i < 3; i++)
+        pass(2 * SECOND);
+    CHECK(!reg_get(RGE_IMR, 4));
+}
+
 static void test_link_reports(void)
 {
     power_on();
@@ -395,6 +420,7 @@ int main(void)
     test_system_error();
     test_reset_that_does_not_end();
     test_quiesce_and_restart();
+    test_quiet_stays();
     test_link_reports();
     test_link_lost_while_sending();
     test_not_ours();

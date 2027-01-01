@@ -16,6 +16,7 @@ static struct {
     } link[16];
     unsigned input_index;
     const char *card; // the one name under /dev/net
+    bool greets;      // a frame is sent on hearing the link is up, as DHCP does
 } seen;
 
 bool net_add_interface(unsigned index)
@@ -32,6 +33,9 @@ void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up)
         memcpy(seen.link[seen.links].mac, mac, INET_MAC);
     }
     seen.links++;
+    uint8_t frame[64] = {};
+    if (up && seen.greets)
+        nic_send(index, frame, sizeof frame);
 }
 
 void net_input(unsigned index, const uint8_t *frame, size_t length)
@@ -125,6 +129,33 @@ static void test_link_comes_up(void)
     CHECK(model.frames_sent == before + 2 * PORT_DEPTH && !nic_dropped(0));
 }
 
+// The link comes back with every place but the watch's taken by sends the chip
+// still holds, and net sends on hearing of it: the link is still watched after.
+static void test_watch_survives_a_full_ring(void)
+{
+    power_on();
+    open_cards("net0");
+    model_negotiated();
+    net_run();
+    model.silent = true;
+    uint8_t frame[64] = {};
+    for (unsigned i = 0; i < SENDS - 1; i++)
+        nic_send(0, frame, sizeof frame);
+    net_run();
+    model_unplugged_wire();
+    net_run();
+    CHECK(seen.links == 2);
+    seen.greets = true;
+    model.silent = false;
+    model_negotiated();
+    model_transmit();
+    net_run();
+    CHECK(seen.links == 3 && seen.link[2].up);
+    model_unplugged_wire();
+    net_run();
+    CHECK(seen.links == 4 && !seen.link[3].up);
+}
+
 static void test_link_up_at_open(void)
 {
     power_on();
@@ -140,6 +171,7 @@ static void test_link_up_at_open(void)
 int main(void)
 {
     test_link_comes_up();
+    test_watch_survives_a_full_ring();
     test_link_up_at_open();
     return TEST_RESULT();
 }

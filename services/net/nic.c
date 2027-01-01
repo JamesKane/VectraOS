@@ -174,8 +174,10 @@ static void completed(void *ctx, uint64_t bits)
             if (done.tag < PORT_DEPTH) {
                 nic->busy[done.tag - RECEIVES] = false;
             } else if (!done.status) {
-                tell(nic, done.count != 0);
+                // Asked again first: what is sent on hearing of it may take
+                // the place this one leaves.
                 watch_link(nic, done.count != 0);
+                tell(nic, done.count != 0);
             } else if (!nic->placed) {
                 tell(nic, false); // its driver reports no changes
             }
