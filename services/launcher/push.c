@@ -4,7 +4,8 @@
 //
 //   ctl    "begin stamp=S ITEM...", "commit", "abort", "warmboot", "confirm"
 //   data   the items' bytes, one after another; closing it abandons them
-//   run    the program to run and its arguments, each NUL-terminated
+//   run    the program to run and its arguments, each NUL-terminated; out must
+//          be open first
 //   out    what it prints, then the end; closing it kills the program
 //   exit   "code=N cause=N message=..." once out has ended
 //
@@ -67,8 +68,14 @@ struct piece {
     uint64_t have;
 };
 
+// Each open of data and out has a number. A stage or a run belongs to the open
+// that was last made when it began, and only that open's end ends it: a close
+// that comes late is of nothing.
+static uintptr_t opens, data_latest, out_latest; // 0: none, or taken
+
 static struct {
     bool busy;
+    uintptr_t owner; // of data
     unsigned count, current;
     struct piece piece[PUSH_ITEMS_MAX];
 } stage;
@@ -116,6 +123,10 @@ static void own_stamp(char out[17])
 static enum node_error begin(char *words)
 {
     abandon();
+    if (!data_latest)
+        return NODE_ERROR_INVALID; // nothing would abandon it
+    stage.owner = data_latest;
+    data_latest = 0;
     char stamp[17];
     own_stamp(stamp);
     char *item = words;
@@ -298,6 +309,7 @@ static const struct ring_shape log_shape = {.flags = RING_OVERWRITE,
 static struct {
     enum { IDLE, WIRING, RUNNING, ENDED } state;
     uint32_t serial; // of its child entry
+    uintptr_t owner; // of out
     struct handle domain, status;
     uint64_t id; // as log records name it
     struct ring_reader log;
@@ -587,6 +599,8 @@ static enum node_error start_run(const uint8_t *data, uint32_t size)
     path[k < sizeof path ? k : sizeof path - 1] = '\0';
     if (!stored_named(path))
         return NODE_ERROR_NOT_FOUND;
+    if (!out_latest)
+        return NODE_ERROR_INVALID; // nothing would kill it
     run.have = 0;
     run.cut = false;
     run.exit[0] = '\0';
@@ -613,6 +627,8 @@ static enum node_error start_run(const uint8_t *data, uint32_t size)
     }
     // The worker tells the servers of the badges and gets the loader and the
     // libraries from bootfs; then the program starts.
+    run.owner = out_latest;
+    out_latest = 0;
     run.state = WIRING;
     run.job_due = true;
     launcher_kick();
@@ -631,7 +647,7 @@ bool push_job(struct job *job)
 
 void push_job_done(void)
 {
-    if (run.state == WIRING)
+    if (run.state == WIRING && !run.job_due)
         launch();
 }
 
@@ -698,36 +714,49 @@ static enum node_error control(void *ctx, const char *text, size_t n)
 }
 
 // Each open says nothing; what matters is its end.
-static enum node_error opened(void *ctx, void **open)
+static enum node_error data_opened(void *ctx, void **open)
 {
     (void)ctx;
-    *open = nullptr;
+    data_latest = ++opens;
+    *open = (void *)data_latest;
+    return NODE_OK;
+}
+
+static enum node_error out_opened(void *ctx, void **open)
+{
+    (void)ctx;
+    out_latest = ++opens;
+    *open = (void *)out_latest;
     return NODE_OK;
 }
 
 static void data_closed(void *ctx, void *open)
 {
     (void)ctx;
-    (void)open;
-    if (stage.busy)
+    if ((uintptr_t)open == data_latest)
+        data_latest = 0;
+    if (stage.busy && (uintptr_t)open == stage.owner)
         abandon();
 }
 
 static void out_closed(void *ctx, void *open)
 {
     (void)ctx;
-    (void)open;
-    stop_run();
+    if ((uintptr_t)open == out_latest)
+        out_latest = 0;
+    if ((uintptr_t)open == run.owner)
+        stop_run();
 }
 
 static enum node_error data_write(void *ctx, void *open, uint64_t offset, const uint8_t *data,
                                   uint32_t size, uint32_t *count)
 {
     (void)ctx;
-    (void)open;
     (void)offset; // a stream
     *count = 0;
     // An empty write only opens the file.
+    if (size && (uintptr_t)open != stage.owner)
+        return NODE_ERROR_INVALID;
     enum node_error e = size ? take(data, size) : NODE_OK;
     if (e == NODE_OK)
         *count = size;
@@ -772,10 +801,10 @@ static void exit_text(void *ctx, struct nodetree_text *out)
 }
 
 static const struct nodetree_file_ops data_ops = {
-    .open = opened, .close = data_closed, .write = data_write};
+    .open = data_opened, .close = data_closed, .write = data_write};
 static const struct nodetree_file_ops run_ops = {.write = run_write};
 static const struct nodetree_file_ops out_ops = {
-    .open = opened, .close = out_closed, .read = out_read};
+    .open = out_opened, .close = out_closed, .read = out_read};
 
 void push_setup(struct treenode *launcher)
 {
