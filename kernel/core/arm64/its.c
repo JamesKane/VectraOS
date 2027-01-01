@@ -54,6 +54,7 @@ static bool physical_target; // TYPER.PTA
 static uint32_t device_ids;  // how many the device table holds
 static uint64_t queue, config, pending[VX_CORES_MAX];
 static uint32_t write_at;
+static volatile uint8_t *redistributor[VX_CORES_MAX]; // with LPIs on
 static uint64_t target[VX_CORES_MAX]; // each core's redistributor, as commands name it
 static bool reachable[VX_CORES_MAX];
 
@@ -211,10 +212,62 @@ void its_core_start(unsigned core, volatile uint32_t *redist)
     *(volatile uint64_t *)(r + GICR_PENDBASER) = pending[core] | CACHE_NC_GICR | PTZ;
     machine_dma_barrier();
     *ctlr |= 1;
+    redistributor[core] = r;
     uint64_t at = gicr_phys + (uint64_t)(r - gicr_base);
     target[core] =
         physical_target ? at & ADDRESS_51_12 & ~UINT64_C(0xffff) : (typer >> 8 & 0xffff) << 16;
     reachable[core] = command(CMD_MAPC, 0, VALID | target[core] | core) && sync_core(core);
+}
+
+// No lock: every other core is stopped, and one may have been holding it.
+bool its_stop(void)
+{
+    if (!regs)
+        return true;
+    wr32(GITS_CTLR, rd32(GITS_CTLR) & ~1u);
+    uint64_t end = machine_now() + POLL_NS;
+    while (!(rd32(GITS_CTLR) & 1u << 31)) {
+        if (machine_now() > end)
+            return false;
+    }
+    for (unsigned i = 0; i < VX_CORES_MAX; i++) {
+        if (!redistributor[i])
+            continue;
+        volatile uint32_t *ctlr = (volatile uint32_t *)(redistributor[i] + GICR_CTLR);
+        *ctlr &= ~1u;
+        while (*ctlr & 1u << 3) { // register write pending
+            if (machine_now() > end)
+                return false;
+        }
+        // Still on: its tables are kept (its_kept), which only a core that says
+        // it cannot turn LPIs off may do.
+        if (*ctlr & 1 && *ctlr & 1u << 1)
+            return false;
+    }
+    return true;
+}
+
+size_t its_kept(struct boot_span *out, size_t max)
+{
+    size_t n = 0;
+    bool any = false;
+    for (unsigned i = 0; i < VX_CORES_MAX; i++) {
+        if (!redistributor[i])
+            continue;
+        // CES: the core says LPIs can be turned off again.
+        if (*(volatile uint32_t *)(redistributor[i] + GICR_CTLR) & 1u << 1)
+            continue;
+        any = true;
+        if (n < max)
+            out[n] = (struct boot_span){pending[i], 65536};
+        n++;
+    }
+    if (any) {
+        if (n < max)
+            out[n] = (struct boot_span){config, (1u << ID_BITS) - ITS_FIRST_LPI};
+        n++;
+    }
+    return n;
 }
 
 bool its_init(const struct bootinfo *info, const struct iort *iort)

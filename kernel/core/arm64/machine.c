@@ -10,6 +10,7 @@
 #include <kernel/cpu.h>
 #include <kernel/log.h>
 #include <kernel/machine.h>
+#include <stdatomic.h>
 #include <rt/inttypes.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -179,13 +180,32 @@ void machine_halt(void)
 }
 
 static _Atomic unsigned parked; // cores halted for a stop
+// A warm boot: a parked core goes off, and the boot core waits for the jump.
+static _Atomic bool warming;
+static const struct warm_jump *_Atomic go;
+
+static void gic_down(void);
+[[noreturn]] static void jump(const struct warm_jump *j);
 
 void machine_park_if_stopped(void)
 {
-    if (atomic_load(&stopping)) {
-        atomic_fetch_add(&parked, 1);
-        machine_halt();
+    if (!atomic_load(&stopping))
+        return;
+    atomic_fetch_add(&parked, 1);
+    if (atomic_load(&warming)) {
+        gic_down();
+        if (!machine_core()) {
+            uint64_t until = machine_now() + 2'000'000'000;
+            const struct warm_jump *j;
+            while (!(j = atomic_load(&go))) {
+                if (machine_now() > until)
+                    machine_reset();
+            }
+            jump(j);
+        }
+        psci(0x84000002, 0, 0, 0); // CPU_OFF: back only if it failed
     }
+    machine_halt();
 }
 
 void machine_reset(void)
@@ -250,6 +270,7 @@ enum {
     GICD_ISENABLER = 0x100 / 4,
     GICD_ICENABLER = 0x180 / 4,
     GICD_ICPENDR = 0x280 / 4,
+    GICD_ICACTIVER = 0x380 / 4,
     GICD_IPRIORITYR = 0x400, // bytes
     GICD_ICFGR = 0xc00 / 4,
     GICD_IROUTER = 0x6000 / 4, // two words an input
@@ -456,6 +477,121 @@ void machine_stop_others(void)
     for (uint32_t turn = 0;
          turn < 1u << 26 && atomic_load(&parked) + 1 < running && machine_now() < until; turn++) {
     }
+}
+
+// ---- warm boot ----
+
+// This core's part of the interrupt controller, left as after a reset: nothing
+// enabled, pending or active, and no priority still held by a handler.
+static void gic_down(void)
+{
+    SYSREG_WRITE("cntv_ctl_el0", 0);
+    SYSREG_WRITE("icc_igrpen1_el1", 0);
+    volatile uint32_t *r = here()->redist + SGI_FRAME;
+    r[GICR_ENABLE + 0x80 / 4] = UINT32_MAX;  // ICENABLER0
+    r[GICR_ENABLE + 0x180 / 4] = UINT32_MAX; // ICPENDR0
+    r[GICR_ENABLE + 0x280 / 4] = UINT32_MAX; // ICACTIVER0
+    unsigned bits = (unsigned)(SYSREG_READ("icc_ctlr_el1") >> 8 & 7) + 1;
+    SYSREG_WRITE("icc_ap1r0_el1", 0);
+    if (bits > 5)
+        SYSREG_WRITE("s3_0_c12_c9_1", 0); // ICC_AP1R1_EL1
+    if (bits > 6) {
+        SYSREG_WRITE("s3_0_c12_c9_2", 0);
+        SYSREG_WRITE("s3_0_c12_c9_3", 0);
+    }
+    isb();
+}
+
+// The copying code has these as numbers.
+static_assert(KERNEL_REGION_SIZE == 0x800000 && KERNEL_REGION_PANIC == 0x7f0000);
+extern const char warm_code_start[], warm_code_end[];
+[[noreturn]] void machine_warm_enter(uint64_t from, uint64_t length, uint64_t region,
+                                     uint64_t entry, uint64_t info, uint64_t code, uint64_t root);
+
+bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info)
+{
+    if (!has_psci)
+        return false;
+    uint64_t code = frame_alloc(0), root = frame_alloc(0);
+    if (!code || !root) {
+        if (code)
+            frame_free(code, 0);
+        if (root)
+            frame_free(root, 0);
+        return false;
+    }
+    memcpy(machine_phys(code), warm_code_start, (size_t)(warm_code_end - warm_code_start));
+    machine_code_publish(code);
+    // An identity map of every GiB that holds memory, in blocks, executable at
+    // EL1: what the copy runs on once the old kernel's tables may go.
+    uint64_t *table = machine_phys(root);
+    const struct memory_range *r = machine_phys(info->ranges);
+    const uint64_t block = 1 | 1u << 10 | 3u << 8 | UINT64_C(1) << 54; // normal, UXN
+    for (uint32_t i = 0; i < info->range_count; i++) {
+        if (r[i].kind == MEMORY_MMIO || r[i].kind == MEMORY_RESERVED || !r[i].size)
+            continue;
+        for (uint64_t g = r[i].base >> 30; g <= (r[i].base + r[i].size - 1) >> 30 && g < 512; g++)
+            table[g] = g << 30 | block;
+    }
+    machine_clean(table, PAGE_SIZE);
+    j->code = code;
+    j->root = root;
+    j->frames[0] = code;
+    j->frames[1] = root;
+    j->n_frames = 2;
+    return true;
+}
+
+void machine_warm_release(struct warm_jump *j)
+{
+    for (uint32_t i = 0; i < j->n_frames; i++)
+        frame_free(j->frames[i], 0);
+    j->n_frames = 0;
+}
+
+size_t machine_warm_kept(struct boot_span *out, size_t max)
+{
+    return its_kept(out, max);
+}
+
+void machine_warm_stop(void)
+{
+    atomic_store(&warming, true);
+    machine_stop_others();
+}
+
+// On the boot core, every interrupt masked.
+static void jump(const struct warm_jump *j)
+{
+    uint64_t until = machine_now() + 1'000'000'000;
+    for (unsigned i = 1; i < running; i++) {
+        // AFFINITY_INFO: 1 once the core is off.
+        while (psci(0xC4000004, cpus[i].affinity, 0, 0) != 1) {
+            if (machine_now() > until)
+                machine_reset();
+        }
+    }
+    gic_down();
+    for (uint32_t i = FIRST_SPI; i < gic_inputs; i += 32) {
+        gicd[GICD_ICENABLER + i / 32] = UINT32_MAX;
+        gicd[GICD_ICPENDR + i / 32] = UINT32_MAX;
+        gicd[GICD_ICACTIVER + i / 32] = UINT32_MAX;
+    }
+    gic_wait();
+    if (!its_stop())
+        machine_reset();
+    machine_watchdog_refresh();
+    machine_warm_enter(j->from, j->length, j->region, j->entry, j->info, j->code, j->root);
+}
+
+void machine_warm_jump(const struct warm_jump *j)
+{
+    if (!machine_core())
+        jump(j);
+    gic_down();
+    atomic_store(&go, j);
+    psci(0x84000002, 0, 0, 0); // CPU_OFF
+    machine_halt();            // the boot core finds this one on, and resets
 }
 
 bool machine_watchdog_present(void)

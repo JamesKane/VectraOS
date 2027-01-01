@@ -335,6 +335,67 @@ secondary_entry:
 2:  wfi
     b 2b
 
+// machine_warm_enter(x0 from, x1 length, x2 region, x3 entry, x4 info, x5 the
+// code's frame, x6 the identity root): onto the identity map, then the copied
+// code below. Called on the boot core with every interrupt masked; no stack is
+// used from here.
+    .text
+    .global machine_warm_enter
+machine_warm_enter:
+    msr daifset, #0xf
+    msr ttbr0_el1, x6
+    isb
+    tlbi vmalle1
+    dsb nsh
+    isb
+    br x5
+
+// Copied to a frame outside the kernel region, which it overwrites: position
+// independent, and reached at its physical address. The copy is made with the
+// caches on, and cleaned to memory before they go off, for the new kernel
+// starts with the MMU off (kernel §6.2).
+    .section .rodata
+    .balign 16
+    .global warm_code_start
+    .global warm_code_end
+warm_code_start:
+    mov x9, x2                      // to
+    add x10, x2, x1                 // the image's end
+1:  ldp x11, x12, [x0], #16
+    stp x11, x12, [x9], #16
+    cmp x9, x10
+    b.lo 1b
+    add x10, x2, #0x7f0, lsl #12    // the panic record, which is kept
+2:  cmp x9, x10
+    b.hs 3f
+    stp xzr, xzr, [x9], #16
+    b 2b
+3:  mrs x11, ctr_el0
+    ubfx x11, x11, #16, #4
+    mov x12, #4
+    lsl x12, x12, x11               // the data line's size
+    add x10, x2, #0x800, lsl #12    // the whole region
+    mov x9, x2
+4:  dc civac, x9
+    add x9, x9, x12
+    cmp x9, x10
+    b.lo 4b
+    dsb sy
+    mrs x11, sctlr_el1
+    bic x11, x11, #(1 << 0)         // M
+    bic x11, x11, #(1 << 2)         // C
+    bic x11, x11, #(1 << 12)        // I
+    msr sctlr_el1, x11
+    isb
+    tlbi vmalle1
+    dsb nsh
+    ic iallu
+    dsb nsh
+    isb
+    mov x0, x4
+    br x3
+warm_code_end:
+
     .bss
     .balign 16
     .space 16384

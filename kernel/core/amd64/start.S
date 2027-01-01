@@ -261,6 +261,46 @@ trampoline_far:
     .word SEL_KERNEL_CODE
 trampoline_end:
 
+// machine_warm_enter(rdi from, rsi length, rdx region, rcx entry, r8 info,
+// r9 the code's address, and on the stack the root): onto tables that map the
+// code at its own address, then the copied code. Every interrupt is off, and no
+// stack is used past here.
+    .text
+    .global machine_warm_enter
+machine_warm_enter:
+    cli
+    cld
+    movq 8(%rsp), %rax
+    movq %rax, %cr3
+    jmpq *%r9
+
+// Copied to a frame outside the kernel region, which it overwrites: position
+// independent, and reached at its physical address.
+    .section .rodata
+    .balign 16
+    .global warm_code_start
+    .global warm_code_end
+warm_code_start:
+    movq %rcx, %r10             // entry
+    movq %rsi, %rcx             // the image's length
+    movq %rdi, %rsi
+    movq %rdx, %rdi
+    shrq $3, %rcx
+    rep movsq
+    leaq 0x7f0000(%rdx), %rcx   // the panic record, which is kept
+    subq %rdi, %rcx
+    shrq $3, %rcx
+    xorl %eax, %eax
+    rep stosq
+    movq %cr4, %rax             // every translation, the global ones too
+    movq %rax, %rcx
+    andq $~0x80, %rcx
+    movq %rcx, %cr4
+    movq %rax, %cr4
+    movq %r8, %rdi
+    jmpq *%r10
+warm_code_end:
+
 // fp_save(area), fp_load(area).
     .text
     .global fp_save

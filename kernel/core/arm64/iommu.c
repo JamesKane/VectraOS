@@ -11,6 +11,7 @@
 #include <kernel/cpu.h>
 #include <kernel/kmap.h>
 #include <kernel/log.h>
+#include <kernel/machine.h>
 #include <rt/panic.h>
 
 #include "its.h"
@@ -112,6 +113,18 @@ static struct iommu_unit *start(const struct bootinfo *info, uint32_t i, uint64_
     serve(i); // what arrived before its line was taken makes no edge
     klog("vectra: smmu at %llx is up\n", (unsigned long long)s->base);
     return smmu3_unit(f->unit);
+}
+
+bool machine_iommu_stop(void)
+{
+    // A unit that is not driven is as firmware or its failed start left it: it
+    // keeps to memory no kernel is given.
+    bool all = true;
+    for (uint32_t i = 0; i < n_found; i++) {
+        if (found[i].unit)
+            all = smmu3_stop(found[i].unit) && all;
+    }
+    return all;
 }
 
 void machine_iommu_interrupt(uint32_t number)
