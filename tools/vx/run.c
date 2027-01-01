@@ -112,6 +112,9 @@ enum damage {
     BAD_KERNEL,   // listed by the manifest, but no kernel
     STAGE_RETURNS,
     STAGE_HANGS,
+    // The two for what the loader reads of a file (M05-3 §3.6).
+    MANIFEST_CUT, // its size field says more than the file holds
+    SHORT_KERNEL, // the file a byte shorter than the manifest says
 };
 
 // A boot of a prepared image (M1 exit criteria; platform §4.2, §4.6).
@@ -121,6 +124,8 @@ struct scenario {
     bool torn;                    // the second copy's write was cut
     enum damage damage[2];
     const char *cmdline[2]; // null for the usual one
+    bool exact;             // files as long as their contents, as M1 made them
+    bool junk;              // what follows a slot file's contents is not zeros
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
     bool one_sector;        // the run writes the older record copy and no more
@@ -244,6 +249,24 @@ static const struct scenario scenarios[] = {
      .panics = true,
      .expect = {"the last boot died on core 0: exception 14, error 11"},
      .arch = "amd64"},
+    // What the loader reads of files that have a fixed size (M05-3 §3.6). Every
+    // other image here has them; these are the cases at the edges.
+    {.name = "files of exact size", .record = {ON_A}, .exact = true, .slot = 'a'},
+    {.name = "junk after contents, no command line",
+     .record = {ON_A},
+     .cmdline = {""},
+     .junk = true,
+     .slot = 'a'},
+    {.name = "manifest longer than its file",
+     .record = {ON_A},
+     .damage = {MANIFEST_CUT},
+     .slot = 'b',
+     .expect = {"slot a has no valid manifest"}},
+    {.name = "a short file",
+     .record = {ON_A},
+     .damage = {SHORT_KERNEL},
+     .slot = 'b',
+     .expect = {"slot a: kernel.elf does not match its manifest"}},
 };
 
 // The launcher's own (M3 exit criteria): run by a plain boot after the checks.
@@ -521,7 +544,9 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
 // The node files of tests/m5/scenarios/node, which its services know: the
 // second copy of the key is the newer, the second of the trust list is damaged,
 // and there are no network settings.
-static void add_node_files(struct image_file *files, size_t *count)
+static struct image_file *file_named(struct image_file *files, size_t count, const char *path);
+
+static void set_node_files(struct image_file *files, size_t count)
 {
     enum { COPY = 128 };
     static const struct {
@@ -542,26 +567,47 @@ static void add_node_files(struct image_file *files, size_t *count)
             die("a node file does not fit");
         if (copies[i].damaged)
             bytes[i][n - 1] ^= 1;
-        files[(*count)++] =
-            (struct image_file){.path = copies[i].path, .data = bytes[i], .size = COPY};
+        struct image_file *f = file_named(files, count, copies[i].path);
+        f->data = bytes[i];
+        f->size = COPY;
     }
 }
 
 static uint8_t *image_made; // the last image, as it was before its boot
 
+// A slot's files, in the order image_esp takes them.
+static void set_slot(struct image_bytes out[IMAGE_SLOT_FILES], const struct slot_data *slot)
+{
+    for (size_t i = 0; i < SLOT_FILES; i++)
+        out[i] = (struct image_bytes){slot->data[i], slot->size[i]};
+    out[SLOT_FILES] = (struct image_bytes){slot->manifest, slot->manifest_size};
+}
+
+// Fills the room a file of fixed size has past its contents.
+static void add_junk(struct image_file *f)
+{
+    uint8_t *data = xalloc(f->capacity);
+    memset(data, 0xa5, f->capacity);
+    memcpy(data, f->data, f->size);
+    f->data = data;
+    f->size = f->capacity;
+}
+
+static struct image_file *file_named(struct image_file *files, size_t count, const char *path)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (!strcmp(files[i].path, path))
+            return &files[i];
+    }
+    die("no %s in the image", path);
+}
+
 // The loader, the record and both slots (platform §3): the same system, but
 // for what a scenario does to them.
 static const char *make_image(struct config *c, const char *arch, const struct scenario *sc)
 {
-    bool arm = !strcmp(arch, "arm64");
-    static struct image_file files[IMAGE_FILES];
-    static const char *const names[SLOT_FILES] = {"boot.efi", "kernel.elf", "bootfs.img",
-                                                  "cmdline"};
-    size_t count = 0;
-
-    struct image_file *loader = &files[count++];
-    loader->path = arm ? "EFI/BOOT/BOOTAA64.EFI" : "EFI/BOOT/BOOTX64.EFI";
-    loader->data = load(image_path(c, arch, "efi", module_named(c, "loader")), &loader->size);
+    struct image_esp esp = {.arm64 = !strcmp(arch, "arm64"), .exact = sc && sc->exact};
+    esp.loader.data = load(image_path(c, arch, "efi", module_named(c, "loader")), &esp.loader.size);
 
     static uint8_t record[2][SLOT_SECTOR];
     for (int i = 0; i < 2; i++) {
@@ -578,17 +624,27 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     static struct slot_data slot[2];
     for (int s = 0; s < 2; s++) {
         fill_slot(c, arch, sc, s, &slot[s]);
-        for (size_t i = 0; i < SLOT_FILES; i++)
-            files[count++] = (struct image_file){.path = fmt("vectra/%c/%s", 'a' + s, names[i]),
-                                                 .data = slot[s].data[i],
-                                                 .size = slot[s].size[i]};
-        files[count++] = (struct image_file){.path = fmt("vectra/%c/manifest", 'a' + s),
-                                             .data = slot[s].manifest,
-                                             .size = slot[s].manifest_size};
+        set_slot(esp.slot[s], &slot[s]);
+    }
+    static struct image_file files[IMAGE_ESP_FILES];
+    size_t count = image_esp(&esp, files);
+    for (size_t i = 0; sc && sc->junk && i < count; i++) {
+        if (!strncmp(files[i].path, "vectra/a/", 9))
+            add_junk(&files[i]);
+    }
+    if (sc && sc->damage[0] == MANIFEST_CUT) {
+        struct image_file *f = file_named(files, count, "vectra/a/manifest");
+        f->size /= 2;
+        f->capacity = 0;
+    }
+    if (sc && sc->damage[0] == SHORT_KERNEL) {
+        struct image_file *f = file_named(files, count, "vectra/a/kernel.elf");
+        f->size--;
+        f->capacity = 0;
     }
 
     if (sc && sc->node_files)
-        add_node_files(files, &count);
+        set_node_files(files, count);
 
     uint8_t *image = xalloc(IMAGE_SIZE);
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});

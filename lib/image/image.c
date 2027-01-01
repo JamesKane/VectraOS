@@ -32,8 +32,10 @@ struct node {
     bool directory;
     bool long_entry;
     int parent;
+    bool together;
     const uint8_t *data;
-    size_t size;
+    size_t size;     // of the data
+    size_t capacity; // of the file
     uint32_t cluster;
     uint32_t clusters;
 };
@@ -172,6 +174,8 @@ static const char *plan(struct node *nodes, int *count, const struct image_file 
                 if (!slash) {
                     nodes[found].data = files[f].data;
                     nodes[found].size = files[f].size;
+                    nodes[found].capacity = files[f].capacity ? files[f].capacity : files[f].size;
+                    nodes[found].together = files[f].together;
                 }
             }
             if (!slash)
@@ -186,6 +190,24 @@ static const char *plan(struct node *nodes, int *count, const struct image_file 
 static uint32_t entries_of(const struct node *n)
 {
     return 1 + (n->long_entry ? (uint32_t)(strlen(n->name) + 12) / 13 : 0);
+}
+
+// The files marked together are written first in their directory, after "." and
+// "..": here that they are in one, and that their entries end within its first
+// block.
+static bool together_fits(const struct node *nodes, int count)
+{
+    int parent = -1;
+    uint32_t entries = 0;
+    for (int i = 1; i < count; i++) {
+        if (!nodes[i].together)
+            continue;
+        if (parent >= 0 && nodes[i].parent != parent)
+            return false;
+        parent = nodes[i].parent;
+        entries += entries_of(&nodes[i]);
+    }
+    return (entries + (parent > 0 ? 2 : 0)) * ENTRY <= SECTOR;
 }
 
 static uint8_t *cluster_at(uint8_t *image, uint32_t cluster)
@@ -226,7 +248,8 @@ static uint8_t *write_entry(uint8_t *e, const struct node *n)
             }
         }
     }
-    short_entry(e, n->short_name, n->directory, n->cluster, n->directory ? 0 : (uint32_t)n->size);
+    short_entry(e, n->short_name, n->directory, n->cluster,
+                n->directory ? 0 : (uint32_t)n->capacity);
     return e + ENTRY;
 }
 
@@ -289,9 +312,11 @@ static void write_fat32(uint8_t *image, const struct node *nodes, int count)
             short_entry(e + ENTRY, "..         ", true, up, 0);
             e += 2 * ENTRY;
         }
-        for (int c = 1; c < count; c++) {
-            if (nodes[c].parent == i)
-                e = write_entry(e, &nodes[c]);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int c = 1; c < count; c++) {
+                if (nodes[c].parent == i && nodes[c].together == !pass)
+                    e = write_entry(e, &nodes[c]);
+            }
         }
     }
 }
@@ -354,8 +379,10 @@ const char *image_write(uint8_t *image, const struct image_file *files, size_t n
     if (n > IMAGE_FILES)
         return "too many files";
     for (size_t f = 0; f < n; f++) {
-        if (files[f].size >= IMAGE_SIZE)
+        if (files[f].size >= IMAGE_SIZE || files[f].capacity >= IMAGE_SIZE)
             return "does not fit";
+        if (files[f].capacity && files[f].capacity < files[f].size)
+            return "a file over its capacity";
     }
     static struct node nodes[NODES];
     int count;
@@ -364,10 +391,12 @@ const char *image_write(uint8_t *image, const struct image_file *files, size_t n
         return error;
     for (int i = 1; i < count; i++)
         make_short(nodes, i, &nodes[i]);
+    if (!together_fits(nodes, count))
+        return "entries that cannot share a block";
 
     uint32_t next = 2;
     for (int i = 0; i < count; i++) {
-        size_t bytes = nodes[i].size;
+        size_t bytes = nodes[i].capacity;
         if (nodes[i].directory) {
             uint32_t entries = i ? 2 : 0;
             for (int c = 1; c < count; c++) {
