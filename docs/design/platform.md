@@ -336,7 +336,7 @@ One driver, `vx`, written in C; it calls the compiler and linker and does images
 
 Services and programs are dynamic ([system §11](system.md)). The loader, boot stage, kernel, userboot, bootfs and the remote set are static (the last three stand alone beside the system image, system §11.1).
 
-**The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this. The update path (NVMe driver, ESP service) is in bootfs too, though a session holds without it.
+**The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]; the list is `lib/remoteset`, which `vx` also asks before it sends a boot image. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this. The update path (NVMe driver, ESP service) is in bootfs too, though a session holds without it.
 
 | `vx` command | Keep | Note |
 |---|---|---|

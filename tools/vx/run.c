@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Booting under QEMU and judging the run (M00-1 §3.8, platform §4.6).
+#include <remoteset/remoteset.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -760,6 +761,10 @@ char *update_files(struct config *c, const char *arch, const char *scenario,
     const struct scenario sc = {.system = scenario ? scenario : "none", .cmdline = {"trace=1\n"}};
     static struct slot_data slot;
     fill_slot(c, arch, &sc, 0, &slot);
+    // A pushable image that lacks the remote set is not built (remote-loop R3).
+    const char *lacking = remote_set_missing(slot.data[2], slot.size[2]);
+    if (lacking)
+        die("%s", lacking);
     for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++)
         out[i] = (struct remote_file){remote_slot_files[i], slot.data[i], slot.size[i]};
     struct bootimg_entry e;

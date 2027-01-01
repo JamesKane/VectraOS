@@ -116,6 +116,39 @@ configuration listing and copies them over (read-only, one host boot, recorded).
 - A bootfs without `gate` refused at build; forced in, it falls back.
 - Warm boot to session time and push MB/s, reported, not judged.
 
+### Shown by
+
+Names are those `vx boot` prints, on arm64 (`iommu=smmuv3`) and amd64; "slots:"
+are those of `vx boot --slots`.
+
+| Exit | Scenario |
+|---|---|
+| program, service, kernel in one QEMU run | launcher: remote loop |
+| an update that commits; one that falls back | launcher: update, committed; update, falls back (rebooted); fault: a boot image without gate (deadline) |
+| a bootfs without `gate` refused; forced, it falls back | `lib/remoteset` host test; fault: a boot image without gate, forced in |
+| warm boot time and push MB/s | printed by launcher: remote loop |
+
+| Fault (remote-loop §8) | Scenario | Outcome |
+|---|---|---|
+| push with a wrong hash | launcher: remote loop | refused; the session stays up |
+| a boot stage that hangs; one that returns | slots: boot stage hangs; boot stage returns, boot stage panics | the other slot |
+| a kernel that does not boot | slots: no kernel | the other slot |
+| a kernel that panics before the supervisor | slots: kernel that dies | reset, the other slot |
+| and after it | fault: kernel panics after the supervisor starts | reset, the committed slot |
+| a bootfs without `gate` | fault: a boot image without gate, forced in | `vx` refuses; forced, the deadline resets to the committed slot |
+| a NIC driver that hangs | fault: NIC driver hangs | ended and started again; the session is had again |
+| one that refuses quiesce | fault: NIC driver refuses quiesce | ended, the card reset, the warm boot goes on |
+| and its card cannot be stopped (amd64) | fault: NIC driver refuses quiesce, card not resettable | the kernel refuses the warm boot; reset to the committed slot |
+| a dropped link during a push, during a commit | fault: link dropped during push and commit | nothing installed, the next push works; a lost commit leaves the trial, a lost reply leaves it committed |
+| a power cut at each step of update | fault: power cut at each step of update (QEMU reset); `tests/m5/esp` host model | steps 1-5: the running slot; 6: the trial |
+| an expired deadline | launcher: warm boot, deadline; fault: a boot image without gate | reset to the committed slot |
+| another BootInfo stamp | launcher: warm boot | refused before anything is stopped |
+| a locked volume | none: no volume exists until M9. fault: no disk service shows a session with no ESP service | |
+
+What QEMU does not show: a reset does not lose writes that were not flushed
+(the host model does that); arm64's unit takes a refusing driver's mapping away,
+so the refused warm boot happens only on amd64; no watchdog reset.
+
 ## Risks and unknowns
 
 - `net` is the largest new code here and the loop waits on it. Start it first; it
