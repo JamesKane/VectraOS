@@ -43,6 +43,12 @@ The review record is the last section of the LLD.
 
 - Until RC1 stabilisation only a broken build blocks a merge (decision 14).
 - Exit criteria say what to show. They are not merge gates.
+- **Testing is tiered.** A step runs the host tests and the scenarios of the
+  unit it puts at risk. A scenario that waits out a timeout runs only at the
+  milestone's exit (`./vx boot --exit`, and with `--slots`), unless that unit is
+  what it tests. The exit runs everything once.
+- **No test passes or fails by how fast the machine runs.** Such a test is
+  rewritten or removed, not given a longer time or run again.
 - Hardware runs need a person (decision 24). Each HLD batches them into named
   sessions and says what the person does.
 - No protocol versioning before the RC1 freeze (decision 30).

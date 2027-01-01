@@ -163,6 +163,10 @@ struct scenario {
     bool fails;           // the system is to stop with an error: expect says which
     bool resets;          // it is to reset the machine, which ends the run
     bool no_rng;          // the machine has no virtio-rng
+    // It sits out a timeout of the system's: run at a milestone's exit
+    // (--exit), or by name (VX_SCENARIO) where what it tests is what a step
+    // puts at risk.
+    bool timed;
     // The run ends when the log holds every line of `expect`: the guest only
     // waits, so that no time it allows for decides the result.
     bool until_seen;
@@ -206,6 +210,7 @@ static const struct scenario scenarios[] = {
      .slot = 'b',
      .expect = {"the boot stage returned"}},
     {.name = "boot stage hangs",
+     .timed = true,
      .faults = true,
      .record = {TRIAL_A(1)},
      .damage = {STAGE_HANGS},
@@ -316,6 +321,7 @@ static const struct scenario scenarios[] = {
 // The launcher's own (M3 exit criteria): run by a plain boot after the checks.
 static const struct scenario launcher_scenarios[] = {
     {.name = "launcher: supervision",
+     .timed = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -329,6 +335,7 @@ static const struct scenario launcher_scenarios[] = {
     // would take with no beat at all: beats were sent, and stopped with the
     // member.
     {.name = "launcher: hung remote member",
+     .timed = true,
      .record = {ON_A},
      .cmdline = {"test.unconfirmed\n"},
      .slot = 'a',
@@ -397,6 +404,7 @@ static const struct scenario launcher_scenarios[] = {
                 "vx-check: m5.warm.no-watchdog pass", "devmgr: bus mastering off on",
                 "vx-check: m5.warm.devmgr-refused pass"}},
     {.name = "launcher: warm boot, deadline",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -432,6 +440,7 @@ static const struct scenario launcher_scenarios[] = {
     // gate stops answering when what it needs does (M05-1 §4.2): a program that
     // hangs stands in for factotum, then for net.
     {.name = "launcher: gate, factotum hung",
+     .timed = true,
      .record = {ON_A},
      .cmdline = {"test.unconfirmed\n"},
      .slot = 'a',
@@ -442,6 +451,7 @@ static const struct scenario launcher_scenarios[] = {
                 "vx-check: m5.gate.silent pass",
                 "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
     {.name = "launcher: gate, net hung",
+     .timed = true,
      .record = {ON_A},
      .cmdline = {"test.unconfirmed\n"},
      .slot = 'a',
@@ -510,6 +520,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = POWER_CUT,
      .expect = {"esp: test: cut here, after step 1", "esp: test: cut here, after step 6"}},
     {.name = "fault: a boot image without gate, forced in",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n", "\n"},
@@ -529,6 +540,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = LATE_PANIC,
      .expect = {"faultcheck: the kernel is to panic", "panic: test.panic: driven"}},
     {.name = "fault: NIC driver hangs",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -538,6 +550,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = NIC_HANGS,
      .expect = {"devmgr: virtio-net is silent: ended", "faultcheck: the card is back"}},
     {.name = "fault: NIC driver refuses quiesce",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -549,6 +562,7 @@ static const struct scenario launcher_scenarios[] = {
     // Nothing can stop its DMA: no unit, and no reset. The kernel refuses the
     // warm boot, and the machine is reset instead (R8; drivers §4.5).
     {.name = "fault: NIC driver refuses quiesce, card not resettable",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -561,6 +575,7 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"devmgr: virtio-net may still write",
                 "launcher: the system is stopped: resetting"}},
     {.name = "fault: link dropped during push and commit",
+     .timed = true,
      .faults = true,
      .record = {ON_A},
      .cmdline = {"\n", "\n"},
@@ -1188,6 +1203,13 @@ static bool check_failed(const char *log)
     return false;
 }
 
+static double seconds_since(const struct timespec *start)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)(now.tv_sec - start->tv_sec) + (double)(now.tv_nsec - start->tv_nsec) / 1e9;
+}
+
 static bool all_seen(const struct scenario *sc, const char *log)
 {
     for (size_t i = 0; i < sizeof sc->expect / sizeof *sc->expect && sc->expect[i]; i++)
@@ -1373,6 +1395,11 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                    {"launcher: this boot is confirmed", 'c', 0}};
     if (monitor && pipe(cut))
         die("cannot make a pipe");
+    // The console again, each line with when it came: where a run's time goes.
+    const char *times_path = fmt("%s/%s-times.log", run_dir(c), arch);
+    make_dirs(times_path);
+    FILE *times = fopen(times_path, "w");
+    size_t timed = 0;
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (now.tv_sec - start.tv_sec >= limit) {
@@ -1413,6 +1440,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         }
         n += (size_t)got;
         log[n] = '\0';
+        for (const char *end; times && (end = strchr(log + timed, '\n'));
+             timed = (size_t)(end - log) + 1)
+            fprintf(times, "%7.1f %.*s\n", seconds_since(&start), (int)(end - (log + timed)),
+                    log + timed);
         if (sc && sc->until_seen && check_failed(log)) {
             why = "a check did not pass";
             break;
@@ -1543,6 +1574,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             break;
         }
     }
+    if (times)
+        fclose(times);
     if (host) { // QEMU ended first
         kill(host, SIGKILL);
         waitpid(host, nullptr, 0);
@@ -1783,13 +1816,6 @@ static const char *loader_swapped(struct config *c, const char *arch)
     return nullptr;
 }
 
-static double seconds_since(const struct timespec *start)
-{
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (double)(now.tv_sec - start->tv_sec) + (double)(now.tv_nsec - start->tv_nsec) / 1e9;
-}
-
 static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
 {
     struct timespec began;
@@ -1894,10 +1920,18 @@ enum {
 static struct job jobs[JOBS_MAX];
 static size_t job_count;
 
-static void queue(const char *arch, const struct scenario *sc)
+static size_t left_out; // timed ones, for --exit
+
+// VX_SCENARIO, where set, names what is run, the timed ones with it.
+static void queue(const struct config *c, const char *arch, const struct scenario *sc)
 {
-    if (sc->arch && strcmp(sc->arch, arch))
+    const char *only = getenv("VX_SCENARIO");
+    if ((sc->arch && strcmp(sc->arch, arch)) || (only && !strstr(sc->name, only)))
         return;
+    if (sc->timed && !c->exit && !only) {
+        left_out++;
+        return;
+    }
     jobs[job_count++] = (struct job){.arch = arch, .sc = sc};
 }
 
@@ -2016,10 +2050,11 @@ int boot_faults(struct config *c, const char *arch)
         size_t n;
     } lists[] = {{scenarios, sizeof scenarios / sizeof *scenarios},
                  {launcher_scenarios, sizeof launcher_scenarios / sizeof *launcher_scenarios}};
+    c->exit = true; // all of them: the push puts the remote set at risk
     for (unsigned k = 0; k < 2; k++) {
         for (size_t i = 0; i < lists[k].n; i++) {
             if (lists[k].v[i].faults)
-                queue(arch, &lists[k].v[i]);
+                queue(c, arch, &lists[k].v[i]);
         }
     }
     return run_jobs(c);
@@ -2031,7 +2066,7 @@ static int first_boot(struct config *c, const char *arch)
 {
     if (c->slots) {
         for (size_t i = 0; i < sizeof scenarios / sizeof *scenarios; i++)
-            queue(arch, &scenarios[i]);
+            queue(c, arch, &scenarios[i]);
         return 0;
     }
     struct timespec began;
@@ -2059,12 +2094,9 @@ static int first_boot(struct config *c, const char *arch)
         report_budgets(arch, log);
         printf("vx: %s boot passed (%.1f s)\n", arch, seconds_since(&began));
         for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++) {
-            const char *only = getenv("VX_SCENARIO");
-            if (only && !strstr(launcher_scenarios[i].name, only))
-                continue;
             if (launcher_scenarios[i].debug_only && !strcmp(c->variant, "release"))
                 continue;
-            queue(arch, &launcher_scenarios[i]);
+            queue(c, arch, &launcher_scenarios[i]);
         }
         return 0;
     }
@@ -2083,5 +2115,8 @@ int boot(struct config *c)
         status |= first_boot(c, "arm64");
     if (c->arches & ARCH_AMD64)
         status |= first_boot(c, "amd64");
-    return status | run_jobs(c);
+    status |= run_jobs(c);
+    if (left_out)
+        printf("vx: %zu runs that wait out a timeout were left to --exit\n", left_out);
+    return status;
 }

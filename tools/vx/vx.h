@@ -61,6 +61,7 @@ struct config {
     const char *variant;   // "debug" or "release"
     bool control;          // boot: the run that must be judged a failure
     bool slots;            // boot: the slot scenarios instead
+    bool exit;             // boot: a milestone's exit, the timed scenarios too
     const char *build_dir; // absolute
     // Where a boot run writes its disks and logs, when it is not with the
     // build's output: runs side by side each have their own.

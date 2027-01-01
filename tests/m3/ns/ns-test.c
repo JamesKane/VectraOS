@@ -845,10 +845,11 @@ static void check_restart(void)
     EXPECT(vx_domain_kill(running.domain, 1) == VX_OK);
     reap(&running);
     EXPECT(ns_bulk_next(bulk, soon(), &completion) == NODE_ERROR_STALE);
-    EXPECT(ns_bulk_close(bulk) == 0);
     int32_t result = finish_read(session, &call, text, &got);
     EXPECT(result == -(int32_t)VX_CANCELED || result == -(int32_t)VX_REVOKED);
     running = start_server("2");
+    // Closed once a server is there: its clunk would else wait out ns's 30 s.
+    EXPECT(ns_bulk_close(bulk) == 0);
     // The next batch with no side effect just succeeds.
     EXPECT(holds(ns, "/svc/t/greeting", "hello from 2"));
     // What was open on the old one says so.

@@ -8,7 +8,7 @@
 #include "vx.h"
 
 static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
-                            " [--release] [--control] [--slots]"
+                            " [--release] [--control] [--slots] [--exit]"
                             " | telemetry [--site [PATH]]\n"
                             "       vx key | status|log|... NODE\n"
                             "       vx push|run|warmboot NODE ... [--no-faults]\n"
@@ -250,6 +250,8 @@ int main(int argc, char **argv)
             config.control = true;
         else if (!strcmp(argv[i], "--slots"))
             config.slots = true;
+        else if (!strcmp(argv[i], "--exit"))
+            config.exit = true;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "arm64"))
             config.arches = ARCH_ARM64, i++;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "amd64"))
