@@ -476,10 +476,13 @@ static void upload(struct conn *c, bool loader, const struct gw_request *r)
     node_build_walk(b, 0, up.ctl, loader ? "loader/ctl" : "slot/ctl");
     node_build_write(b, up.ctl, 0, text, n, 0);
     for (unsigned i = 0; i < up.count; i++) {
-        char path[32] = "loader/new";
+        // The builder keeps pointers into the path until the request is sent.
+        static char paths[FILES][32];
+        char *path = paths[i];
+        memcpy(path, "loader/new", sizeof "loader/new");
         if (!loader) {
-            size_t k = vx_snprintf(path, sizeof path, "slot/new/%s", up.file[i].name);
-            path[k < sizeof path ? k : sizeof path - 1] = '\0';
+            size_t k = vx_snprintf(path, sizeof paths[0], "slot/new/%s", up.file[i].name);
+            path[k < sizeof paths[0] ? k : sizeof paths[0] - 1] = '\0';
         }
         up.file[i].fid = fid_new(l);
         node_build_walk(b, 0, up.file[i].fid, path);
