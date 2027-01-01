@@ -18,7 +18,7 @@
 #define LOWEST (UINT64_C(1) << 20)
 #define QUENCH_FAULTS 256
 #define SECOND UINT64_C(1000000000)
-#define ROUTES 32
+#define ROUTES 32 // not under acpi/acpi.h's IORT_NAMED and IORT_MAPS
 
 enum record_state : uint32_t {
     RECORD_FILLING,

@@ -328,9 +328,41 @@ static void test_iort(void)
     free(exact);
 }
 
+// As many named components as the Sky1 has, each with a stream of its own.
+static void test_iort_named(void)
+{
+    enum { COUNT = 14 };
+    reset();
+    uint32_t smmu = 48, first = smmu + 68, length = first + COUNT * 52;
+    uint8_t *t = table("IORT", length, false);
+    set(t + 36, COUNT + 1, 4);
+    set(t + 40, smmu, 4);
+    uint8_t *n = t + smmu;
+    n[0] = 4;
+    set(n + 1, 68, 2);
+    set(n + 16, 0x0b1b0000, 8);
+    for (uint32_t i = 0; i < COUNT; i++) {
+        n = t + first + i * 52;
+        n[0] = 1;
+        set(n + 1, 52, 2);
+        set(n + 8, 1, 4);
+        set(n + 12, 32, 4);
+        memcpy(n + 29, "\\D", 2);
+        n[31] = (uint8_t)('A' + i);
+        mapping(n + 32, 0, 0, 0x100 + i, smmu, 1);
+    }
+    seal(t, length, 9);
+    static struct iort out;
+    CHECK(acpi_parse_iort(t, length, &out) && !out.incomplete);
+    CHECK(out.nameds == COUNT && out.named[COUNT - 1].sids == 1);
+    CHECK(out.named[COUNT - 1].sid[0] == 0x100 + COUNT - 1);
+    CHECK(out.smmu[0].max_sid == 0x100 + COUNT - 1);
+}
+
 int main(void)
 {
     test_iort();
+    test_iort_named();
     test_arm64();
     test_amd64();
     test_fuzz();

@@ -19,7 +19,8 @@
 #include "its.h"
 
 #define POLL_NS UINT64_C(10000000)
-#define INPUT_LIMIT (UINT64_C(1) << 39) // what a unit's translations take
+static_assert(IORT_NAMED <= 32 && IORT_MAPS <= 32); // kbase/iommu.c's ROUTES
+#define INPUT_LIMIT (UINT64_C(1) << 39)             // what a unit's translations take
 
 static struct found {
     struct smmu3 *unit; // null if it was not brought up
