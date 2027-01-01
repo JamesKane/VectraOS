@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // arm64 at EL1: PL011, GICv3, the virtual timer, translation tables, PSCI.
 #include <abi/abi.h>
+#include <handoff/watchdog.h>
 #include <kbase/line.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
@@ -189,6 +190,7 @@ static _Atomic bool taken; // core 0 has it
 static unsigned started = 1;
 
 static void gic_down(void);
+static void watchdog_arm(void);
 [[noreturn]] static void jump(const struct warm_jump *j);
 
 void machine_park_if_stopped(void)
@@ -299,8 +301,7 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
         if (!map(info->watchdog_control, PAGE_SIZE))
             return false;
         watchdog = (volatile uint32_t *)(DIRECT_BASE + info->watchdog_control);
-        uint64_t ticks = info->counter_hz * 15;
-        watchdog_ticks = ticks > UINT32_MAX ? UINT32_MAX : (uint32_t)ticks;
+        watchdog_ticks = watchdog_stage_ticks(info->counter_hz);
     }
     if (info->its && !map(info->its, 0x20000))
         return false;
@@ -586,7 +587,7 @@ static void jump(const struct warm_jump *j)
     gic_wait();
     if (!its_stop())
         machine_reset();
-    machine_watchdog_refresh();
+    watchdog_arm();
     machine_warm_enter(j->from, j->length, j->region, j->entry, j->info, j->code, j->root);
 }
 
@@ -615,7 +616,16 @@ bool machine_watchdog_present(void)
 void machine_watchdog_refresh(void)
 {
     if (watchdog)
-        watchdog[0x8 / 4] = watchdog_ticks;
+        watchdog[WATCHDOG_WOR / 4] = watchdog_ticks;
+}
+
+// For the kernel a warm boot enters, whether or not this one was given an armed
+// one: the offset first, so that it is never enabled with another's.
+static void watchdog_arm(void)
+{
+    machine_watchdog_refresh();
+    if (watchdog)
+        watchdog[WATCHDOG_WCS / 4] = WATCHDOG_WCS_ENABLE;
 }
 
 void machine_kick(unsigned core)

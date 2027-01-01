@@ -7,8 +7,10 @@
 
 // A heartbeat older than this is none (the supervisor sends one every 2 s).
 #define HEARTBEAT_FRESH_NS UINT64_C(5000000000)
-// How long a boot may take to send its first before that is said: the two
-// stages of the hardware watchdog (platform §4.5).
+// How long an unconfirmed boot is refreshed with no heartbeat yet. The hardware
+// watchdog's two stages, 8.6 s at a 1 GHz counter, then end it by about 30 s.
+#define HEARTBEAT_GRACE_NS UINT64_C(21000000000)
+// How long a boot may take to send its first before that is said (platform §4.5).
 #define HEARTBEAT_FIRST_NS UINT64_C(30000000000)
 
 enum heartbeat_gate {
@@ -18,7 +20,8 @@ enum heartbeat_gate {
     HEARTBEAT_REFUSED,  // do not, and say so: once an episode
 };
 
-// Before the first heartbeat_beat. Times are nanoseconds of one monotonic clock.
+// Before the first heartbeat_beat. Times are nanoseconds of one monotonic clock;
+// `now` is when the kernel's uptime began.
 void heartbeat_init(bool unconfirmed, uint64_t now);
 // This boot is a warm one, which is never committed: it is gone at the next
 // reset, so heartbeat_confirm does nothing (platform §4.2). After init, before

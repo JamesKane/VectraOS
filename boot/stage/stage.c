@@ -8,6 +8,7 @@
 #include <handoff/bootinfo.h>
 #include <handoff/handover.h>
 #include <handoff/memmap.h>
+#include <handoff/watchdog.h>
 #include <rt/format.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -127,10 +128,14 @@ static void clean(const void *at, size_t size)
 // MMU, caches and WXN off at the firmware's exception level, then the kernel.
 // What of this runs with the caches off, from label 1 on, is first cleaned to
 // the point of coherency: the firmware loaded it as it loads any program.
-[[noreturn]] static void enter(uint64_t entry, uint64_t info)
+// The watchdog, if there is one, is armed here (platform §4.1): the firmware's
+// tables need not map its frame, and nothing maps anything with the MMU off.
+[[noreturn]] static void enter(uint64_t entry, uint64_t info, uint64_t watchdog, uint32_t ticks)
 {
     register uint64_t x0 __asm__("x0") = info;
     register uint64_t x1 __asm__("x1") = entry;
+    register uint64_t x6 __asm__("x6") = watchdog;
+    register uint64_t x7 __asm__("x7") = ticks;
     __asm__ volatile("msr daifset, #0xf\n\t"
                      "mrs x2, ctr_el0\n\t"
                      "ubfx x2, x2, #16, #4\n\t"
@@ -165,10 +170,16 @@ static void clean(const void *at, size_t size)
                      "ic iallu\n\t"
                      "dsb ish\n\t"
                      "isb\n\t"
-                     "br x1\n"
+                     "cbz x6, 6f\n\t"
+                     "str w7, [x6, %[wor]]\n\t"
+                     "mov w2, %[enable]\n\t"
+                     "str w2, [x6, %[wcs]]\n\t"
+                     "dsb sy\n"
+                     "6: br x1\n"
                      "9:"
                      :
-                     : "r"(x0), "r"(x1)
+                     : "r"(x0), "r"(x1), "r"(x6), "r"(x7), [wor] "i"(WATCHDOG_WOR),
+                       [wcs] "i"(WATCHDOG_WCS), [enable] "i"(WATCHDOG_WCS_ENABLE)
                      : "x2", "x3", "x4", "x5", "cc", "memory");
     __builtin_unreachable();
 }
@@ -229,9 +240,11 @@ static void clean(const void *at, size_t size)
     (void)size;
 }
 
-// The firmware's identity map stays on.
-[[noreturn]] static void enter(uint64_t entry, uint64_t info)
+// The firmware's identity map stays on. No watchdog is driven here.
+[[noreturn]] static void enter(uint64_t entry, uint64_t info, uint64_t watchdog, uint32_t ticks)
 {
+    (void)watchdog;
+    (void)ticks;
     __asm__ volatile("cli\n\tcld\n\tjmp *%0" : : "r"(entry), "D"(info) : "memory");
     __builtin_unreachable();
 }
@@ -609,5 +622,6 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     clean((const void *)info->bootfs.address, info->bootfs.size);
     clean(line, PAGE);
     clean((const void *)info->node_files.address, info->node_files.size);
-    enter(region + KERNEL_REGION_IMAGE + elf.entry, (uint64_t)info);
+    enter(region + KERNEL_REGION_IMAGE + elf.entry, (uint64_t)info, info->watchdog_control,
+          watchdog_stage_ticks(info->counter_hz));
 }

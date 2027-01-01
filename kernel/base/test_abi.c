@@ -371,7 +371,8 @@ static void test_statuses(void)
     heartbeat_init(true, host_now);
     first->authorities &= ~VX_AUTH_HEARTBEAT;
     EXPECT_STATUS(VX_NO_RIGHTS, heartbeat, 0);
-    CHECK(heartbeat_gate(host_now) == HEARTBEAT_CLOSED);
+    // Past the grace, no beat having arrived.
+    CHECK(heartbeat_gate(host_now + HEARTBEAT_GRACE_NS) == HEARTBEAT_CLOSED);
     first->authorities |= VX_AUTH_HEARTBEAT;
     EXPECT_STATUS(VX_OK, heartbeat, 0);
     CHECK(heartbeat_gate(host_now) == HEARTBEAT_OPEN);

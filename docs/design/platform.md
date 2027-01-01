@@ -188,8 +188,8 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 2. Claim the kernel region. Rule: lowest free place ≥ 4 GiB and < 128 GiB (user addresses start there); else highest below, within: arm64 1-4 GiB (GiB 0 mapped as devices), amd64 16 MiB-2 GiB (AP start low; GiB 2-3 uncached), rv64 2 MiB-4 GiB. 2 MiB aligned, not crossing a GiB.
 3. Load kernel segments, relocate; place bootfs, cmdline and node files.
 4. Build BootInfo from the handover, ACPI, GOP, RNG, RTC.
-5. Arm the hardware watchdog if present; `GetMemoryMap`, `ExitBootServices`; on `EFI_INVALID_PARAMETER` refresh and retry once.
-6. Write ranges; clean data cache for image, BootInfo, bootfs; jump.
+5. `GetMemoryMap`, `ExitBootServices`; on `EFI_INVALID_PARAMETER` retry once.
+6. Write ranges (a frame buffer in RAM is reserved); clean data cache for image, BootInfo, bootfs; jump. The jump's own code is cleaned to the point of coherency, turns the MMU and caches off, and then, if GTDT names a watchdog, arms it (§4.5).
 
 Before `ExitBootServices`, any failure returns to the loader (or, from the loader, to firmware) with a message: the boot stage's own panics included, which free the kernel region and end the stage. After it there is only the raw UART.
 
@@ -241,7 +241,7 @@ Order: check the images and ask every driver to quiesce first; stop the remote s
 
 ### 4.5 Watchdog
 
-SBSA from GTDT. It is armed before every jump, warm boot included, with ~15 s per stage (two stages to reset). The kernel refreshes from one CPU, only while every other CPU is making progress and, while a boot is unconfirmed, only while the supervisor's heartbeat arrives. The supervisor sends the heartbeat only while every member of the remote set answers its own [changed: F-platform-32]: every 2 s it calls each member and sends one if all are running and answered within the last 5 s (values proposed; `lib/super`). Nothing refreshes before the first program starts: boot must fit inside the timeout. While a boot is unconfirmed nothing refreshes before the first heartbeat either, so the remote set must be answering within that time; a heartbeat older than 5 s is none ([kernel §4.5](kernel.md)).
+SBSA from GTDT; where GTDT names none, none is used. The offset register is 32 bits, so a stage is 15 s or what fits: at the Sky1's 1 GHz counter, 4.29 s, and reset comes after two, about 8.6 s after the last restart. The boot stage arms it (the offset, then WCS.EN) after `ExitBootServices`, in the jump into the kernel (§4.1); the kernel arms it again before every warm-boot jump. The kernel restarts it by writing the offset: at the points its own boot passes, and from then on from one CPU, at most once a second, only while every other CPU is making progress. While a boot is unconfirmed it also needs the supervisor's heartbeat: until the first, it is refreshed while the kernel's uptime is under 21 s, so that a boot that sends none is reset by about 30 s; after it, only while a heartbeat younger than 5 s arrives, so reset follows the last by at most about 14 s. The supervisor sends the heartbeat only while every member of the remote set answers its own [changed: F-platform-32]: every 2 s it calls each member and sends one if all are running and answered within the last 5 s (values proposed; `lib/super`). Once armed it stays armed: a kernel that halts, as a confirmed boot's panic does, is reset too.
 
 ### 4.6 Testing strategy
 
