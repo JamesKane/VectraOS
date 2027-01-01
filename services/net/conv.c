@@ -4,7 +4,8 @@
 //   tcp/clone    a read gives "N\n": a new conversation, owned by that open
 //                and gone when it is closed or its session ends
 //   tcp/N/ctl    one command a write: connect A!P (held until it is answered),
-//                announce [A!|*!]P, hangup (abort), close (send FIN)
+//                announce [A!|*!]P, hangup (abort), close (send FIN),
+//                keepalive [ms] (connected; 30000 with no number, 0 turns it off)
 //   tcp/N/data   a read waits for bytes, 0 at the peer's FIN; a write waits for
 //                room and may take less than it is given
 //   tcp/N/listen a read waits for a call and gives "M\n": a new conversation,
@@ -35,6 +36,9 @@ enum {
     SEND = 64 * 1024,
 };
 #define LINGER_NS (30 * SECOND)
+// The shortest and longest keep-alive interval taken, in milliseconds.
+#define KEEPALIVE_MIN_MS 100u
+#define KEEPALIVE_MAX_MS 3600000u
 #define EPHEMERAL 49152u
 
 enum kind : uint8_t {
@@ -607,6 +611,22 @@ static enum node_error announce(struct conv *c, const char *s, const char *end_o
     return NODE_OK;
 }
 
+// text: the milliseconds, or null for the usual interval.
+static enum node_error keepalive(struct conv *c, const char *text, const char *end_of)
+{
+    uint32_t ms = (uint32_t)(TCP_KEEPALIVE_NS / 1000000);
+    if (text && (!number(&text, end_of, KEEPALIVE_MAX_MS, &ms) || text != end_of ||
+                 (ms && ms < KEEPALIVE_MIN_MS)))
+        return NODE_ERROR_INVALID;
+    if ((c->kind != DIALED && c->kind != ACCEPTED) || !c->conn.syn_acked ||
+        c->conn.state == TCP_CLOSED) {
+        c->err = "not connected";
+        return NODE_ERROR_INVALID;
+    }
+    tcp_keepalive(&net.tcp, &c->conn, (uint64_t)ms * 1000000, net_now());
+    return NODE_OK;
+}
+
 static enum node_error command(struct conv *c, const char *s, size_t n)
 {
     const char *end_of = s + n;
@@ -633,7 +653,9 @@ static enum node_error command(struct conv *c, const char *s, size_t n)
         wake(c);
         return NODE_OK;
     }
-    // keepalive, ttl and tos are not built: refused, never ignored.
+    if (n >= 9 && !memcmp(s, "keepalive", 9) && (n == 9 || s[9] == ' ') && !c->udp)
+        return keepalive(c, n == 9 ? nullptr : s + 10, end_of);
+    // ttl and tos are not built: refused, never ignored.
     return NODE_ERROR_UNSUPPORTED;
 }
 

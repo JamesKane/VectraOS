@@ -205,7 +205,14 @@ static void echo(struct ns *ns)
     EXPECT(field(ns, &c, "local", "10.0.2.15!"));
     EXPECT(field(ns, &c, "remote", ECHO));
     EXPECT(command(&c, "connect " ECHO) == NODE_ERROR_EXISTS);
-    EXPECT(command(&c, "keepalive") == NODE_ERROR_UNSUPPORTED);
+    // Keep-alive on a short interval: the connection outlasts several, since the
+    // host answers the probes.
+    EXPECT(command(&c, "ttl 3") == NODE_ERROR_UNSUPPORTED);
+    EXPECT(command(&c, "keepalive 5") == NODE_ERROR_INVALID);
+    EXPECT(command(&c, "keepalive") == 0);
+    EXPECT(command(&c, "keepalive 100") == 0);
+    nap(700);
+    EXPECT(field(ns, &c, "status", "Established"));
 
     // Both ways, a piece at a time.
     static uint8_t out[4096];

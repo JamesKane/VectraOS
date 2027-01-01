@@ -46,7 +46,7 @@ void tcp_conn_init(struct tcp_conn *c, uint8_t *tx, size_t tx_cap, uint8_t *rx, 
     c->tx_cap = tx_cap;
     c->rx = rx;
     c->rx_cap = rx_cap;
-    c->retransmit_at = c->ack_at = INET_NEVER;
+    c->retransmit_at = c->ack_at = c->keepalive_at = INET_NEVER;
 }
 
 static void event(struct tcp *t, struct tcp_conn *c)
@@ -71,7 +71,7 @@ static void finish(struct tcp *t, struct tcp_conn *c, enum tcp_error error)
     unlink_conn(t, c);
     c->state = TCP_CLOSED;
     c->error = error;
-    c->retransmit_at = c->ack_at = INET_NEVER;
+    c->retransmit_at = c->ack_at = c->keepalive_at = INET_NEVER;
     event(t, c);
 }
 
@@ -392,7 +392,7 @@ void tcp_release(struct tcp *t, struct tcp_conn *c, uint64_t now)
     }
     unlink_conn(t, c);
     c->state = TCP_CLOSED;
-    c->retransmit_at = c->ack_at = INET_NEVER;
+    c->retransmit_at = c->ack_at = c->keepalive_at = INET_NEVER;
 }
 
 struct tcp_conn *tcp_oldest_half_open(const struct tcp *t, const struct tcp_conn *listener)
@@ -787,6 +787,12 @@ void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_
         }
     }
 
+    // The peer is there.
+    if (c->keepalive_ns) {
+        c->probes = 0;
+        c->keepalive_at = now + c->keepalive_ns;
+    }
+
     // Our FIN is acknowledged when everything we sent is.
     bool fin_acked = c->closing && !c->tx_len && c->snd_una == c->snd_max &&
                      c->snd_max != c->iss + 1 && after(c->snd_max, c->iss + 1);
@@ -901,6 +907,35 @@ static void expire(struct tcp *t, struct tcp_conn *c, uint64_t now)
     }
 }
 
+void tcp_keepalive(struct tcp *t, struct tcp_conn *c, uint64_t interval, uint64_t now)
+{
+    (void)t;
+    c->keepalive_ns = interval;
+    c->probes = 0;
+    c->keepalive_at = interval && c->state != TCP_CLOSED ? now + interval : INET_NEVER;
+}
+
+// The peer has been quiet for an interval.
+static void keepalive(struct tcp *t, struct tcp_conn *c, uint64_t now)
+{
+    c->keepalive_at = now + c->keepalive_ns;
+    // With something of ours unacknowledged, or waiting for a window, the other
+    // timer asks. The states that send a FIN are all of that kind.
+    if ((c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT &&
+         c->state != TCP_FIN_WAIT_2) ||
+        c->tx_len || c->snd_una != c->snd_max) {
+        c->probes = 0;
+        return;
+    }
+    if (c->probes == TCP_KEEPALIVE_PROBES) {
+        finish(t, c, TCP_TIMED_OUT);
+        return;
+    }
+    c->probes++;
+    // One behind what the peer expects: it answers with where it is.
+    segment(t, c, c->snd_una - 1, ACK, 0, 0, now);
+}
+
 void tcp_tick(struct tcp *t, uint64_t now)
 {
     for (struct tcp_conn *c = t->conns, *next; c; c = next) {
@@ -913,6 +948,8 @@ void tcp_tick(struct tcp *t, uint64_t now)
             c->retransmit_at = INET_NEVER;
             expire(t, c, now);
         }
+        if (c->state != TCP_CLOSED && now >= c->keepalive_at)
+            keepalive(t, c, now);
     }
 }
 
@@ -924,6 +961,8 @@ uint64_t tcp_deadline(const struct tcp *t)
             next = c->retransmit_at;
         if (c->ack_at < next)
             next = c->ack_at;
+        if (c->keepalive_at < next)
+            next = c->keepalive_at;
     }
     return next;
 }
