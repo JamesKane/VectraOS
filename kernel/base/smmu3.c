@@ -674,6 +674,14 @@ struct iommu_unit *smmu3_unit(struct smmu3 *u)
     return u->unit;
 }
 
+bool smmu3_stop(struct smmu3 *u)
+{
+    if (!abort_all(u) || !set_cr0(u, 0))
+        return false;
+    wr(u, R_IRQ_CTRL, 0);
+    return poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 0);
+}
+
 void smmu3_reset(void)
 {
     memset(smmus, 0, sizeof smmus);

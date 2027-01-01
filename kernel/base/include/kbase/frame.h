@@ -33,6 +33,10 @@ bool frame_init(const struct memory_range *ranges, uint32_t count);
 // The physical address of 2^order zeroed frames, or 0.
 uint64_t frame_alloc(unsigned order);
 void frame_free(uint64_t pa, unsigned order);
+// `pages` zeroed single frames in one physical run, of any length, freed one by
+// one; 0 if no run is long enough. Past 2^FRAME_ORDER_MAX the run is made of
+// adjacent blocks of that order.
+uint64_t frame_alloc_run(uint64_t pages);
 // Makes an allocation of 2^order into single frames, freed one by one.
 void frame_split(uint64_t pa, unsigned order);
 

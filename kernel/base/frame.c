@@ -225,6 +225,64 @@ uint64_t frame_alloc(unsigned order)
     return index == NONE ? 0 : taken(index, order);
 }
 
+// Under the lock: the first of `blocks` adjacent free blocks of the highest
+// order, or NONE.
+static uint32_t find_blocks(uint64_t blocks)
+{
+    const uint64_t each = UINT64_C(1) << FRAME_ORDER_MAX;
+    for (unsigned r = 0; r < regions; r++) {
+        uint64_t first = (region[r].base + each - 1) & ~(each - 1);
+        uint64_t end = region[r].base + region[r].count, have = 0;
+        for (uint64_t page = first; page + each <= end; page += each) {
+            const struct frame *f = &region[r].frame[page - region[r].base];
+            have = f->state == FRAME_FREE && f->order == FRAME_ORDER_MAX ? have + 1 : 0;
+            if (have == blocks)
+                return region[r].first + (uint32_t)(page - (have - 1) * each - region[r].base);
+        }
+    }
+    return NONE;
+}
+
+uint64_t frame_alloc_run(uint64_t pages)
+{
+    const uint64_t each = UINT64_C(1) << FRAME_ORDER_MAX;
+    if (!pages || pages > atomic_load(&total))
+        return 0;
+    uint64_t pa, got;
+    if (pages <= each) {
+        unsigned order = 0;
+        while ((UINT64_C(1) << order) < pages)
+            order++;
+        pa = frame_alloc(order);
+        if (!pa)
+            return 0;
+        frame_split(pa, order);
+        got = UINT64_C(1) << order;
+    } else {
+        uint64_t blocks = (pages + each - 1) / each;
+        uint32_t index;
+        {
+            LOCKED(&lock);
+            index = find_blocks(blocks);
+            if (index == NONE)
+                return 0;
+            for (uint64_t i = 0; i < blocks; i++) {
+                unlink(FRAME_ORDER_MAX, index + (uint32_t)(i * each));
+                at(index + (uint32_t)(i * each))->state = FRAME_USED;
+            }
+        }
+        for (uint64_t i = 0; i < blocks; i++)
+            (void)taken(index + (uint32_t)(i * each), FRAME_ORDER_MAX);
+        pa = page_of(index) * PAGE_SIZE;
+        got = blocks * each;
+        for (uint64_t i = 0; i < blocks; i++)
+            frame_split(pa + i * each * PAGE_SIZE, FRAME_ORDER_MAX);
+    }
+    for (uint64_t i = pages; i < got; i++)
+        frame_free(pa + i * PAGE_SIZE, 0);
+    return pa;
+}
+
 void frame_free(uint64_t pa, unsigned order)
 {
     uint32_t index = index_of(pa);

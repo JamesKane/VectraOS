@@ -28,4 +28,8 @@ struct iommu_unit *smmu3_unit(struct smmu3 *u);
 // iommu_fault. True if events are left: the caller comes back without waiting
 // for another interrupt.
 bool smmu3_interrupt(struct smmu3 *u);
+// For a warm boot, with every other core stopped (M04-2 §4.8): aborts whatever
+// comes, then stops translating, queues and interrupts, so that the unit reads
+// and writes no memory. False if it did not say it had; then only a reset will do.
+bool smmu3_stop(struct smmu3 *u);
 void smmu3_reset(void); // tests
