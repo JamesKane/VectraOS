@@ -13,6 +13,7 @@
 #include <kbase/waitset.h>
 #include <rt/test.h>
 
+#include "../core/arm64/platform.h"
 #include "host/kbase/machine.inc"
 
 #define MIB (UINT64_C(1) << 20)
@@ -44,6 +45,8 @@ static struct {
     bool die_at_tlbi;     // from a TLBI of everything on, nothing is taken
     bool mute;            // CR0 is not acknowledged
     bool stick;           // mute once something in CR0 has been
+    bool gbpa_stuck;      // an update of GBPA never completes
+    bool let_by;          // it was disabled while GBPA did not abort
 } model;
 
 // The reserved masters, which read their ranges after every register write and
@@ -153,7 +156,7 @@ static uint32_t model_read(void *, uint32_t at)
         return model.idr5;
     default:
         model_run();
-        if (model.hold || model.mute)
+        if (model.hold || model.mute || model.gbpa_stuck)
             host_now += host_clock_step;
         return REG(at);
     }
@@ -161,8 +164,10 @@ static uint32_t model_read(void *, uint32_t at)
 
 static void model_write(void *, uint32_t at, uint32_t value)
 {
-    if (at == 0x44)
+    if (at == 0x44 && !model.gbpa_stuck)
         value &= ~(1u << 31); // the update is done
+    if (at == 0x20 && REG(0x20) & 1 && !(value & 1) && !(REG(0x44) & 1u << 20))
+        model.let_by = true;
     REG(at) = value;
     if (at == 0x20 && !model.mute)
         REG(0x24) = value;
@@ -229,7 +234,11 @@ static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
         model.ste[sid] = ste;
     }
     if ((ste >> 1 & 7) == 0)
-        return false; // abort, and nothing recorded
+        return false;          // abort, and nothing recorded
+    if ((ste >> 1 & 7) == 4) { // bypass, as firmware leaves them
+        *pa = va;
+        return true;
+    }
     CHECK((ste >> 1 & 7) == 5);
     const uint64_t *cd = at_table(ste & UINT64_C(0x000fffffffffffc0));
     CHECK(cd[0] >> 31 & 1 && cd[0] >> 41 & 1 && (cd[0] & 63) == 25);
@@ -585,9 +594,6 @@ static void test_bring_up(void)
 {
     start();
     struct smmu3 *other;
-    model.regs[0x20 / 4] = 1; // found enabled: left alone
-    CHECK(start_unit(0xff, &other) == VX_UNSUPPORTED);
-    CHECK(model.regs[0x20 / 4] == 1);
     model_reset();
     model.idr0 &= ~(1u << 1); // no stage 1: left aborting
     CHECK(start_unit(0xff, &other) == VX_UNSUPPORTED);
@@ -876,6 +882,188 @@ static void test_strayed(void)
     CHECK(smmu3_strayed());
 }
 
+// ---- a unit firmware left enabled (M04-2 §4.1) ----
+
+// Its stream table, every id bypassing, and its queues: memory the kernel will
+// think free, so nothing of it may be written.
+#define FIRMWARE_SID_BITS 10
+static struct firmware {
+    uint64_t table, cmdq, eventq;
+    uint8_t copy[(64u << FIRMWARE_SID_BITS) + 2 * PAGE_SIZE];
+} firmware;
+
+static void firmware_leaves_on(void)
+{
+    model_reset();
+    host_clock_step = 10 * MS;
+    boot(1);
+    firmware.table = frame_alloc(4);
+    firmware.cmdq = frame_alloc(0);
+    firmware.eventq = frame_alloc(0);
+    uint64_t *e = at_pa(firmware.table);
+    for (uint32_t i = 0; i < 1u << FIRMWARE_SID_BITS; i++)
+        e[i * 8] = 1 | 4 << 1;
+    memset(at_pa(firmware.cmdq), 0xa5, PAGE_SIZE);
+    memset(at_pa(firmware.eventq), 0x5a, PAGE_SIZE);
+    memcpy(firmware.copy, e, 64u << FIRMWARE_SID_BITS);
+    memcpy(firmware.copy + (64u << FIRMWARE_SID_BITS), at_pa(firmware.cmdq), PAGE_SIZE);
+    memcpy(firmware.copy + (64u << FIRMWARE_SID_BITS) + PAGE_SIZE, at_pa(firmware.eventq),
+           PAGE_SIZE);
+    REG(0x80) = (uint32_t)firmware.table;
+    REG(0x84) = (uint32_t)(firmware.table >> 32);
+    REG(0x88) = FIRMWARE_SID_BITS;
+    REG(0x90) = (uint32_t)firmware.cmdq | 8;
+    REG(0x94) = (uint32_t)(firmware.cmdq >> 32);
+    REG(0xa0) = (uint32_t)firmware.eventq | 7;
+    REG(0xa4) = (uint32_t)(firmware.eventq >> 32);
+    REG(0x98) = REG(0x9c) = 5;
+    REG(0x20) = REG(0x24) = 1u | 1u << 2 | 1u << 3;
+    REG(0x50) = REG(0x54) = 1u | 1u << 2;
+    REG(0x44) = 0; // and letting everything by once off, if not told otherwise
+}
+
+static bool firmware_untouched(void)
+{
+    size_t n = 64u << FIRMWARE_SID_BITS;
+    return !memcmp(at_pa(firmware.table), firmware.copy, n) &&
+           !memcmp(at_pa(firmware.cmdq), firmware.copy + n, PAGE_SIZE) &&
+           !memcmp(at_pa(firmware.eventq), firmware.copy + n + PAGE_SIZE, PAGE_SIZE);
+}
+
+static uint32_t start_found(bool permit, bool ranged, uint32_t range_count, struct smmu3 **out)
+{
+    const struct smmu3_config c = {.base = UNIT,
+                                   .max_sid = 0xff,
+                                   .top = 1,
+                                   .reserved = ranges,
+                                   .reserved_count = range_count,
+                                   .ranged = ranged,
+                                   .take_over = permit};
+    return smmu3_start(&io, nullptr, &c, out);
+}
+
+// The row "the platform record allows it and no range": with a command error
+// firmware left, too.
+static void test_take_over(void)
+{
+    for (unsigned error = 0; error < 2; error++) {
+        firmware_leaves_on();
+        uint64_t pa;
+        CHECK(translate(5, 0x100000, true, &pa));
+        REG(0x60) = error;
+        CHECK(start_found(true, false, 0, &smmu) == VX_OK);
+        CHECK(smmu3_taken(smmu) && !smmu3_adopted(smmu) && !smmu3_strayed());
+        CHECK(!model.let_by && firmware_untouched());
+        CHECK(REG(0x44) & 1u << 20 && REG(0x20) == (1u | 1u << 2 | 1u << 3));
+        CHECK((REG(0x80) & ~0x3fu) != (uint32_t)firmware.table);
+        // No error left active, and no command replaced: the three of a
+        // bring-up are all that were queued.
+        CHECK(REG(0x60) == REG(0x64) && REG(0x98) == 3 && REG(0x9c) == 3);
+        CHECK(!translate(5, 0x100000, true, &pa));
+        // And DMA goes through it, as through any other.
+        CHECK(iommu_route_pci(0, 0x100, smmu3_unit(smmu), 0) == VX_OK);
+        CHECK(CALL(lease_root, 0) == VX_OK);
+        top = RESULT;
+        CHECK(space_copy_out(&first->space, OUT(1), &(struct vx_range){},
+                             sizeof(struct vx_range)) == VX_OK);
+        CHECK(CALL(stream_exclude, top, 0, OUT(1), 0) == VX_OK);
+        uint64_t s = stream(top, 5), m = memory(1, 0, 0);
+        CHECK(attach(s, m, 1, 3) == VX_OK);
+        CHECK(translate(5, segment(0).address, true, &pa) && pa == frame_at(m, 0));
+        CHECK(firmware_untouched());
+    }
+}
+
+// "otherwise: refuse". With no range the unit is cut off, since what it reads
+// is nobody's; with one it is not touched.
+static void test_take_over_refused(void)
+{
+    uint64_t pa;
+    struct smmu3 *u;
+    // No platform entry; and a unit this kernel cannot drive, permitted or not.
+    for (unsigned why = 0; why < 2; why++) {
+        firmware_leaves_on();
+        if (why)
+            model.idr1 |= 1u << 30; // TABLES_PRESET
+        CHECK(start_found(why, false, 0, &u) == VX_UNSUPPORTED);
+        CHECK(REG(0x20) == 0 && REG(0x44) & 1u << 20 && !model.let_by && !smmu3_strayed());
+        CHECK(REG(0x50) == 0);
+        CHECK(!translate(5, 0x100000, true, &pa) && firmware_untouched());
+    }
+    // A range behind it, mapped or ignored, whatever the platform says.
+    for (unsigned count = 0; count < 2; count++) {
+        firmware_leaves_on();
+        CHECK(start_found(true, true, count, &u) == VX_UNSUPPORTED);
+        CHECK(REG(0x20) == (1u | 1u << 2 | 1u << 3) && REG(0x44) == 0);
+        CHECK(translate(5, 0x100000, true, &pa) && firmware_untouched() && !smmu3_strayed());
+    }
+    // One that will not abort is not disabled, which would let everything by.
+    firmware_leaves_on();
+    model.gbpa_stuck = true;
+    CHECK(start_found(true, false, 0, &u) == VX_TIMED_OUT);
+    CHECK(REG(0x20) & 1 && !model.let_by && smmu3_strayed() && firmware_untouched());
+    // One that does not acknowledge being disabled only a reset will stop.
+    firmware_leaves_on();
+    model.mute = true;
+    CHECK(start_found(true, false, 0, &u) == VX_TIMED_OUT);
+    CHECK(!model.let_by && smmu3_strayed() && firmware_untouched());
+    host_clock_step = 0;
+}
+
+static void test_platform_table(void)
+{
+    uint8_t header[36] = {};
+    memcpy(header + 10, "CIXTEK", 6);
+    memcpy(header + 16, "SKY1EDK2", 8);
+    CHECK(platform_takes_over(header, sizeof header, 0x0B010000));
+    CHECK(!platform_takes_over(header, sizeof header, 0x0B1B0000)); // the display's
+    CHECK(!platform_takes_over(header, 35, 0x0B010000));
+    header[23] = '3';
+    CHECK(!platform_takes_over(header, sizeof header, 0x0B010000));
+    header[23] = '2';
+    header[10] = 'X';
+    CHECK(!platform_takes_over(header, sizeof header, 0x0B010000));
+}
+
+// Lines that storm are given up: after a hundred interrupts running that find
+// nothing, or more than a thousand in a second whatever they find.
+static void test_storm(void)
+{
+    bool left;
+    uint64_t pa;
+    start();
+    for (unsigned i = 0; i < 99; i++)
+        CHECK(!smmu3_line_interrupt(smmu, &left) && !left);
+    // An event breaks the run.
+    CHECK(!translate(1, 0x200000, false, &pa));
+    uint64_t s = stream(top, 1);
+    CHECK(!translate(1, 0x200000, false, &pa));
+    CHECK(!smmu3_line_interrupt(smmu, &left));
+    for (unsigned i = 0; i < 99; i++)
+        CHECK(!smmu3_line_interrupt(smmu, &left));
+    CHECK(smmu3_line_interrupt(smmu, &left));
+    CHECK(!smmu3_line_interrupt(smmu, &left)); // said once
+    // The queue is still read, for the poll and for whoever asks.
+    struct vx_stream_fault f;
+    CHECK(!translate(1, 0x300000, false, &pa));
+    CHECK(faults(s, &f) >= 1 && f.address == 0x300000);
+
+    // Events each time, a second's worth after another: no storm.
+    start();
+    for (unsigned second = 0; second < 3; second++, host_now += 1000 * MS) {
+        for (unsigned i = 0; i < 1000; i++) {
+            event(0x10, 0x50, 0, false); // nobody's stream
+            CHECK(!smmu3_line_interrupt(smmu, &left));
+        }
+    }
+    for (unsigned i = 0; i < 1000; i++) {
+        event(0x10, 0x50, 0, false);
+        CHECK(!smmu3_line_interrupt(smmu, &left));
+    }
+    event(0x10, 0x50, 0, false);
+    CHECK(smmu3_line_interrupt(smmu, &left));
+}
+
 // A range may end where the input addresses do.
 static void test_top_range(void)
 {
@@ -908,5 +1096,9 @@ int main(void)
     test_backlog();
     test_bring_up();
     test_stop();
+    test_take_over();
+    test_take_over_refused();
+    test_platform_table();
+    test_storm();
     return TEST_RESULT();
 }

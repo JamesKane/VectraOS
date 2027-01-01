@@ -169,8 +169,11 @@ identity-mapped; `SIDSIZE` covers the highest sid the IORT routes to it. Queue
 sizes are clamped to `CMDQS` and `EVENTQS`.
 
 A refused unit that is disabled and has no reserved range is left with `GBPA`
-abort, as is one that misses a bring-up poll. One that firmware left enabled
-and that may not be taken over is not touched. Each is reported.
+abort, as is one that misses a bring-up poll. One that firmware left enabled,
+that may not be taken over and that has a reserved range is not touched.
+`[changed: M6]` One left enabled with **no** reserved range that is refused, or
+fails its start, is set aborting and then disabled: its tables and queues may be
+in memory the kernel allocates. Each is reported.
 
 | Found | Also | Action |
 |---|---|---|
@@ -231,6 +234,24 @@ through abort: the one exception to reserved streams never aborting, and only
 for a corrupt entry. A first bring-up writes the header last.
 
 Units not deferred are started before `userboot`.
+
+**As built (M6):**
+
+- The platform record is `kernel/core/arm64/platform.h`, keyed on the IORT's OEM
+  id and OEM table id. A range the IORT names and the kernel ignores still
+  counts as a reserved range.
+- Firmware's boot services memory is free memory to the kernel (the boot
+  stage's map), so nothing keeps what a unit found enabled reads and writes.
+  Between the kernel's first allocation and the take-over only firmware having
+  stopped DMA protects it (§4.9). The kernel logs where the unit's table and
+  queues are, and what the map says of each.
+- A unit that will not take `GBPA` abort is not disabled, and one that will not
+  stop makes a warm boot a full reset.
+- A debug kernel given `test.takeover` enables each unit itself first, every id
+  bypassing and a command error pending, and takes it over.
+- The storm bound of §4.7: the lines are masked after 100 interrupts in a row
+  with nothing to read, or more than 1000 in a second, and stay masked; the unit
+  is polled from then on.
 
 **As built (M5):**
 
@@ -425,8 +446,9 @@ A stream that faults 256 times in one second is **quenched**: each sid is set
 to reserved if it has a reserved domain, else abort, a fault of kind `quenched`
 is recorded, and it stays so until it ends. Only that device stops, and a
 scanning display keeps its framebuffer. Overflow is acknowledged (`OVACKFLG`) and counted.
-An event interrupt that fires 100 times running with an empty queue is masked
-and the queue polled every 100 ms (the board's reported storm).
+An event interrupt that fires 100 times running with an empty queue, or more
+than 1000 times in a second, is masked and the queue polled every 100 ms (the
+board's reported storm).
 
 ### 4.8 Panic and warm boot
 

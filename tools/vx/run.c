@@ -676,6 +676,17 @@ static const struct scenario launcher_scenarios[] = {
      .debug_only = true,
      .adopts = 2,
      .expect = {"vectra: warm boot 1", "vectra: warm BOOT 2", "vx-check: m5.loop.host-done pass"}},
+    // The unit as the board's firmware leaves it (M04-2 §4.1), which QEMU's
+    // never does: a debug kernel is told to enable it with every id bypassing,
+    // and takes it over. The disk and network card then do DMA through it.
+    {.name = "launcher: SMMU take-over",
+     .record = {ON_A},
+     .cmdline = {"test.takeover\n"},
+     .slot = 'a',
+     .arch = "arm64",
+     .debug_only = true,
+     .expect = {"vectra: test: the SMMU is left enabled", "is taken over",
+                "vx-check: iommu.recovered pass"}},
 };
 
 struct slot_data {
