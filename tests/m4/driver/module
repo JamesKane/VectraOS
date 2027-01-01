@@ -1,8 +1,9 @@
-# Host tests of the shipping framework and class drivers over a model virtio
-# device (drivers §5): the kernel is the fake, the device and the grant are the
-# test's (world.h).
+# Host tests of the shipping framework and class drivers over model devices
+# (drivers §5): the kernel is the fake, the device and the grant are the test's
+# (world_core.h; world.h is virtio's, rge_world.h the RTL8126's). test_nic*.c
+# put net's card side over them.
 name drivertest
 kind lib
 targets host
-deps drvhost drvclass drvvirtio drv virtio pci port nodeserve node dispatch session wire queue ring textrec sysfake sys abi rt
-test test_blk.c test_net.c
+deps drvhost drvclass drvvirtio drv virtio pci port nodeserve node dispatch session wire queue ring textrec inet ns sha256 sysfake sys abi rt
+test test_blk.c test_net.c test_rge.c test_nic.c test_nic_virtio.c

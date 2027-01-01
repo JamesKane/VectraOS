@@ -1,0 +1,6 @@
+# The Realtek RTL8126 driver (M6-3; drivers §6.2).
+name rge
+kind static
+targets user
+src net.c chip.c code.c mmio.c
+deps drvclass drvhost drv pci port nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

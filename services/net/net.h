@@ -14,8 +14,8 @@
 
 #define SECOND UINT64_C(1000000000)
 
-// ipifc/N: a card's interface. N is the card's, netN under /dev/net. 0 is there
-// from the start; the others from when their card is first seen. None goes.
+// ipifc/N: a card's interface. Which card's is nic.c's to say. 0 is there from
+// the start; the others from when a card is given them. None goes.
 struct iface {
     unsigned index;
     struct inet inet;
@@ -51,6 +51,7 @@ uint32_t net_random(void);
 void nic_open(struct ns *ns);
 // No card is open, or one that was is not: it is looked for often.
 bool nic_waiting(void);
+// To the card of interface `index`; and what was dropped for want of room.
 void nic_send(unsigned index, const uint8_t *frame, size_t length);
 uint64_t nic_dropped(unsigned index);
 
@@ -60,11 +61,12 @@ uint64_t nic_dropped(unsigned index);
 bool net_add_interface(unsigned index);
 // What the conversations ask through: interface 0's, which sees them all.
 struct inet *net_stack(void);
-// A frame from card `index`.
+// A frame for interface `index`.
 void net_input(unsigned index, const uint8_t *frame, size_t length);
-// Card `index` is open, with this address.
+// Interface `index`'s card is open, with this address and link. Said again
+// when the link changes.
 void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up);
-// Card `index`'s port has been closed.
+// Its card's port has been closed.
 void net_unlink(unsigned index);
 
 // ---- conv.c ----
