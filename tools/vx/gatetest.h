@@ -11,3 +11,8 @@
 void gate_files(struct config *c, const char *arch, struct image_file *files, size_t count);
 // The host's side, against the port forwarded to gate. Null: all was well.
 const char *gate_peer(struct config *c, const char *arch, uint16_t port);
+// The node as gate_files made it, named "test" at the forwarded port, and
+// VX_HOME set to the host's.
+void gate_node(struct config *c, const char *arch, uint16_t port);
+// A public key for a second trust entry, as hex.
+void gate_done_key(char out[65]);

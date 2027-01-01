@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <bootimg/bootimg.h>
@@ -14,6 +15,7 @@
 #include <sha256/sha256.h>
 #include <slot/slot.h>
 #include "gatetest.h"
+#include "looptest.h"
 #include "vx.h"
 
 static const char *find_first(const char *variable, const char *const *paths)
@@ -150,6 +152,9 @@ struct scenario {
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
     bool gate;
+    // With gate: the remote loop (M05-2, M05-4), whose host runs beside the
+    // console, through the warm boots.
+    bool loop;
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -344,7 +349,8 @@ static const struct scenario launcher_scenarios[] = {
      .node_files = true,
      .expect = {"vx-check: m5.warm.stamp-refused pass", "vx-check: m5.warm.accepted pass",
                 "vectra: warm boot 1", "vx-check: m5.warm.node-files pass",
-                "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass"}},
+                "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass",
+                "vx-check: m5.warm.devmgr-refused pass"}},
     {.name = "launcher: warm boot, deadline",
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -374,6 +380,18 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vx-check: m5.gate.no-grant pass", "vx-check: m5.gate.host-done pass",
                 "vx-check: m5.gate.restarts pass", "factotum: ready, with the node key",
                 "gate: refused"}},
+    // Push, run and warm boot over the network, in one run of QEMU
+    // (tools/vx/looptest.c).
+    {.name = "launcher: remote loop",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "remote",
+     .gate = true,
+     .loop = true,
+     .expect = {"vectra: warm boot 1", "gate: LISTENING on port", "vectra: warm BOOT 2",
+                "launcher: this boot is confirmed", "vx-check: m5.loop.host-done pass",
+                "launcher: push refused: manifests/pushed asks for a resource"}},
 };
 
 struct slot_data {
@@ -549,6 +567,28 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
     uint8_t *bootfs = xalloc(out->size[2]);
     bootimg_write(bootfs, out->size[2], programs, count);
     out->data[2] = bootfs;
+    if (sc && sc->loop && !s) {
+        // The same boot image with its gate changed.
+        struct bootimg_file *gate = nullptr;
+        for (size_t i = 0; i < count; i++) {
+            if (!strcmp(programs[i].name, "bin/gate"))
+                gate = &programs[i];
+        }
+        if (!gate)
+            die("no gate in the boot image");
+        const uint8_t *was = gate->data;
+        uint8_t *other = xalloc(gate->size);
+        memcpy(other, was, gate->size);
+        loop_patch(other, gate->size, "gate: listening on port", "gate: LISTENING on port");
+        gate->data = other;
+        size_t size = bootimg_write(nullptr, 0, programs, count);
+        uint8_t *changed = xalloc(size);
+        bootimg_write(changed, size, programs, count);
+        gate->data = was;
+        loop_keep(c, arch, out->data[1], out->size[1], bootfs, out->size[2], changed, size);
+        free(changed);
+        free(other);
+    }
     const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
                        : c->control         ? "test.control=panic\n"
                                             : "trace=1\n";
@@ -873,13 +913,27 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     const char *why = "QEMU exited";
+    // The remote loop's host, a process of its own: the console is read while
+    // it works, which is through two warm boots.
+    int looping = -1;
+    unsigned limit = sc && sc->loop ? 600 : 180;
     peer_failure = forwarded || gated ? "the guest never listened" : nullptr;
     bool exchanged = false;
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= 180) {
-            why = "timeout after 180 s";
+        if (now.tv_sec - start.tv_sec >= limit) {
+            why = fmt("timeout after %u s", limit);
             break;
+        }
+        int ended = 0;
+        if (looping > 0 && waitpid(looping, &ended, WNOHANG) == looping) {
+            looping = 0;
+            peer_failure =
+                WIFEXITED(ended) && !WEXITSTATUS(ended) ? nullptr : "the host's side failed";
+            if (peer_failure) {
+                why = peer_failure;
+                break;
+            }
         }
         struct pollfd p = {.fd = fd[0], .events = POLLIN};
         if (poll(&p, 1, 1000) <= 0)
@@ -898,7 +952,24 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             exchanged = true;
             peer_failure = exchange(forwarded);
         }
-        if (gated && !exchanged && strstr(log, "net: address ") &&
+        if (gated && sc->loop && looping < 0 && strstr(log, "net: address ") &&
+            strstr(log, "loopcheck: the host may begin")) {
+            fflush(stdout);
+            fflush(stderr);
+            looping = fork();
+            if (looping < 0)
+                die("cannot fork");
+            if (!looping) {
+                close(fd[0]);
+                const char *failure = loop_peer(c, arch, gated);
+                if (failure)
+                    fprintf(stderr, "vx: loop: %s\n", failure);
+                fflush(stdout);
+                _exit(failure ? 1 : 0);
+            }
+            peer_failure = "the host's side did not end";
+        }
+        if (gated && !sc->loop && !exchanged && strstr(log, "net: address ") &&
             strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
             peer_failure = gate_peer(c, arch, gated);
@@ -919,6 +990,18 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     }
     kill_child(pid);
     close(fd[0]);
+    if (looping > 0) {
+        // QEMU has gone: the host's side has nothing left to talk to.
+        int ended = 0;
+        for (unsigned i = 0; i < 100 && waitpid(looping, &ended, WNOHANG) != looping; i++)
+            usleep(100000);
+        if (waitpid(looping, &ended, WNOHANG) == 0) {
+            kill(looping, SIGKILL);
+            waitpid(looping, &ended, 0);
+        }
+        if (WIFEXITED(ended) && !WEXITSTATUS(ended))
+            peer_failure = nullptr;
+    }
     write_file(fmt("%s/%s/%s-serial.log", c->build_dir, c->variant, arch), log, n);
     *why_out = why;
     *size = n;

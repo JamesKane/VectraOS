@@ -1,0 +1,5 @@
+# The program the remote loop scenario pushes and runs (M05-2): not in any boot
+# image.
+name pushed
+src pushed.c
+deps ns node session wire queue ring urt sys abi elf rt

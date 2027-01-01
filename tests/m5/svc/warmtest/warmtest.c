@@ -186,6 +186,13 @@ static int second(const char *what)
     }
     EXPECT(!disk && !net);
     verdict("drivers");
+    // `use devmgr` without `grant devmgr ctl` commands no driver.
+    static const char *const lines[] = {"restart net0", "kill net0", "unplug net0", "hang net0"};
+    for (unsigned i = 0; i < 4; i++)
+        EXPECT(ns_write_file(ns, "/svc/devmgr/ctl", lines[i], strlen(lines[i])) ==
+               NODE_ERROR_DENIED);
+    EXPECT(!ns_stat(ns, "/svc/devmgr/dev/net/net0", &s));
+    verdict("devmgr-refused");
 
     if (!strncmp(what, "confirm", 8)) {
         EXPECT(machine("deadline 500") == NODE_ERROR_DENIED); // sooner only
