@@ -42,6 +42,32 @@ uint64_t machine_counter_kind(void);
 [[noreturn]] void machine_halt_in_panic(void);
 // To memory, so that it is there after a reset.
 void machine_clean(const void *p, size_t n);
+// ---- warm boot (kernel §4.5, §6) ----
+
+// A loaded kernel waiting to be entered: the first `length` bytes of the kernel
+// region are at `from`, the rest of it up to the panic record is zeroed, and the
+// boot core jumps to `entry` with `info`. All physical.
+struct warm_jump {
+    uint64_t from, length, region, entry, info;
+    uint64_t code, root; // the arch's: the copying code, and tables it runs on
+    uint64_t frames[16]; // what the arch took
+    uint32_t n_frames;
+};
+
+// Allocates what the jump itself needs; the fields above `code` are set. False
+// without memory. release gives it back, if the jump is not made.
+bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info);
+void machine_warm_release(struct warm_jump *j);
+// Memory no later kernel may be given, which hardware may go on using. Returns
+// how many spans there are.
+size_t machine_warm_kept(struct boot_span *out, size_t max);
+// Every other core stops, and the boot core is held to make the jump.
+void machine_warm_stop(void);
+// With them stopped: every IOMMU unit off. False if one would not.
+bool machine_iommu_stop(void);
+// From the core that stopped the others: the interrupt controller down, the
+// other cores off, and the jump. Resets the machine if a core does not answer.
+[[noreturn]] void machine_warm_jump(const struct warm_jump *j);
 // The hardware watchdog, if there is one: true if it is armed, and a refresh.
 bool machine_watchdog_present(void);
 void machine_watchdog_refresh(void);

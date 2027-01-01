@@ -333,6 +333,36 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vx-check: m5.node.key pass", "vx-check: m5.node.not-given pass",
                 "vx-check: m5.node.trust-written pass", "vx-check: m5.grant.none pass",
                 "vx-check: m5.grant.words-after-restart pass"}},
+    // Warm boot (M5; platform §4.4): refusals, the jump into a new kernel and
+    // boot image, and what it hands on; then the three ways an unconfirmed
+    // system goes: confirmed, past its deadline, or panicked (§4.2).
+    {.name = "launcher: warm boot",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "warm",
+     .node_files = true,
+     .expect = {"vx-check: m5.warm.stamp-refused pass", "vx-check: m5.warm.accepted pass",
+                "vectra: warm boot 1", "vx-check: m5.warm.node-files pass",
+                "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass"}},
+    {.name = "launcher: warm boot, deadline",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "warm-deadline",
+     .node_files = true,
+     .resets = true,
+     .expect = {"vectra: warm boot 1", "vx-check: m5.warm.deadline-set pass",
+                "launcher: not confirmed by the deadline: resetting"}},
+    {.name = "launcher: warm boot, panic",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "warm-panic",
+     .node_files = true,
+     .panics = true,
+     .resets = true,
+     .expect = {"vectra: warm boot 1", "panic: test.panic: provoked"}},
     // The remote loop's front door (M05-1): vx on the host, through hostfwd,
     // against gate and factotum (tools/vx/gatetest.c).
     {.name = "launcher: gate",
@@ -433,6 +463,25 @@ static void add_driver_records(struct config *c, struct bootimg_file *files, siz
     }
 }
 
+// For the warm boot scenarios: the image also holds, under warm/, the kernel and
+// the boot image that a warm boot takes it to, which is this image without them
+// and with warm/second to tell them apart.
+static size_t add_warm(struct bootimg_file *files, size_t count, const uint8_t *kernel,
+                       size_t kernel_size)
+{
+    if (count + 2 > TESTS_MAX)
+        die("too many files for the boot image");
+    files[count] = (struct bootimg_file){"warm/second", (const uint8_t *)"second\n", 7};
+    size_t size = bootimg_write(nullptr, 0, files, count + 1);
+    if (!size)
+        die("the boot image cannot be written");
+    uint8_t *image = xalloc(size);
+    bootimg_write(image, size, files, count + 1);
+    files[count] = (struct bootimg_file){"warm/kernel", kernel, kernel_size};
+    files[count + 1] = (struct bootimg_file){"warm/bootfs", image, size};
+    return count + 2;
+}
+
 static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
                       struct slot_data *out)
 {
@@ -492,6 +541,8 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         add_system_manifests(c, programs, &count, system ? sc->system : "boot");
         add_driver_records(c, programs, &count);
     }
+    if (system && !strncmp(sc->system, "warm", 4))
+        count = add_warm(programs, count, out->data[1], out->size[1]);
     out->size[2] = bootimg_write(nullptr, 0, programs, count);
     if (!out->size[2])
         die("the boot image cannot be written");
@@ -758,7 +809,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                                   "-net",     "none", "-m",      "512",   "-drive"};
     push(&a, qemu);
     // A reset ends the run, except where the next boot is what is looked at.
-    if (!sc || !(sc->panics || sc->damage[0] == STAGE_HANGS))
+    if (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS))
         push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
@@ -977,7 +1028,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     // One that is to stop with an error fails its userboot.exit check.
     if (sc->fails && last && !strstr(log, "panic:") && strstr(last, "vx-check: end"))
         failure = nullptr;
-    if (sc->resets && last && !strstr(log, "panic:") && !strstr(last, "vx-check: end"))
+    if (sc->resets && last && (sc->panics || !strstr(log, "panic:")) &&
+        !strstr(last, "vx-check: end"))
         failure = nullptr;
     if (!failure && !sc->masked_limit_ns && !sc->system)
         failure = missing_test(c, arch, last);

@@ -34,6 +34,9 @@ struct devrec_instance {
     // Removed (§4.4): nothing is done to the device again, and cannot_master
     // once its bus says it can do nothing itself.
     bool gone, cannot_master;
+    // Its driver answered an ordered shutdown's quiesce: the device is reset and
+    // holds no address, once it is also off its bus and drained (drivers §4.5).
+    bool quiesced;
 };
 
 // VX_REVOKED: the device is gone. VX_BUSY: frozen, and another attempt at stopping the device did

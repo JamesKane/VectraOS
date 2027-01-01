@@ -5,7 +5,8 @@
 // itself; with none in front only a reset says the device holds no address.
 static bool released(const struct devrec_instance *i, enum pci_stopped stopped)
 {
-    return i->confined || i->cannot_master || stopped == PCI_STOPPED_RESET;
+    return i->confined || i->cannot_master || stopped == PCI_STOPPED_RESET ||
+           (i->quiesced && stopped == PCI_STOPPED_QUIET);
 }
 
 static void end_stream(struct devrec_instance *i)
@@ -28,6 +29,7 @@ enum vx_status devrec_start(struct devrec_instance *i)
         end_stream(i);
     }
     i->made = true;
+    i->quiesced = false;
     enum vx_status status = e->lease(e->ctx);
     if (status == VX_OK)
         status = e->windows(e->ctx);

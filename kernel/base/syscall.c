@@ -1157,6 +1157,16 @@ static uint32_t op_trap_call(struct call *c)
         machine_power_down(function == VX_TRAP_POWER_OFF);
         return VX_OK; // a host's: a machine does not come back
     }
+    if (function == VX_TRAP_WARM_BOOT) {
+        // The trap is not enough: a holder of the root lease makes its own.
+        if (!(c->domain->authorities & VX_AUTH_WARM_BOOT))
+            return VX_NO_RIGHTS;
+        struct vx_warm_boot req;
+        if (length != sizeof req)
+            return VX_INVALID;
+        uint32_t status = space_copy_in(&c->domain->space, &req, va, sizeof req);
+        return status == VX_OK ? machine_warm_boot(c->domain, &req) : status;
+    }
     if (function == VX_TRAP_SAMPLER) {
         uint32_t hz = 0;
         if (length != sizeof hz)

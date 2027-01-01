@@ -20,6 +20,7 @@ extern const char __image_start[];
 static struct panic_header *record; // the reserved range, or null
 static uint64_t image;
 static bool reset;
+static _Atomic bool warming; // the jump is under way: any core's panic resets
 static char message[512];
 static size_t length;
 static _Atomic unsigned owner; // the panicking core + 1
@@ -97,6 +98,8 @@ void panic_halt(void)
 {
     unsigned none = 0, me = machine_core() + 1;
     if (!atomic_compare_exchange_strong(&owner, &none, me)) {
+        if (atomic_load(&warming))
+            machine_reset(); // the core that owns it may wait on this one
         if (none != me)
             machine_halt_in_panic(); // another core is writing
         // A fault while writing the record: give it up.
@@ -113,7 +116,8 @@ void panic_halt(void)
 
 uint32_t machine_trap_functions(void)
 {
-    return 1u << VX_TRAP_RESET | (machine_can_off() ? 1u << VX_TRAP_POWER_OFF : 0);
+    return 1u << VX_TRAP_RESET | (machine_can_off() ? 1u << VX_TRAP_POWER_OFF : 0) |
+           1u << VX_TRAP_WARM_BOOT;
 }
 
 // An orderly end: devices stopped as at a panic, with no record.
@@ -129,6 +133,29 @@ void machine_power_down(bool off)
     if (off)
         machine_off();
     machine_reset();
+}
+
+void panic_resets(void)
+{
+    reset = true;
+}
+
+void panic_warm(const struct warm_jump *j)
+{
+    // A panic that got there first has the machine.
+    unsigned none = 0;
+    if (!atomic_compare_exchange_strong(&owner, &none, machine_core() + 1))
+        machine_halt();
+    reset = true;
+    atomic_store(&warming, true);
+    machine_warm_stop();
+    replay();
+    if (!machine_iommu_stop()) {
+        static const char said[] = "vectra: warm boot: an IOMMU did not stop; resetting\n";
+        machine_console_write(said, sizeof said - 1);
+        machine_reset();
+    }
+    machine_warm_jump(j);
 }
 
 static void show(void)

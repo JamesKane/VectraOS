@@ -80,6 +80,7 @@ struct stream {
 
 // Under the registry lock, a leaf.
 static struct lock registry = LOCK_INIT(RANK_LEAF);
+static _Atomic bool warm; // a warm boot is being made: no stream, no attach
 static struct claim {
     bool used;
     struct vx_dma_identity id;
@@ -243,6 +244,8 @@ static uint32_t claim_identity(struct stream *s, const struct vx_dma_identity *i
 {
     struct claim want = {.used = true, .id = *id, .stream = s};
     LOCKED(&registry);
+    if (atomic_load(&warm))
+        return VX_BUSY;
     route(id, &want);
     if (id->type == 1 && !segment_of(id->requester >> 16))
         return VX_UNSUPPORTED;
@@ -672,6 +675,8 @@ uint32_t stream_attach_begin(struct stream *s, struct memory *m, uint64_t offset
     if (!direction || direction > 3 || !pages || pages > STREAM_PAGES ||
         m->flags & (MEMORY_FIXED | MEMORY_WINDOW))
         return VX_INVALID;
+    if (atomic_load(&warm))
+        return VX_BUSY;
     LOCKED(&s->lock);
     return record_new(s, m, offset, pages, direction, payer, out);
 }
@@ -1080,9 +1085,32 @@ void stream_register(void)
     object_register(VX_KIND_STREAM, &stream_ops);
 }
 
+uint32_t iommu_warm_begin(void)
+{
+    LOCKED(&registry);
+    for (uint32_t i = 0; i < IOMMU_CLAIMS; i++) {
+        if (claims[i].used && (!claims[i].stream || !claims[i].unit))
+            return VX_BUSY;
+    }
+    // Read without the unit's lock: wedged only ever goes from false to true,
+    // and one that does so after this fails its stop, which resets the machine.
+    for (uint32_t i = 0; i < unit_count; i++) {
+        if (units[i].wedged)
+            return VX_BUSY;
+    }
+    atomic_store(&warm, true);
+    return VX_OK;
+}
+
+void iommu_warm_resume(void)
+{
+    atomic_store(&warm, false);
+}
+
 void iommu_reset(void)
 {
     memset(claims, 0, sizeof claims);
+    atomic_store(&warm, false);
     memset(units, 0, sizeof units);
     unit_count = pci_route_count = named_route_count = segment_count = 0;
     rest = nullptr;

@@ -578,6 +578,52 @@ bool drivers_restart(const char *name)
     return did;
 }
 
+// Ordered shutdown (§4.5): stop binding, ask every driver to quiesce at once,
+// 2 s shared, then end them, which turns off their devices' bus mastering and
+// lets go of their streams.
+void drivers_shutdown(void)
+{
+    uint64_t until = devmgr_now() + STOP_NS;
+    for (unsigned i = 0; i < drivers.count; i++) {
+        struct bound *b = &drivers.bound[i];
+        dispatch_timer_cancel(drivers.loop, &b->beat);
+        dispatch_timer_cancel(drivers.loop, &b->stopping);
+        if (b->ready)
+            (void)vx_signal_raise(b->ping, DRV_QUIESCE);
+    }
+    for (unsigned i = 0; i < drivers.count; i++) {
+        struct bound *b = &drivers.bound[i];
+        uint64_t bits = 0;
+        while (b->ready && !(bits & DRV_STOPPED)) {
+            if (vx_signal_wait(b->ready_word, DRV_STOPPED, until, 0, &bits) != VX_OK) {
+                vx_print("devmgr: %s did not stop", b->record->name);
+                break;
+            }
+        }
+        // A driver that stopped reset its device: it holds no address.
+        bool stopped = bits & DRV_STOPPED;
+        (void)super_command(&drivers.super, devmgr_now(), (int)i, SUPER_CMD_END);
+        struct handle domain = {};
+        if (b->domain.value && vx_duplicate(b->domain, VX_R_INSPECT, &domain) != VX_OK)
+            domain = (struct handle){};
+        drain(); // kills it
+        if (domain.value) {
+            struct vx_domain_status s;
+            (void)vx_wait_dead(domain, devmgr_now() + STOP_NS / 2, &s);
+            vx_close(&domain);
+        }
+        if (b->instance.made) {
+            b->instance.quiesced = stopped;
+            super_ended(&drivers.super, devmgr_now(), (int)i, drivers.super.unit[i].instance, 0,
+                        SUPER_EXIT);
+            drain(); // severs it, stops the function, ends the stream
+        }
+        if (b->instance.stream)
+            vx_print("devmgr: %s may still write", b->record->name);
+    }
+    vx_print("devmgr: drivers stopped");
+}
+
 #if VX_DEBUG
 // Ended at once, as a fault would end it: not asked to stop.
 bool drivers_kill(const char *name)

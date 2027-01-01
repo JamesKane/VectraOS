@@ -25,6 +25,12 @@ uint32_t machine_trap_functions(void);
 // Stops the other cores, runs the quiesce list, and powers off or resets. It
 // returns only on a host.
 void machine_power_down(bool off);
+// The warm boot trap function (kernel §4.5): loads what `req` names out of the
+// caller's memory and starts it. Returns only on failure, having changed
+// nothing, or VX_OK for a check or for a host.
+struct domain;
+struct vx_warm_boot;
+uint32_t machine_warm_boot(struct domain *caller, const struct vx_warm_boot *req);
 
 // A page of device registers, mapped for the kernel from now on, or null.
 void *machine_device_page(uint64_t pa);

@@ -45,6 +45,16 @@ uint32_t machine_trap_functions(void)
     return host_traps;
 }
 
+static unsigned host_warmed; // warm boots a test asked for
+
+uint32_t machine_warm_boot(struct domain *caller, const struct vx_warm_boot *req)
+{
+    (void)caller;
+    (void)req;
+    host_warmed++;
+    return VX_OK;
+}
+
 void machine_power_down(bool off)
 {
     host_powered = off ? 2 : 1;

@@ -10,7 +10,8 @@
 #define LAUNCHER_PAGES 98304
 
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
-                                  struct handle *node_files, uint64_t *code, const char **why)
+                                  struct handle *node_files, struct handle boot_facts,
+                                  uint64_t *code, const char **why)
 {
     *code = 1;
     *why = "the boot image";
@@ -26,21 +27,30 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
         vx_unmap(self, at, info.a * PAGE);
         return VX_UNSUPPORTED;
     }
-    const struct vx_grant_spec grants[] = {
+    struct vx_grant_spec grants[4] = {
         {VX_START_BOOT_IMAGE, boot_image, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
         {VX_START_LOG, log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
         // Read only, and not to be passed on.
-        {VX_START_NODE_FILES, *node_files, VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
     };
-    const struct vx_program program = {
-        .elf = e.data,
-        .elf_size = e.size,
-        .name = "launcher",
-        .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC | VX_AUTH_HEARTBEAT | VX_AUTH_HARDWARE,
-        .max_priority = 32,
-        .budget_pages = LAUNCHER_PAGES,
-        .grants = grants,
-        .grant_count = sizeof grants / sizeof *grants - !node_files->value};
+    uint32_t granted = 2;
+    if (node_files->value) {
+        grants[granted++] = (struct vx_grant_spec){VX_START_NODE_FILES, *node_files,
+                                                   VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
+    }
+    if (boot_facts.value) {
+        grants[granted++] = (struct vx_grant_spec){VX_START_BOOT_FACTS, boot_facts,
+                                                   VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
+    }
+    const struct vx_program program = {.elf = e.data,
+                                       .elf_size = e.size,
+                                       .name = "launcher",
+                                       .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC |
+                                                      VX_AUTH_HEARTBEAT | VX_AUTH_HARDWARE |
+                                                      VX_AUTH_WARM_BOOT,
+                                       .max_priority = 32,
+                                       .budget_pages = LAUNCHER_PAGES,
+                                       .grants = grants,
+                                       .grant_count = granted};
     struct handle domain;
     status = vx_launch(self, &program, &domain, why);
     vx_unmap(self, at, info.a * PAGE);

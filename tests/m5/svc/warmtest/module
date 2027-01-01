@@ -1,0 +1,5 @@
+# The program the warm boot tests run (M5; platform §4.4): it warm boots the
+# system it is in, and in the system that comes up says what it finds.
+name warmtest
+src warmtest.c
+deps ns node session wire queue ring urt sys abi elf rt

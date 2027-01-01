@@ -4,6 +4,7 @@ service devmgr
 program devmgr
 describe devices and their drivers
 export
+shutdown ctl shutdown
 resource mmio
 loads
 mount /bin bootfs/bin

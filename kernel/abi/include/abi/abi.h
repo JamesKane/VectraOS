@@ -64,7 +64,10 @@ enum vx_op : uint32_t {
 #define VX_AUTH_MINT_EXEC 2u
 #define VX_AUTH_HARDWARE 4u
 #define VX_AUTH_HEARTBEAT 8u // the launcher's alone: no manifest names it
-#define VX_AUTH_ALL 15u
+// The warm boot trap function needs it as well as the trap: a holder of the root
+// lease can make the trap, and only the launcher is given this.
+#define VX_AUTH_WARM_BOOT 16u
+#define VX_AUTH_ALL 31u
 
 // mem_create flags.
 #define VX_MEM_EAGER 1u
@@ -254,8 +257,18 @@ enum vx_trap_function : uint32_t {
     VX_TRAP_SET_CAPACITY,
 };
 
+// The warm boot trap function's argument: a kernel (a static PIE), a boot image,
+// a command line (length 0 keeps the running one) and a pack of node files
+// (length 0 for none), each in the caller's memory. On success the call does not
+// return.
+#define VX_WARM_CHECK 1u // load and check only, and change nothing
+#define VX_WARM_KERNEL_MAX (UINT64_C(64) << 20)
+#define VX_WARM_IMAGE_MAX (UINT64_C(1) << 30)
+#define VX_WARM_NODE_MAX (UINT64_C(1) << 20)
+#define VX_WARM_LINE_MAX 3839u
 struct vx_warm_boot {
-    uint64_t kernel, kernel_length, image, image_length, command_line, command_line_length;
+    uint64_t kernel, kernel_length, image, image_length, command_line, command_line_length,
+        node_files, node_files_length, flags;
 };
 
 struct vx_utc {

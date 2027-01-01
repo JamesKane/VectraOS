@@ -6,6 +6,7 @@
 #include <bootimg/bootimg.h>
 #include "heartbeat.h"
 #include "internal.h"
+#include "warm.h"
 
 struct launcher L;
 
@@ -93,6 +94,7 @@ static void act(const struct super_action *a)
         break;
     case SUPER_ACT_SHUTDOWN_DONE:
         vx_print("launcher: all is stopped");
+        warm_shutdown_done();
         vx_exits(L.exit_code, "stopped");
     case SUPER_ACT_LOG:
         say(a);

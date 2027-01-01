@@ -2,6 +2,7 @@
 // amd64: the 16550, SYSCALL and interrupts, the local APIC, page tables, and
 // starting cores.
 #include <abi/abi.h>
+#include <kbase/frame.h>
 #include <kbase/line.h>
 #include <kbase/ports.h>
 #include <kbase/space.h>
@@ -276,13 +277,40 @@ void machine_halt(void)
 }
 
 static _Atomic unsigned parked; // cores halted for a stop
+// A warm boot: the boot core waits for the jump instead of halting.
+static _Atomic bool warming;
+static const struct warm_jump *_Atomic go;
+static _Atomic bool down[VX_CORES_MAX]; // counted as parked
+
+[[noreturn]] static void jump(const struct warm_jump *j);
 
 void machine_park_if_stopped(void)
 {
-    if (atomic_load(&stopping)) {
-        atomic_fetch_add(&parked, 1);
-        machine_halt();
+    if (!atomic_load(&stopping))
+        return;
+    // An NMI can find a core already here (stop_nmi).
+    unsigned core = machine_core();
+    if (atomic_exchange(&down[core], true))
+        return;
+    atomic_fetch_add(&parked, 1);
+    if (atomic_load(&warming) && !core) {
+        uint64_t until = machine_now() + 2'000'000'000;
+        const struct warm_jump *j;
+        while (!(j = atomic_load(&go))) {
+            if (machine_now() > until)
+                machine_reset();
+        }
+        jump(j);
     }
+    machine_halt();
+}
+
+// The NMI of a stop. A core that stopped by itself first, from a spin, is
+// halted already when it comes, and goes back to where it was.
+static bool stop_nmi(void)
+{
+    machine_park_if_stopped(); // returns if not stopping, or down already
+    return atomic_load(&stopping);
 }
 
 void machine_reset(void)
@@ -525,6 +553,113 @@ void machine_stop_others(void)
     for (uint32_t turn = 0;
          turn < 1u << 26 && atomic_load(&parked) + 1 < running && machine_now() < until; turn++) {
     }
+}
+
+// ---- warm boot ----
+
+// The copying code has this as a number.
+static_assert(KERNEL_REGION_PANIC == 0x7f0000);
+extern const char warm_code_start[], warm_code_end[];
+[[noreturn]] void machine_warm_enter(uint64_t from, uint64_t length, uint64_t region,
+                                     uint64_t entry, uint64_t info, uint64_t code, uint64_t root);
+
+// Maps [at, at + size) at its own address in 2 MiB pages, taking tables from
+// j's frames. False if they run out.
+static bool identity(struct warm_jump *j, uint64_t at, uint64_t size)
+{
+    for (uint64_t a = at & ~UINT64_C(0x1fffff); a < at + size; a += 0x200000) {
+        uint64_t *table = machine_phys(j->root);
+        for (unsigned shift = 39; shift > 21; shift -= 9) {
+            uint64_t *e = &table[a >> shift & 511];
+            if (!*e) {
+                uint64_t frame = j->n_frames < 16 ? frame_alloc(0) : 0;
+                if (!frame)
+                    return false;
+                j->frames[j->n_frames++] = frame;
+                *e = frame | 3; // present, writable
+            }
+            table = machine_phys(*e & ~UINT64_C(0xfff));
+        }
+        table[a >> 21 & 511] = a | 0x83; // present, writable, large
+    }
+    return true;
+}
+
+void machine_warm_release(struct warm_jump *j)
+{
+    for (uint32_t i = 0; i < j->n_frames; i++)
+        frame_free(j->frames[i], 0);
+    j->n_frames = 0;
+}
+
+bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *)
+{
+    j->n_frames = 0;
+    uint64_t code = frame_alloc(0), root = frame_alloc(0);
+    if (code)
+        j->frames[j->n_frames++] = code;
+    if (root)
+        j->frames[j->n_frames++] = root;
+    j->code = code;
+    j->root = root;
+    bool ok = code && root;
+    if (ok) {
+        // The kernel's half, so that loading this root changes nothing under
+        // the code that does it.
+        const uint64_t *from = machine_phys(kernel_root);
+        uint64_t *to = machine_phys(root);
+        for (unsigned i = 256; i < 512; i++)
+            to[i] = from[i];
+        memcpy(machine_phys(code), warm_code_start, (size_t)(warm_code_end - warm_code_start));
+        ok = identity(j, code, PAGE_SIZE) && identity(j, j->region, KERNEL_REGION_SIZE) &&
+             identity(j, j->from, j->length);
+    }
+    if (!ok)
+        machine_warm_release(j);
+    return ok;
+}
+
+size_t machine_warm_kept(struct boot_span *, size_t)
+{
+    return 0;
+}
+
+bool machine_iommu_stop(void)
+{
+    return true; // none is driven here
+}
+
+void machine_warm_stop(void)
+{
+    atomic_store(&warming, true);
+    machine_stop_others();
+}
+
+// On the boot core, interrupts off.
+static void jump(const struct warm_jump *j)
+{
+    // The other cores halt in code about to be overwritten, where an SMI would
+    // resume them: INIT leaves them waiting for the next kernel's start-up.
+    for (unsigned i = 1; i < running; i++)
+        apic_send(cpus[i].apic, 0x4500);
+    wait_ns(10000000);
+    apic[APIC_TIMER] = 1u << 16;
+    apic[APIC_COUNT] = 0;
+    for (uint32_t i = 0; i < ioapic_inputs; i++)
+        machine_line_close(ioapic_base + i);
+    // A warm boot is taken in a trap, maybe over an interrupt's handler: what
+    // is left in service would keep the next kernel's timer from arriving.
+    for (unsigned turn = 0; turn < 256; turn++)
+        apic[APIC_EOI] = 0;
+    machine_warm_enter(j->from, j->length, j->region, j->entry, j->info, j->code, j->root);
+}
+
+void machine_warm_jump(const struct warm_jump *j)
+{
+    if (!machine_core())
+        jump(j);
+    atomic_store(&go, j);
+    machine_halt(); // the boot core sends this one INIT
 }
 
 void machine_kick(unsigned core)
@@ -928,6 +1063,7 @@ void trap_user(uint64_t vector, uint64_t error, uint64_t address)
     if (vector >= 32) {
         interrupt(vector);
     } else if (vector == 2 || vector == 8 || vector == 18) {
+        // A core in user mode has not stopped yet: this halts it.
         if (vector == 2)
             machine_park_if_stopped();
         panic("exception %" VX_PRIu64 " from user mode", vector);
@@ -952,8 +1088,8 @@ void trap_kernel(uint64_t vector, uint64_t error, uint64_t address, uint64_t fau
         interrupt(vector);
         return;
     }
-    if (vector == 2)
-        machine_park_if_stopped();
+    if (vector == 2 && stop_nmi())
+        return;
     panic("exception %" VX_PRIu64 ", error %" VX_PRIx64 " at %" VX_PRIx64 ", address %" VX_PRIx64,
           vector, error, address, fault);
 }

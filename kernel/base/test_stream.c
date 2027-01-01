@@ -450,6 +450,30 @@ static void test_end(void)
     stream(top, 1);
 }
 
+// A warm boot is refused while anything could still reach memory, and holds off
+// new streams and attaches once it is not (M04-2 §4.8).
+static void test_warm(void)
+{
+    start();
+    CHECK(exclude(0x10, 0x10, 0) == VX_OK);
+    uint64_t u = stream(top, 100), s = stream(top, 1), m = memory(4, 0, 0);
+    CHECK(iommu_warm_begin() == VX_BUSY); // an unconfined stream
+    CHECK(CALL(destroy, u) == VX_OK);     // its holder's word for the device
+    settle();
+    CHECK(iommu_warm_begin() == VX_OK);
+    CHECK(attach(s, m, 4, 3) == VX_BUSY);
+    CHECK(create(top, 2) == VX_BUSY);
+    iommu_warm_resume();
+    CHECK(attach(s, m, 4, 3) == VX_OK);
+    // An orphaned stream stays so for ever, and so does the refusal.
+    uint64_t lease = lease_of_requester(101);
+    uint64_t orphan = stream(lease, 101);
+    CHECK(attach(orphan, memory(1, 0, 0), 1, 3) == VX_OK);
+    CHECK(CALL(lease_end, lease, 1) == VX_OK);
+    settle();
+    CHECK(iommu_warm_begin() == VX_BUSY);
+}
+
 // One run, aligned as asked, for the stream that is named (kernel §3.5).
 static void test_contiguous(void)
 {
@@ -615,6 +639,7 @@ int main(void)
     test_end();
     test_contiguous();
     test_unconfined();
+    test_warm();
     test_faults();
     return TEST_RESULT();
 }

@@ -196,7 +196,7 @@ static unsigned wants(int u, struct want *out)
     }
     if (manifest_has(m, MANIFEST_RES_MACHINE)) {
         out[n++] = (struct want){.server = SERVER_LAUNCHER,
-                                 .rights = NODE_RIGHTS_WRITE,
+                                 .rights = NODE_RIGHTS_READ | NODE_RIGHTS_WRITE,
                                  .order = 1,
                                  .tree = "/svc/machine",
                                  .mount = "/svc/machine"};

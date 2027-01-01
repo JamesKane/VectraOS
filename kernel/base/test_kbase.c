@@ -60,6 +60,31 @@ static void test_frames(void)
     CHECK(frame_free_count() == all);
 }
 
+// A run longer than the largest block, and given back page by page.
+static void test_runs(void)
+{
+    boot();
+    uint64_t all = frame_free_count();
+    const uint64_t each = UINT64_C(1) << FRAME_ORDER_MAX;
+    CHECK(!frame_alloc_run(0) && !frame_alloc_run(all + 1));
+    const uint64_t sizes[] = {1, 3, each, each + 1, 3 * each - 5};
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        uint64_t pa = frame_alloc_run(sizes[i]);
+        CHECK(pa && frame_free_count() == all - sizes[i]);
+        if (!pa)
+            continue;
+        CHECK(*(uint64_t *)machine_phys(pa + (sizes[i] - 1) * PAGE_SIZE) == 0);
+        for (uint64_t n = 0; n < sizes[i]; n++)
+            frame_free(pa + n * PAGE_SIZE, 0);
+        CHECK(frame_free_count() == all);
+    }
+    // Merged back: the longest is there again.
+    uint64_t pa = frame_alloc_run(3 * each);
+    CHECK(pa);
+    for (uint64_t n = 0; pa && n < 3 * each; n++)
+        frame_free(pa + n * PAGE_SIZE, 0);
+}
+
 static void test_accounts(void)
 {
     boot();
@@ -695,6 +720,7 @@ int main(void)
     test_republish();
     test_fixed_memory();
     test_frames();
+    test_runs();
     test_accounts();
     test_handles();
     test_space();

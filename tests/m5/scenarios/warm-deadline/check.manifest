@@ -1,0 +1,9 @@
+# Warm boot (M5; platform §4.4); the argument says what the second boot does.
+# The system's factotum and gate run here: the node files are theirs.
+service check
+program warmtest
+arg deadline
+mount /warm bootfs/warm
+resource machine
+use devmgr
+until

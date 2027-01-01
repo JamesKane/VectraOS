@@ -17,6 +17,7 @@
 #include <kernel/machine.h>
 #include <kernel/panic.h>
 #include <kernel/userboot.h>
+#include <kernel/warm.h>
 #include <rt/inttypes.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -114,6 +115,8 @@ static void checks(const struct bootinfo *info)
     klog("vectra: slot %c%s, %u cpus, %" VX_PRIu64 " MiB free, kernel at %" VX_PRIx64 "\n",
          'a' + (int)info->slot, info->trial ? " (trial)" : "", info->cpus, free >> 20,
          info->kernel_region);
+    if (info->warm_boots)
+        klog("vectra: warm boot %u\n", info->warm_boots);
     verdict("boot.memory-map", sorted && kernel_listed && free);
     verdict("boot.clock", info->counter_hz && info->utc_seconds);
     verdict("memory.write-xor-execute", kmap_check(info));
@@ -212,6 +215,12 @@ static void first_ended(uint32_t cause, uint64_t code)
     if (tracing)
         verdict("trace.records", traced());
     klog("vx-check: end\n");
+    // A system nothing has confirmed that fails is reset, not powered off: the
+    // firmware then chooses what boots (platform §4.2).
+    if ((boot->trial || boot->warm_boots) && (cause != VX_CAUSE_EXIT || code)) {
+        klog("vectra: an unconfirmed system failed: resetting\n");
+        machine_power_down(false);
+    }
     machine_off();
 }
 
@@ -386,6 +395,10 @@ void kernel_main(const struct bootinfo *info)
     if (info->magic != BOOTINFO_MAGIC || info->size != sizeof *info || info->stamp != VX_BOOT_STAMP)
         panic("the boot stage does not match this kernel");
     boot = info;
+    // An unconfirmed boot's panic resets from the start (platform §4.2).
+    if (info->trial || info->warm_boots)
+        panic_resets();
+    warm_init(info);
 
     const struct memory_range *ranges = machine_phys(info->ranges);
     if (!frame_init(ranges, info->range_count))
@@ -395,8 +408,8 @@ void kernel_main(const struct bootinfo *info)
     const char *line = machine_phys(info->command_line.address);
     size_t line_size = info->command_line.size;
     // A trial that dies must give its tries up (platform §4.2).
-    bool died_before =
-        panic_init(info, info->trial || has_argument(line, line_size, "panic.reset=1"));
+    bool died_before = panic_init(info, info->trial || info->warm_boots ||
+                                            has_argument(line, line_size, "panic.reset=1"));
     if (died_before)
         verdict("panic.record", true);
     if (has_argument(line, line_size, "test.panic=early"))
@@ -418,6 +431,10 @@ void kernel_main(const struct bootinfo *info)
         got++;
     if (got)
         random_add(words, got * sizeof words[0], got == 4);
+    // The seed is used once: a warm boot hands on a fresh one.
+    memset(machine_phys(info->kernel_region + KERNEL_REGION_BOOTINFO +
+                        offsetof(struct bootinfo, entropy)),
+           0, sizeof info->entropy);
     uint64_t now = machine_now();
     random_add(&now, sizeof now, false);
     fault_report = faulted;

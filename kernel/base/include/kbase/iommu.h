@@ -147,4 +147,12 @@ uint32_t stream_faults(struct stream *s, struct vx_stream_fault *out, uint32_t m
 void iommu_fault(struct iommu_unit *u, uint32_t sid, uint64_t address, uint32_t direction,
                  uint32_t kind, uint64_t now);
 
+// ---- warm boot (M04-2 §4.8) ----
+
+// No stream is made and nothing attached from here until resume, and VX_OK only
+// if no device can still reach memory: no orphaned stream, no stream with no
+// unit in front, no wedged unit. VX_BUSY, and nothing latched, otherwise.
+uint32_t iommu_warm_begin(void);
+void iommu_warm_resume(void);
+
 void iommu_reset(void); // tests

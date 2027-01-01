@@ -55,6 +55,14 @@ static enum node_error control(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
     static char name[48];
+    // Before a warm boot or power off: every driver stopped (drivers §4.5).
+    // The launcher's alone.
+    if (n == 8 && !memcmp(text, "shutdown", 8)) {
+        if (nodetree_session_grant(nodetree_caller(devmgr.tree)))
+            return NODE_ERROR_DENIED;
+        drivers_shutdown();
+        return NODE_OK;
+    }
     if (n > 8 && n - 8 < sizeof name && !memcmp(text, "restart ", 8)) {
         size_t length = text[n - 1] == '\n' ? n - 9 : n - 8;
         memcpy(name, text + 8, length);
