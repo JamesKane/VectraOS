@@ -531,6 +531,18 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
         HAS("slot=b");
         HAS("trust=2");
         HAS(build);
+        // update-loader: this loader with something after it, so that the swap
+        // can be told on the disk. QEMU's firmware starts the other copy.
+        struct remote_file loader;
+        update_loader_file(c, arch, &loader);
+        size_t size = loader.size + sizeof LOADER_MARK;
+        uint8_t *bytes = xalloc(size);
+        memcpy(bytes, loader.data, loader.size);
+        memcpy(bytes + loader.size, LOADER_MARK, sizeof LOADER_MARK);
+        const char *path = fmt("%s/loader.new", dir);
+        write_file(path, bytes, size);
+        RUN(host, 0, "", "update-loader", "test", fmt("from=%s", path));
+        STATUS("trial=0", 30);
     } else {
         // On trial nothing that both slots read is written.
         RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "lost");

@@ -94,5 +94,7 @@ struct remote_file;
 char *update_files(struct config *c, const char *arch, const char *scenario,
                    struct remote_file *out);
 void update_loader_file(struct config *c, const char *arch, struct remote_file *out);
+// What the update scenario's new loader has past the one that boots.
+#define LOADER_MARK "vx: a loader sent by update-loader"
 int check(struct config *c);
 int telemetry(int argc, char **argv);

@@ -1436,7 +1436,13 @@ static bool image_blocks(void *ctx, uint64_t block, uint32_t count, void *out)
 
 // After an update only the slot written, the record and the node files differ
 // from the image as made (M05-3 §7). On amd64 the firmware writes there too.
-static const char *wrote_within(struct config *c, const char *arch)
+// The loader's three files, which update-loader turns round (M05-3 §3.5).
+static const char *const loader_paths[2][3] = {
+    {"EFI/vectra/BOOTX64.EFI", "EFI/vectra/LOADER.OLD", "EFI/vectra/LOADER.NEW"},
+    {"EFI/vectra/BOOTAA64.EFI", "EFI/vectra/LOADER.OLD", "EFI/vectra/LOADER.NEW"},
+};
+
+static const char *wrote_within(struct config *c, const char *arch, bool loader)
 {
     size_t size;
     const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
@@ -1447,11 +1453,20 @@ static const char *wrote_within(struct config *c, const char *arch)
         slot_gpt_find(&gpt, now + gpt.table * SLOT_SECTOR, SLOT_SECTOR, 2048, copy) !=
             SLOT_GPT_FOUND)
         return "no record partition in the image";
-    static const char *const paths[] = {
-        "vectra/b/boot.efi", "vectra/b/kernel.elf", "vectra/b/bootfs.img", "vectra/b/cmdline",
-        "vectra/b/manifest", "vectra/node/trust.0", "vectra/node/trust.1",
+    const char *const *three = loader_paths[!strcmp(arch, "arm64")];
+    const char *const paths[] = {
+        "vectra/b/boot.efi",
+        "vectra/b/kernel.elf",
+        "vectra/b/bootfs.img",
+        "vectra/b/cmdline",
+        "vectra/b/manifest",
+        "vectra/node/trust.0",
+        "vectra/node/trust.1",
+        three[0],
+        three[1],
+        three[2],
     };
-    enum { PATHS = sizeof paths / sizeof *paths };
+    enum { PATHS = sizeof paths / sizeof *paths, SLOT_PATHS = PATHS - 3 };
     static struct fat32_want want[PATHS];
     for (unsigned i = 0; i < PATHS; i++)
         want[i].path = paths[i];
@@ -1470,13 +1485,55 @@ static const char *wrote_within(struct config *c, const char *arch)
             continue;
         uint64_t block = at / SLOT_SECTOR;
         bool allowed = block == copy[0] || block == copy[1];
-        for (unsigned f = 0; f < PATHS && !allowed; f++) {
+        for (unsigned f = 0; f < (loader ? PATHS : SLOT_PATHS) && !allowed; f++) {
+            // A loader swap writes the block its directory entries are in.
+            allowed = f >= SLOT_PATHS && block == map.file[f].dir_block;
             for (uint32_t x = 0; x < map.file[f].extents; x++)
                 allowed |= block >= map.file[f].extent[x].block &&
                            block - map.file[f].extent[x].block < map.file[f].extent[x].count;
         }
         if (!allowed)
             return fmt("sector %llu was written", (unsigned long long)block);
+    }
+    return nullptr;
+}
+
+// The new loader is where the old was started from, and the old is kept.
+static const char *loader_swapped(struct config *c, const char *arch)
+{
+    size_t size;
+    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    const char *const *three = loader_paths[!strcmp(arch, "arm64")];
+    static struct fat32_want want[2];
+    want[0].path = three[0];
+    want[1].path = three[1];
+    static struct fat32_scratch scratch;
+    static struct fat32_map map;
+    const uint8_t *entry = now + 2 * (size_t)SLOT_SECTOR;
+    uint64_t first = 0, last = 0;
+    memcpy(&first, entry + 32, 8);
+    memcpy(&last, entry + 40, 8);
+    const struct fat32_disk disk = {image_blocks, (void *)now, SLOT_SECTOR, first,
+                                    last - first + 1};
+    if (fat32_map_build(&disk, want, 2, &scratch, &map) != FAT32_OK)
+        return "the loader's files cannot be mapped";
+    struct remote_file loader;
+    update_loader_file(c, arch, &loader);
+    for (unsigned f = 0; f < 2; f++) {
+        size_t length = loader.size + (f ? 0 : sizeof LOADER_MARK), at = 0;
+        for (uint32_t x = 0; x < map.file[f].extents && at < length; x++) {
+            const uint8_t *from = now + map.file[f].extent[x].block * SLOT_SECTOR;
+            for (size_t i = 0; i < (size_t)map.file[f].extent[x].count * SLOT_SECTOR; i++, at++) {
+                if (at >= length)
+                    break;
+                uint8_t expected =
+                    at < loader.size ? loader.data[at] : (uint8_t)LOADER_MARK[at - loader.size];
+                if (from[i] != expected)
+                    return f ? "LOADER.OLD is not the old loader" : "the new loader is not there";
+            }
+        }
+        if (at < length)
+            return "a loader file is short";
     }
     return nullptr;
 }
@@ -1512,7 +1569,9 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     if (sc->gate && peer_failure)
         failure = peer_failure;
     if (!failure && sc->update)
-        failure = wrote_within(c, arch);
+        failure = wrote_within(c, arch, sc->update == 1);
+    if (!failure && sc->update == 1)
+        failure = loader_swapped(c, arch);
     if (!failure && sc->one_sector)
         failure = wrote_one_sector(c, arch);
     if (!failure && sc->masked_limit_ns) {
