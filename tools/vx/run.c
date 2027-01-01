@@ -323,11 +323,15 @@ static const struct scenario scenarios[] = {
 static const struct scenario launcher_scenarios[] = {
     // The Sky1's way in: firmware at EL2 and PSCI by SMC, so that the kernel
     // drops to EL1; on a processor with the traps that drop clears; and GICv4
-    // redistributors, 256 KiB apart.
+    // redistributors, 256 KiB apart. It panics once: the reset is asked for with
+    // the other cores off, and so is the power off at the second boot's end.
     {.name = "firmware at EL2, GICv4",
      .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=once\n"},
      .slot = 'a',
+     .panics = true,
      .expect = {"boot: firmware is at EL2"},
+     .in_order = {"vectra: 3 of 3 other cores off", "the last boot died on core"},
      .arch = "arm64",
      .cpu = "max",
      .machine = "virt,gic-version=4,virtualization=on,iommu=smmuv3"},

@@ -13,6 +13,7 @@
 #include <kernel/log.h>
 #include <kernel/machine.h>
 #include <stdatomic.h>
+#include <rt/format.h>
 #include <rt/inttypes.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -128,10 +129,14 @@ bool machine_can_off(void)
     return has_psci;
 }
 
+static void others_off(void);
+
 void machine_off(void)
 {
-    if (has_psci)
+    if (has_psci) {
+        others_off();
         psci(0x84000008, 0, 0, 0); // SYSTEM_OFF
+    }
     for (;;)
         __asm__ volatile("wfi");
 }
@@ -160,26 +165,57 @@ bool machine_random(uint64_t *out)
 }
 
 static _Atomic bool stopping;
+// A reset or power off is coming: a halted core is to turn itself off.
+static _Atomic bool going_off;
 
 void machine_halt_in_panic(void)
 {
     extern uint64_t panic_owner; // start.S: whose the panic stack is
     // Released and parked in one step: nothing is written to the stack after.
+    // Parked, it goes off with the others (CPU_OFF) when asked.
     __asm__ volatile("cmp %1, %2\n\t"
                      "b.ne 1f\n\t"
                      "stlr xzr, [%0]\n"
-                     "1: wfi\n\t"
-                     "b 1b"
+                     "1: ldarb w9, [%3]\n\t"
+                     "cbnz w9, 2f\n\t"
+                     "wfi\n\t"
+                     "b 1b\n"
+                     "2: mov x0, #0x0002\n\t"
+                     "movk x0, #0x8400, lsl #16\n\t" // CPU_OFF
+                     "cbnz %w4, 3f\n\t"
+                     "smc #0\n\t"
+                     "b 4f\n"
+                     "3: hvc #0\n"
+                     "4: wfi\n\t" // it failed
+                     "b 4b"
                      :
-                     : "r"(&panic_owner), "r"(panic_owner), "r"(SYSREG_READ("mpidr_el1"))
-                     : "cc", "memory");
+                     : "r"(&panic_owner), "r"(panic_owner), "r"(SYSREG_READ("mpidr_el1")),
+                       "r"(&going_off), "r"((unsigned)psci_hvc)
+                     : "x0", "x1", "x2", "x3", "x9", "cc", "memory");
     __builtin_unreachable();
 }
 
+// Off, for a reset: nothing of this core is wanted again. Returns only if the
+// firmware refused.
+static void core_off(void)
+{
+    SYSREG_WRITE("cntv_ctl_el0", 0);
+    SYSREG_WRITE("icc_igrpen1_el1", 0);
+    isb();
+    psci(0x84000002, 0, 0, 0); // CPU_OFF
+}
+
+// A halted core sleeps, and goes off when a reset or power off asks (others_off
+// wakes it with an interrupt it never takes).
 void machine_halt(void)
 {
-    for (;;)
+    for (bool tried = false;;) {
+        if (atomic_load(&going_off) && !tried) {
+            tried = true;
+            core_off();
+        }
         __asm__ volatile("wfi");
+    }
 }
 
 static _Atomic unsigned parked; // cores halted for a stop
@@ -219,9 +255,12 @@ void machine_park_if_stopped(void)
 
 void machine_reset(void)
 {
-    if (has_psci)
+    if (has_psci) {
+        others_off();
         psci(0x84000009, 0, 0, 0); // SYSTEM_RESET
-    machine_halt();
+    }
+    for (;;) // not machine_halt: this core is not to go off
+        __asm__ volatile("wfi");
 }
 
 static size_t data_line(void)
@@ -492,6 +531,39 @@ void machine_stop_others(void)
     for (uint32_t turn = 0;
          turn < 1u << 26 && atomic_load(&parked) + 1 < running && machine_now() < until; turn++) {
     }
+}
+
+// Before SYSTEM_RESET or SYSTEM_OFF, every other core off: the Sky1's firmware
+// must not be asked while it is still taking one down. Bounded, so that a panic
+// cannot hang here: a core that does not answer is left on.
+static void others_off(void)
+{
+    // Once a core: a fault in here comes back through the panic.
+    static _Atomic uint64_t tried[VX_CORES_MAX / 64 + 1];
+    unsigned me = machine_core();
+    if (atomic_fetch_or(&tried[me / 64], UINT64_C(1) << me % 64) >> me % 64 & 1 || started < 2)
+        return;
+    if (!atomic_load(&stopping))
+        machine_stop_others();
+    atomic_store(&going_off, true);
+    for (unsigned i = 0; i < started; i++) {
+        if (i != me && i < running)
+            send(i, SGI_STOP);
+    }
+    uint64_t until = machine_now() + 200'000'000;
+    unsigned off = 0;
+    for (unsigned i = 0; i < started; i++) {
+        if (i == me)
+            continue;
+        // AFFINITY_INFO: 1 once the core is off.
+        bool gone;
+        while (!(gone = psci(0xC4000004, cpus[i].affinity, 0, 0) == 1) && machine_now() < until) {
+        }
+        off += gone;
+    }
+    char said[64];
+    int n = vx_snprintf(said, sizeof said, "vectra: %u of %u other cores off\n", off, started - 1);
+    machine_console_write(said, (size_t)n);
 }
 
 // ---- warm boot ----
