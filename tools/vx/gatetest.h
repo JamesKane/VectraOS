@@ -25,6 +25,17 @@ const char *update_peer(struct config *c, const char *arch, uint16_t port, bool 
 void gate_node(struct config *c, const char *arch, uint16_t port);
 // On a connection made by hand: `run pushed hang`, then closed at once.
 const char *gate_drop_run(uint16_t port);
+// `vx <words...>` as the host: it must exit with `status` and say `want` within
+// `seconds`. Null: it did.
+const char *gate_command(struct config *c, const char *arch, const char *const *words, int status,
+                         const char *want, unsigned seconds);
+// The node's status once it says `want`, asked again for `seconds`; else null.
+const char *gate_status(struct config *c, const char *arch, const char *want, unsigned seconds);
+// Trial modes, rollback, `reboot other`, the whole of `update` by the base's
+// client, and a warm boot from a trial (tools/vx/trialtest.c), from the update
+// in `dir`, whose build is `stamp`.
+const char *trial_peer(struct config *c, const char *arch, uint16_t port, const char *dir,
+                       const char *stamp);
 // The fault a scenario makes from the host (remote-loop §8).
 enum fault {
     NO_FAULT,

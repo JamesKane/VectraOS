@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include "ops.h"
 #include "push.h"
 #include "remote.h"
 #include "vx.h"
@@ -10,7 +11,9 @@ static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64
                             " [--release] [--control] [--slots]"
                             " | telemetry [--site [PATH]]\n"
                             "       vx key | status|log|... NODE\n"
-                            "       vx push|run|warmboot NODE ...";
+                            "       vx push|run|warmboot NODE ... [--no-faults]\n"
+                            "       vx update NODE [--stage] [--no-faults] [tries=N] [mode=M]\n"
+                            "       vx batch NODE FILE | host-boot NODE REASON | record";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -138,16 +141,42 @@ static int repro(struct config *c)
     return differ || first.n != second.n;
 }
 
-// `update NODE [tries=N] [mode=M]` and `update-loader NODE`: this tree built for
-// the node, then pushed (remote.c takes what is built already, with from=).
-static int update(struct config *c, int argc, char **argv)
+static struct config config = {.variant = "debug", .arches = ARCH_ARM64 | ARCH_AMD64};
+
+const char *tree_root(void)
 {
-    bool loader = !strcmp(argv[0], "update-loader");
+    static char root[1024];
+    if (!*root && !getcwd(root, sizeof root))
+        die("no working directory");
+    return root;
+}
+
+struct config *tree_config(void)
+{
+    static bool ready;
+    if (!ready) {
+        find_tools(&config.tools);
+        config.build_dir = fmt("%s/build", config.tools.root);
+        lock(config.build_dir);
+        load_graph(&config.graph);
+        ready = true;
+    }
+    return &config;
+}
+
+// `update NODE [--stage] [tries=N] [mode=M]` and `update-loader NODE`: this tree
+// built for the node, then pushed (remote.c takes what is built already, with
+// from=).
+static int update(int argc, char **argv)
+{
+    bool loader = !strcmp(argv[0], "update-loader"), stage = false;
     const char *node = nullptr, *arch = nullptr, *settings[4];
     unsigned count = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
-            c->variant = "release";
+            config.variant = "release";
+        else if (!loader && !strcmp(argv[i], "--stage"))
+            stage = true;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc &&
                  (!strcmp(argv[i + 1], "arm64") || !strcmp(argv[i + 1], "amd64")))
             arch = argv[++i];
@@ -161,16 +190,17 @@ static int update(struct config *c, int argc, char **argv)
     if (!node)
         die("%s", usage);
     if (!arch) {
-        const char *status = remote_status(node);
-        if (!status)
+        static char text[16384];
+        const char *client = base_client(node);
+        enum node_answer answer = push_status(node, text, sizeof text, 0);
+        if (answer != NODE_OK_ANSWER &&
+            (!client ||
+             base_run(client, (const char *const[]){"status", node, nullptr}, text, sizeof text)))
             die("the node did not say its architecture; give --arch");
-        arch = strstr(status, "arch=amd64") ? "amd64" : "arm64";
+        arch = strstr(text, "arch=amd64") ? "amd64" : "arm64";
     }
+    struct config *c = tree_config();
     c->arches = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
-    find_tools(&c->tools);
-    c->build_dir = fmt("%s/build", c->tools.root);
-    lock(c->build_dir);
-    load_graph(&c->graph);
     build_all(c);
     struct remote_file file[REMOTE_SLOT_FILES];
     if (loader) {
@@ -180,60 +210,72 @@ static int update(struct config *c, int argc, char **argv)
     char *stamp = update_files(c, arch, nullptr, file);
     printf("build %s\n", stamp);
     fflush(stdout);
-    return remote_update(node, settings, count, file, REMOTE_SLOT_FILES);
+    return flow_update(node, settings, count, file, REMOTE_SLOT_FILES, stage);
 }
 
 int main(int argc, char **argv)
 {
-    static struct config c = {.variant = "debug", .arches = ARCH_ARM64 | ARCH_AMD64};
     if (argc < 2)
         die("%s", usage);
     const char *command = argv[1];
+    char self[4096];
+    vx_self_path = realpath(argv[0], self) ? fmt("%s", self) : argv[0];
+    // Taken out here, for the commands that push what may be the remote set.
+    if (!strcmp(command, "push") || !strcmp(command, "warmboot") || !strcmp(command, "update")) {
+        int kept = 2;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--no-faults"))
+                no_faults = true;
+            else
+                argv[kept++] = argv[i];
+        }
+        argc = kept;
+        argv[argc] = nullptr;
+    }
     if (!strcmp(command, "telemetry"))
-        return telemetry(argc - 2, argv + 2);      // builds nothing, so takes no lock
-    int remote = push_command(argc - 1, argv + 1); // nor does talking to a node
+        return telemetry(argc - 2, argv + 2);        // builds nothing, so takes no lock
+    int remote = record_command(argc - 1, argv + 1); // nor does recording
+    if (remote < 0)
+        remote = push_command(argc - 1, argv + 1); // nor does talking to a node
     if (remote < 0)
         remote = remote_command(argc - 1, argv + 1);
     if (remote >= 0)
         return remote;
     if (!strcmp(command, "update") || !strcmp(command, "update-loader"))
-        return update(&c, argc - 1, argv + 1);
+        return update(argc - 1, argv + 1);
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
-            c.variant = "release";
+            config.variant = "release";
         else if (!strcmp(argv[i], "--control"))
-            c.control = true;
+            config.control = true;
         else if (!strcmp(argv[i], "--slots"))
-            c.slots = true;
+            config.slots = true;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "arm64"))
-            c.arches = ARCH_ARM64, i++;
+            config.arches = ARCH_ARM64, i++;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "amd64"))
-            c.arches = ARCH_AMD64, i++;
+            config.arches = ARCH_AMD64, i++;
         else
             die("%s", usage);
     }
-    find_tools(&c.tools);
-    c.build_dir = fmt("%s/build", c.tools.root);
-    lock(c.build_dir);
-    load_graph(&c.graph);
+    struct config *c = tree_config();
 
     if (!strcmp(command, "build")) {
-        build_all(&c);
+        build_all(c);
         return 0;
     }
     if (!strcmp(command, "test"))
-        return run_tests(&c);
+        return run_tests(c);
     if (!strcmp(command, "check"))
-        return check(&c);
+        return check(c);
     if (!strcmp(command, "repro"))
-        return repro(&c);
+        return repro(c);
     if (!strcmp(command, "boot")) {
-        build_all(&c);
+        build_all(c);
         int status = 0;
-        if (c.arches & ARCH_ARM64)
-            status |= boot(&c, "arm64");
-        if (c.arches & ARCH_AMD64)
-            status |= boot(&c, "amd64");
+        if (config.arches & ARCH_ARM64)
+            status |= boot(c, "arm64");
+        if (config.arches & ARCH_AMD64)
+            status |= boot(c, "amd64");
         return status;
     }
     die("%s", usage);

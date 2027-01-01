@@ -23,6 +23,8 @@ extern const char *const remote_slot_files[REMOTE_SLOT_FILES];
 int remote_update(const char *node, const char *const *settings, unsigned count,
                   const struct remote_file *file, unsigned files);
 int remote_update_loader(const char *node, const struct remote_file *loader);
+// The host user's directory: $VX_HOME, or ~/.config/vectra.
+char *remote_home(void);
 // The node's `status`, or null. Good until the next call.
 char *remote_status(const char *node);
 

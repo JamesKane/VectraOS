@@ -137,6 +137,7 @@ struct scenario {
     bool junk;              // what follows a slot file's contents is not zeros
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
+    bool faults;            // one of remote-loop §8's, which a push may owe (R11)
     bool one_sector;        // the run writes the older record copy and no more
     const char *expect[16]; // more that the log must hold
     const char *arch;       // the one it is for, null for both
@@ -166,8 +167,8 @@ struct scenario {
     bool import;
     const char *mark; // an extra file of the image, so that an update differs
     // The node is updated over the wire and reboots (M05-3): 1 the host
-    // commits, 2 it does not and the node falls back. The run ends with the
-    // host.
+    // commits, 2 it does not and the node falls back, 3 the other ways a trial
+    // ends (trialtest.c). The run ends with the host.
     int update;
     // With gate: the remote loop (M05-2, M05-4), whose host runs beside the
     // console, through the warm boots.
@@ -189,13 +190,19 @@ static const struct scenario scenarios[] = {
     {.name = "boot from b", .record = {RECORD(2, SLOT_B, SLOT_B, SLOT_COMMITTED, 0)}, .slot = 'b'},
     {.name = "corrupt manifest", .record = {ON_A}, .damage = {BAD_MANIFEST}, .slot = 'b'},
     {.name = "boot stage returns",
+     .faults = true,
      .record = {ON_A},
      .damage = {STAGE_RETURNS},
      .slot = 'b',
      .expect = {"the boot stage returned"}},
-    {.name = "boot stage hangs", .record = {TRIAL_A(1)}, .damage = {STAGE_HANGS}, .slot = 'b'},
+    {.name = "boot stage hangs",
+     .faults = true,
+     .record = {TRIAL_A(1)},
+     .damage = {STAGE_HANGS},
+     .slot = 'b'},
     // The stage's own failures return to the loader too.
     {.name = "boot stage panics",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"test.stage=panic\n"},
      .slot = 'b',
@@ -206,11 +213,13 @@ static const struct scenario scenarios[] = {
     // firmware keeps no variables on the disk, nothing else.
     {.name = "a try is one sector", .record = {TRIAL_A(3)}, .slot = 'a', .one_sector = true},
     {.name = "no kernel",
+     .faults = true,
      .record = {TRIAL_A(2)},
      .damage = {BAD_KERNEL},
      .slot = 'b',
      .expect = {"the kernel is refused"}},
     {.name = "kernel that dies",
+     .faults = true,
      .record = {TRIAL_A(1)},
      .cmdline = {"test.panic=early\n"},
      .slot = 'b',
@@ -363,6 +372,7 @@ static const struct scenario launcher_scenarios[] = {
     // boot image, and what it hands on; then the three ways an unconfirmed
     // system goes: confirmed, past its deadline, or panicked (§4.2).
     {.name = "launcher: warm boot",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -373,6 +383,7 @@ static const struct scenario launcher_scenarios[] = {
                 "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass",
                 "vx-check: m5.warm.devmgr-refused pass"}},
     {.name = "launcher: warm boot, deadline",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -412,9 +423,22 @@ static const struct scenario launcher_scenarios[] = {
      .mark = "first\n",
      .update = 2,
      .expect = {"esp: update stage: ok"}},
+    // The other trial modes and ways back (platform §4.2, §4.3; M05-3 §3.3).
+    {.name = "launcher: trial modes and rollback",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'a',
+     .system = "update",
+     .gate = true,
+     .mark = "first\n",
+     .update = 3,
+     .expect = {"launcher: esp: commit auto: ok", "launcher: esp: rollback: ok",
+                "launcher: esp: other 9999: ok", "vectra: warm boot 1",
+                "launcher: this boot is confirmed"}},
     // The fault list (remote-loop §8), those not shown above or by the slot
     // scenarios. The host's side of each is in tools/vx/gatetest.c.
     {.name = "fault: power cut at each step of update",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n", "\n"},
      .slot = 'b',
@@ -424,6 +448,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = POWER_CUT,
      .expect = {"esp: test: cut here, after step 1", "esp: test: cut here, after step 6"}},
     {.name = "fault: a boot image without gate, forced in",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n", "\n"},
      .slot = 'a',
@@ -432,6 +457,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = NO_GATE,
      .expect = {"vectra: slot b", "launcher: not confirmed by the deadline: resetting"}},
     {.name = "fault: kernel panics after the supervisor starts",
+     .faults = true,
      .record = {RECORD(2, SLOT_B, SLOT_A, SLOT_TRIAL, 1)},
      .cmdline = {"\n", "test.panic=driven\n"},
      .slot = 'a',
@@ -441,6 +467,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = LATE_PANIC,
      .expect = {"faultcheck: the kernel is to panic", "panic: test.panic: driven"}},
     {.name = "fault: NIC driver hangs",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -449,6 +476,7 @@ static const struct scenario launcher_scenarios[] = {
      .fault = NIC_HANGS,
      .expect = {"devmgr: virtio-net is silent: ended", "faultcheck: the card is back"}},
     {.name = "fault: NIC driver refuses quiesce",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -459,6 +487,7 @@ static const struct scenario launcher_scenarios[] = {
     // Nothing can stop its DMA: no unit, and no reset. The kernel refuses the
     // warm boot, and the machine is reset instead (R8; drivers §4.5).
     {.name = "fault: NIC driver refuses quiesce, card not resettable",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -470,6 +499,7 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"devmgr: virtio-net may still write",
                 "launcher: the system is stopped: resetting"}},
     {.name = "fault: link dropped during push and commit",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n", "\n"},
      .slot = 'b',
@@ -481,6 +511,7 @@ static const struct scenario launcher_scenarios[] = {
     // No volume exists in M5 to be locked: the nearest is a node with no disk
     // service at all (R4, R5).
     {.name = "fault: no disk service",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -511,6 +542,7 @@ static const struct scenario launcher_scenarios[] = {
     // Push, run and warm boot over the network, in one run of QEMU
     // (tools/vx/looptest.c).
     {.name = "launcher: remote loop",
+     .faults = true,
      .record = {ON_A},
      .cmdline = {"\n"},
      .slot = 'a',
@@ -1199,6 +1231,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     // it works, which is through two warm boots.
     int looping = -1;
     unsigned limit = sc && (sc->loop || sc->update || sc->fault) ? 600 : 180;
+    if (sc && sc->update == 3)
+        limit = 900; // six resets and a warm boot
     peer_failure =
         forwarded || (gated && !(sc && sc->import)) ? "the guest never listened" : nullptr;
     bool exchanged = false;
@@ -1287,7 +1321,9 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                 die("cannot fork");
             if (!host) {
                 const char *failure =
-                    update_peer(c, arch, gated, sc->update == 2, update_dir, update_stamp);
+                    sc->update == 3
+                        ? trial_peer(c, arch, gated, update_dir, update_stamp)
+                        : update_peer(c, arch, gated, sc->update == 2, update_dir, update_stamp);
                 if (failure)
                     fprintf(stderr, "vx: update: %s\n", failure);
                 fflush(stderr);
@@ -1573,6 +1609,9 @@ static const char *loader_swapped(struct config *c, const char *arch)
 
 static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
 {
+    // What the host's side pushes there owes no faults of its own.
+    if (setenv("VX_IN_HARNESS", "1", 1))
+        die("cannot set VX_IN_HARNESS");
     const char *why;
     size_t n;
     const char *log = run(c, arch, sc, &why, &n);
@@ -1601,7 +1640,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     // What the host saw goes before what the cut run then lacks.
     if (sc->gate && peer_failure)
         failure = peer_failure;
-    if (!failure && sc->update)
+    // The third writes both slots in turn: it is judged by what the host saw.
+    if (!failure && (sc->update == 1 || sc->update == 2))
         failure = wrote_within(c, arch, sc->update == 1);
     if (!failure && sc->update == 1)
         failure = loader_swapped(c, arch);
@@ -1630,6 +1670,24 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     print_tail(log, n);
     write_file(fmt("%s/%s/%s-failed.log", c->build_dir, c->variant, arch), log, n);
     return 1;
+}
+
+int boot_faults(struct config *c, const char *arch)
+{
+    const struct {
+        const struct scenario *v;
+        size_t n;
+    } lists[] = {{scenarios, sizeof scenarios / sizeof *scenarios},
+                 {launcher_scenarios, sizeof launcher_scenarios / sizeof *launcher_scenarios}};
+    int status = 0;
+    for (unsigned k = 0; k < 2; k++) {
+        for (size_t i = 0; i < lists[k].n; i++) {
+            const struct scenario *sc = &lists[k].v[i];
+            if (sc->faults && (!sc->arch || !strcmp(sc->arch, arch)))
+                status |= scenario_run(c, arch, sc);
+        }
+    }
+    return status;
 }
 
 int boot(struct config *c, const char *arch)
