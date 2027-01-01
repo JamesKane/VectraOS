@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Booting under QEMU and judging the run (M00-1 §3.8, platform §4.6).
+#include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 #include <bootimg/bootimg.h>
@@ -120,7 +124,7 @@ struct scenario {
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
     bool one_sector;        // the run writes the older record copy and no more
-    const char *expect[5];  // more that the log must hold
+    const char *expect[8];  // more that the log must hold
     const char *arch;       // the one it is for, null for both
     const char *cpu;        // null for the usual processor
     // Time counted in instructions, which makes the longest masked section a
@@ -135,6 +139,8 @@ struct scenario {
     const char *system;
     bool fails;  // the system is to stop with an error: expect says which
     bool resets; // it is to reset the machine, which ends the run
+    // The user network forwards to it and from it (M5), and vx is its peer.
+    bool network;
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -277,6 +283,18 @@ static const struct scenario launcher_scenarios[] = {
      .system = "hwdies",
      .resets = true,
      .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 003 sets"}},
+    // net (M5): DHCP, TCP out to the user network's echo (guestfwd), TCP in
+    // from vx (hostfwd), and net's restart.
+    {.name = "launcher: net",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "net",
+     .network = true,
+     .expect = {"vx-check: m5.net.dhcp pass", "vx-check: m5.net.connect pass",
+                "vx-check: m5.net.refused pass", "vx-check: m5.net.isolation pass",
+                "vx-check: m5.net.listen pass", "vx-check: m5.net.restart pass",
+                "vx-check: m5.net.hangup pass", "vx-check: m5.net.card pass"}},
 };
 
 struct slot_data {
@@ -380,9 +398,10 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
         bool loader = !strcmp(m->mod.name, "ld");
         // The services go where bootfs will serve programs from.
-        bool service = (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "drivers/", 8) ||
-                        !strncmp(m->dir, "tests/m3/svc/", 13)) &&
-                       m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
+        bool service =
+            (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "drivers/", 8) ||
+             !strncmp(m->dir, "tests/m3/svc/", 13) || !strncmp(m->dir, "tests/m5/svc/", 13)) &&
+            m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
         if (!(m->mod.arches & bit) ||
             !(loader || service || m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM))
             continue;
@@ -506,6 +525,63 @@ static const char *judge(const char *log)
     return passes ? nullptr : "no checks ran";
 }
 
+// A loopback port nothing listens on now: runs side by side must not share one.
+static uint16_t free_port(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof a;
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) ||
+        getsockname(s, (struct sockaddr *)&a, &size))
+        die("no port to forward");
+    close(s);
+    return ntohs(a.sin_port);
+}
+
+enum { EXCHANGE = 262144 };
+
+// The host's end of the network scenario: sends to the guest's listener through
+// the forwarded port, ends, and has all of it back. Null, or what went wrong.
+static const char *exchange(uint16_t port)
+{
+    static uint8_t out[EXCHANGE], in[EXCHANGE + 1];
+    for (size_t i = 0; i < EXCHANGE; i++)
+        out[i] = (uint8_t)(i * 31 + (i >> 8) + (i >> 16));
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {
+        .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(port)};
+    if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a) || fcntl(s, F_SETFL, O_NONBLOCK))
+        return "the host could not connect";
+    signal(SIGPIPE, SIG_IGN); // a guest that closes early is a failure, not our end
+    size_t sent = 0, received = 0;
+    const char *why = nullptr;
+    for (;;) {
+        struct pollfd p = {.fd = s, .events = (short)(POLLIN | (sent < EXCHANGE ? POLLOUT : 0))};
+        if (poll(&p, 1, 30000) <= 0) {
+            why = "the guest stopped answering the host";
+            break;
+        }
+        if (p.revents & POLLOUT) {
+            ssize_t n = write(s, out + sent, EXCHANGE - sent);
+            if (n > 0 && (sent += (size_t)n) == EXCHANGE)
+                shutdown(s, SHUT_WR);
+        }
+        if (p.revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t n = read(s, in + received, sizeof in - received);
+            if (n == 0 || (n < 0 && errno != EAGAIN))
+                break;
+            received += n > 0 ? (size_t)n : 0;
+        }
+    }
+    close(s);
+    if (!why && (received != EXCHANGE || memcmp(in, out, EXCHANGE)))
+        why = "what the host got back is not what it sent";
+    return why;
+}
+
+// What the last network run's host end found: null for all well.
+static const char *peer_failure;
+
 // Runs the image under QEMU until it ends. The serial log, and why the run
 // stopped if QEMU did not end it.
 static const char *run(struct config *c, const char *arch, const struct scenario *sc,
@@ -568,7 +644,11 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-device");
     push(&a, "pcie-root-port,id=rp1,chassis=2");
     push(&a, "-netdev");
-    push(&a, "user,id=net0");
+    uint16_t forwarded = sc && sc->network ? free_port() : 0;
+    push(&a, forwarded ? fmt("user,id=net0,guestfwd=tcp:10.0.2.100:7-cmd:/bin/cat,"
+                             "hostfwd=tcp:127.0.0.1:%u-:7",
+                             forwarded)
+                       : "user,id=net0");
     push(&a, "-device");
     push(&a, "virtio-net-pci,netdev=net0,bus=rp1,disable-legacy=on,iommu_platform=on");
     if (sc && sc->masked_limit_ns) {
@@ -599,6 +679,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     const char *why = "QEMU exited";
+    peer_failure = forwarded ? "the guest never listened" : nullptr;
+    bool exchanged = false;
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (now.tv_sec - start.tv_sec >= 180) {
@@ -618,6 +700,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         }
         n += (size_t)got;
         log[n] = '\0';
+        if (forwarded && !exchanged && strstr(log, "netcheck: listening")) {
+            exchanged = true;
+            peer_failure = exchange(forwarded);
+        }
         const char *panic = strstr(log, "panic:");
         if (!(sc && sc->panics) && panic && strchr(panic, '\n')) {
             why = "it panicked";
@@ -747,6 +833,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         failure = "the wrong slot came up";
     if (!failure && sc->panics && !strstr(log, "panic:"))
         failure = "nothing panicked";
+    if (!failure && sc->network)
+        failure = peer_failure;
     if (!failure && sc->one_sector)
         failure = wrote_one_sector(c, arch);
     if (!failure && sc->masked_limit_ns) {
@@ -758,7 +846,7 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         else
             printf("vx: %s %s: at most %llu ns masked\n", arch, sc->name, took);
     }
-    for (size_t i = 0; !failure && i < 5 && sc->expect[i]; i++) {
+    for (size_t i = 0; !failure && i < 8 && sc->expect[i]; i++) {
         if (!strstr(log, sc->expect[i]))
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);
     }
