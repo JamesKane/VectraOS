@@ -6,6 +6,7 @@
 
 #define HALF (512u * 1024) // room for every write and reply in flight
 #define REPLY_ROOM 12288u  // of one call
+#define BULK_ROOM 40960u   // of one of net's, which may carry a push
 #define CLUNKS 4           // at once
 #define CLUNK_QUEUE 128
 
@@ -37,7 +38,7 @@ bool link_attach(struct link *l, struct ns *ns)
             vx_close(&l->badge);
             return false;
         }
-        l->client.reply_room = REPLY_ROOM;
+        l->client.reply_room = l == &links[LINK_NET] ? BULK_ROOM : REPLY_ROOM;
         memset(l->fids, 0, sizeof l->fids);
         l->fids[0] = 1;
         l->up = true;
