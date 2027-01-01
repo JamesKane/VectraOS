@@ -50,7 +50,7 @@ size_t esp_status(struct esp *e, char *out, size_t cap)
                        ? (size_t)blocks * bs
                        : e->map.file[file].capacity;
         static struct manifest m;
-        uint8_t bytes[2 * FAT32_BLOCK_MAX];
+        static uint8_t bytes[2 * FAT32_BLOCK_MAX];
         static_assert(MANIFEST_SIZE_MAX + FAT32_BLOCK_MAX <= sizeof bytes);
         if (esp_get(e, file, 0, blocks, bytes) && manifest_decode(bytes, n, &m))
             line(&t, "slot-%c manifest=ok build=%llu commit=%s\n", 'a' + (int)s,
