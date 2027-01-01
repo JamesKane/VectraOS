@@ -48,9 +48,9 @@ void remote_random(uint8_t *out, size_t n)
         die("no random bytes: %s", strerror(errno));
 }
 
-void remote_key(uint8_t out[NOISE_KEY])
+// The key at path, made there if there is none.
+static void key_at(const char *path, uint8_t out[NOISE_KEY])
 {
-    char *path = fmt("%s/key", remote_home());
     size_t n = 0;
     char *have = read_file(path, &n);
     if (have) {
@@ -66,6 +66,19 @@ void remote_key(uint8_t out[NOISE_KEY])
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0 || write(fd, out, NOISE_KEY) != NOISE_KEY || close(fd))
         die("cannot write %s: %s", path, strerror(errno));
+}
+
+void remote_key(uint8_t out[NOISE_KEY])
+{
+    key_at(fmt("%s/key", remote_home()), out);
+}
+
+void remote_node_key(const char *name, uint8_t private[NOISE_KEY], uint8_t public[NOISE_KEY])
+{
+    if (!*name || strchr(name, '/') || strchr(name, ' ') || *name == '.')
+        die("'%s' is no node's name", name);
+    key_at(fmt("%s/node/%s.key", remote_home(), name), private);
+    crypto_x25519_public(public, private);
 }
 
 void remote_host_public(uint8_t out[32])

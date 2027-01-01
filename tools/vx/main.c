@@ -13,7 +13,9 @@ static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64
                             "       vx key | status|log|... NODE\n"
                             "       vx push|run|warmboot NODE ... [--no-faults]\n"
                             "       vx update NODE [--stage] [--no-faults] [tries=N] [mode=M]\n"
-                            "       vx batch NODE FILE | host-boot NODE REASON | record";
+                            "       vx batch NODE FILE | host-boot NODE REASON | record\n"
+                            "       vx disk NAME OUT [--esp DIR] [--net FILE] | node NAME ADDRESS\n"
+                            "       vx board test NODE FILE serial=DEVICE";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -213,6 +215,61 @@ static int update(int argc, char **argv)
     return flow_update(node, settings, count, file, REMOTE_SLOT_FILES, stage);
 }
 
+// `node NAME ADDRESS`: where the node `disk` made answers, for status, log,
+// warmboot and the rest.
+static int node(int argc, char **argv)
+{
+    if (argc != 3)
+        die("usage: vx node NAME ADDRESS");
+    uint8_t private[32], public[32];
+    remote_node_key(argv[1], private, public);
+    remote_node_set(argv[1], argv[2], public);
+    return 0;
+}
+
+// `disk NAME OUT`: this tree as the disk of the node NAME, trusting this host.
+static int disk(int argc, char **argv)
+{
+    const char *name = nullptr, *out = nullptr, *esp = nullptr, *net = nullptr, *arch = "arm64";
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--release"))
+            config.variant = "release";
+        else if (!strcmp(argv[i], "--arch") && i + 1 < argc &&
+                 (!strcmp(argv[i + 1], "arm64") || !strcmp(argv[i + 1], "amd64")))
+            arch = argv[++i];
+        else if (!strcmp(argv[i], "--esp") && i + 1 < argc)
+            esp = argv[++i];
+        else if (!strcmp(argv[i], "--net") && i + 1 < argc)
+            net = argv[++i];
+        else if (!name)
+            name = argv[i];
+        else if (!out)
+            out = argv[i];
+        else
+            die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release]");
+    }
+    if (!out)
+        die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release]");
+    struct node_contents contents = {};
+    uint8_t public[32], host[32];
+    remote_node_key(name, contents.key, public);
+    remote_host_public(host);
+    char hex[65] = {};
+    for (unsigned i = 0; i < 32; i++)
+        snprintf(hex + 2 * i, 3, "%02x", host[i]);
+    contents.trust = fmt("key=%s role=admin name=host\n", hex);
+    if (net && !(contents.net = read_file(net, nullptr)))
+        die("cannot read %s", net);
+    struct config *c = tree_config();
+    c->arches = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
+    build_all(c);
+    node_disk(c, arch, &contents, out, esp);
+    printf("vx: %s is %s's disk: write it to a whole stick (dd), and once the node has an\n"
+           "vx: address, `vx node %s ADDRESS`\n",
+           out, name, name);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
@@ -243,6 +300,10 @@ int main(int argc, char **argv)
         return remote;
     if (!strcmp(command, "update") || !strcmp(command, "update-loader"))
         return update(argc - 1, argv + 1);
+    if (!strcmp(command, "disk"))
+        return disk(argc - 1, argv + 1);
+    if (!strcmp(command, "node"))
+        return node(argc - 1, argv + 1);
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             config.variant = "release";

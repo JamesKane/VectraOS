@@ -157,6 +157,7 @@ struct scenario {
     // A boot of the system's own userboot, with the manifests of services/ and
     // of tests/m3/scenarios/<this> or tests/m5/scenarios/<this>.
     const char *system;
+    bool node;            // a real node's image: no program of tests/
     enum fault fault;     // made by the host, whose end ends the run (remote-loop §8)
     bool fixed_nic;       // the card has no reset of its own (amd64)
     bool node_files;      // the image has vectra\node (M05-1 §3.4)
@@ -899,6 +900,8 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         if (!(m->mod.arches & bit) ||
             !(loader || service || m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM))
             continue;
+        if (sc && sc->node && !strncmp(m->dir, "tests/", 6))
+            continue;
         if (count > TESTS_MAX)
             die("too many test programs");
         const char *path = loader                     ? "lib/ld"
@@ -1059,6 +1062,75 @@ static struct image_file *file_named(struct image_file *files, size_t count, con
             return &files[i];
     }
     die("no %s in the image", path);
+}
+
+void node_disk(struct config *c, const char *arch, const struct node_contents *node,
+               const char *image_path_out, const char *esp_dir)
+{
+    enum { COPY = 4096 };
+    static const struct scenario sc = {.system = "none", .node = true, .cmdline = {"trace=1\n"}};
+    struct image_esp esp = {.arm64 = !strcmp(arch, "arm64")};
+    esp.loader.data = load(image_path(c, arch, "efi", module_named(c, "loader")), &esp.loader.size);
+    static struct slot_data slot;
+    fill_slot(c, arch, &sc, 0, &slot);
+    const char *lacking = remote_set_missing(slot.data[2], slot.size[2]);
+    if (lacking)
+        die("%s", lacking);
+    for (int s = 0; s < 2; s++)
+        set_slot(esp.slot[s], &slot);
+    static struct image_file files[IMAGE_ESP_FILES];
+    size_t count = image_esp(&esp, files);
+
+    static uint8_t copy[3][COPY];
+    const struct {
+        const char *path;
+        const void *body;
+        size_t length;
+    } put[] = {{"vectra/node/key.0", node->key, sizeof node->key},
+               {"vectra/node/trust.0", node->trust, strlen(node->trust)},
+               {"vectra/node/net.0", node->net, node->net ? strlen(node->net) : 0}};
+    for (unsigned i = 0; i < 3; i++) {
+        if (!put[i].body)
+            continue;
+        if (!slot_envelope_encode(1, put[i].body, put[i].length, copy[i], COPY))
+            die("%s does not fit", put[i].path);
+        struct image_file *f = file_named(files, count, put[i].path);
+        f->data = copy[i];
+        f->size = COPY;
+    }
+
+    static uint8_t record[2][SLOT_SECTOR];
+    for (int i = 0; i < 2; i++) {
+        struct slot_record r = ON_A;
+        r.seq = (uint64_t)i + 1;
+        slot_record_encode(&r, record[i]);
+    }
+    uint8_t *image = xalloc(IMAGE_SIZE);
+    const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
+    if (error)
+        die("the image cannot be written: %s", error);
+    make_dirs(image_path_out);
+    write_file(image_path_out, image, IMAGE_SIZE);
+    // What `vx warmboot` takes, exactly as long as it is.
+    static const char *const warm[] = {"kernel.elf", "bootfs.img", "cmdline"};
+    for (unsigned i = 0; i < 3; i++) {
+        const char *path = fmt("%s.warm/%s", image_path_out, warm[i]);
+        make_dirs(path);
+        write_file(path, slot.data[1 + i], slot.size[1 + i]);
+    }
+    // The same files as a tree, for an ESP that is there already.
+    for (size_t i = 0; esp_dir && i < count; i++) {
+        size_t size = files[i].capacity > files[i].size ? files[i].capacity : files[i].size;
+        uint8_t *whole = xalloc(size ? size : 1);
+        memset(whole, 0, size);
+        if (files[i].size)
+            memcpy(whole, files[i].data, files[i].size);
+        const char *path = fmt("%s/%s", esp_dir, files[i].path);
+        make_dirs(path);
+        write_file(path, whole, size);
+        free(whole);
+    }
+    free(image);
 }
 
 // The loader, the record and both slots (platform §3): the same system, but

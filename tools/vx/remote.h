@@ -32,6 +32,9 @@ char *remote_status(const char *node);
 void remote_host_public(uint8_t out[32]);
 // Sets a node's line in `nodes`, replacing one of the same name.
 void remote_node_set(const char *name, const char *address, const uint8_t key[32]);
+// A node's own key, kept under VX_HOME and made the first time, so that a node
+// keeps its identity from one image to the next.
+void remote_node_key(const char *name, uint8_t private[32], uint8_t public[32]);
 
 // Refuses (die) a boot image without the remote set (remote-loop R3).
 // VX_FORCE_REMOTE_SET=1 sends it anyway, for the test of the fallback.

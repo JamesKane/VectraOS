@@ -108,6 +108,16 @@ struct remote_file;
 char *update_files(struct config *c, const char *arch, const char *scenario,
                    struct remote_file *out);
 void update_loader_file(struct config *c, const char *arch, struct remote_file *out);
+// What a real node's image holds of its own (M05-1 §3.4).
+struct node_contents {
+    uint8_t key[32];   // the node's private key
+    const char *trust; // the trust list
+    const char *net;   // the network settings; null: none
+};
+// This tree's system as a disk image (platform §3.6) at image_path, and its
+// ESP's files as a tree under esp_dir (null: not wanted).
+void node_disk(struct config *c, const char *arch, const struct node_contents *node,
+               const char *image_path, const char *esp_dir);
 // What the update scenario's new loader has past the one that boots.
 #define LOADER_MARK "vx: a loader sent by update-loader"
 int check(struct config *c);
