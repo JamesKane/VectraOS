@@ -134,7 +134,7 @@ are those of `vx boot --slots`.
 | warm boot time and push MB/s | printed by launcher: remote loop |
 | trial `auto` and `manual`, `rollback`, `reboot other`, batch and record, `update` by the base's client | launcher: trial modes and rollback |
 | `panic-record` over a session | fault: kernel panics after the supervisor starts |
-| a commit tells the kernel: the boot's panic is then a confirmed boot's | launcher: warm boot, committed, panic (halts); warm boot, panic (resets) |
+| a commit tells the kernel, which a warm boot ignores: its panic resets, confirmed or not | host: test_abi, test_heartbeat; launcher: warm boot, confirmed, panic; warm boot, panic |
 | status says there is no watchdog | launcher: warm boot (`watchdog=none`) |
 | `gate` stops answering when `factotum` or `net` hangs (M05-1 §4.2) | launcher: gate, factotum hung; gate, net hung |
 | without an entropy source `factotum` is never ready (M05-1 §7) | launcher: no seed |

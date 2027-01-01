@@ -464,12 +464,14 @@ void kernel_main(const struct bootinfo *info)
     if (info->cpus_left_out)
         klog("vectra: %u cpus past the limit are not used\n", info->cpus_left_out);
     tracing = has_argument(line, line_size, "trace=1") && trace_start(sched_cores());
-    // A trial and a warm boot are unconfirmed (platform §4.2) until the
-    // launcher says they are committed (vx_boot_confirm). test.unconfirmed shows
-    // the gate on any boot.
+    // A trial and a warm boot are unconfirmed (platform §4.2): a trial until the
+    // launcher says it is committed (vx_boot_confirm), a warm boot for good.
+    // test.unconfirmed shows the gate on any boot.
     bool unconfirmed =
         info->trial || info->warm_boots || has_argument(line, line_size, "test.unconfirmed");
     heartbeat_init(unconfirmed, machine_now());
+    if (info->warm_boots)
+        heartbeat_warm_boot();
     heartbeat_open = !unconfirmed;
     if (machine_watchdog_present() || unconfirmed)
         sched_keep_ticking(500000000);

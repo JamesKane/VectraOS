@@ -4,6 +4,7 @@
 
 static _Atomic uint64_t last; // the newest beat, plus 1; 0: none yet
 static _Atomic bool confirmed;
+static bool warm_boot; // never committed
 static bool gated, refused;
 static uint64_t started;
 
@@ -14,6 +15,12 @@ void heartbeat_init(bool unconfirmed, uint64_t now)
     started = now;
     atomic_store(&last, 0);
     atomic_store(&confirmed, false);
+    warm_boot = false;
+}
+
+void heartbeat_warm_boot(void)
+{
+    warm_boot = true;
 }
 
 void heartbeat_beat(uint64_t now)
@@ -23,7 +30,8 @@ void heartbeat_beat(uint64_t now)
 
 void heartbeat_confirm(void)
 {
-    atomic_store(&confirmed, true);
+    if (!warm_boot)
+        atomic_store(&confirmed, true);
 }
 
 bool boot_confirmed(void)

@@ -20,6 +20,10 @@ enum heartbeat_gate {
 
 // Before the first heartbeat_beat. Times are nanoseconds of one monotonic clock.
 void heartbeat_init(bool unconfirmed, uint64_t now);
+// This boot is a warm one, which is never committed: it is gone at the next
+// reset, so heartbeat_confirm does nothing (platform §4.2). After init, before
+// the first program.
+void heartbeat_warm_boot(void);
 // The operation: from any core.
 void heartbeat_beat(uint64_t now);
 // The boot is committed: the gate is open for good, and boot_confirmed says so.

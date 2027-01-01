@@ -54,6 +54,14 @@ static void test_committed(void)
     CHECK(heartbeat_gate(1000 * S) == HEARTBEAT_OPEN);
     heartbeat_init(true, 0);
     CHECK(!boot_confirmed());
+    // A warm boot is never committed, whatever is asked; the next boot may be.
+    heartbeat_warm_boot();
+    heartbeat_confirm();
+    CHECK(!boot_confirmed());
+    CHECK(heartbeat_gate(HEARTBEAT_FIRST_NS) == HEARTBEAT_REFUSED);
+    heartbeat_init(true, 0);
+    heartbeat_confirm();
+    CHECK(boot_confirmed());
 }
 
 int main(void)
