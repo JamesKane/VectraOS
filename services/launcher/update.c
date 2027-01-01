@@ -57,7 +57,7 @@ static struct {
     char stored[64];
 
     bool listening; // gate is, with an address
-    struct dispatch_timer again, reboot_timer;
+    struct dispatch_timer again, reboot_timer, status_timer;
     bool rebooting;
     uint16_t other;
 
@@ -376,8 +376,15 @@ void node_file_written(const uint8_t *body, size_t n)
 
 // ---- what the thread answered ----
 
-// "mode=M" in the record's line.
-static void read_mode(const char *text, size_t n)
+static void ask_status(struct dispatch_timer *t)
+{
+    (void)t;
+    u.want_status = true;
+    feed();
+}
+
+// "mode=M" in the record's line. False: it says none.
+static bool read_mode(const char *text, size_t n)
 {
     static const char *const modes[] = {"confirmed", "auto", "manual"};
     for (size_t i = 0; i + 5 < n; i++) {
@@ -388,8 +395,9 @@ static void read_mode(const char *text, size_t n)
             if (n - i - 5 >= length && !memcmp(text + i + 5, modes[m], length))
                 memcpy(u.mode, modes[m], length + 1);
         }
-        return;
+        return true;
     }
+    return false;
 }
 
 void update_done(void)
@@ -400,7 +408,10 @@ void update_done(void)
     u.busy = NOTHING;
     const struct call *c = &u.call;
     if (what == ASK_STATUS) {
-        read_mode(c->text, c->got);
+        // esp may still be looking for its disk.
+        if (!read_mode(c->text, c->got) && u.facts.trial)
+            dispatch_timer_arm(&L.loop, &u.status_timer, launcher_now() + SUPER_SECOND,
+                               SUPER_SECOND / 10, ask_status);
         // Manual: the host commits when it will; no deadline.
         if (u.facts.trial && !u.facts.warm_boots && !strcmp(u.mode, "manual"))
             launcher_deadline_drop();
@@ -502,7 +513,7 @@ static void read_startup(void)
     }
     // The build of the running system, as vx stamped its boot image.
     struct bootimg_entry e;
-    if (bootimg_find(L.image, L.image_size, "stamp", &e) && e.size && e.size < sizeof u.build) {
+    if (bootimg_find(L.image, L.image_size, "etc/stamp", &e) && e.size && e.size < sizeof u.build) {
         size_t n = e.size;
         while (n && e.data[n - 1] == '\n')
             n--;
