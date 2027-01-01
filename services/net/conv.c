@@ -239,7 +239,9 @@ static void end(struct conv *c, const char *why)
 static bool stranded(const struct conv *c)
 {
     const struct inet_addr *local = c->udp ? &c->local : &c->conn.local;
-    return !inet_addr_any(local) && !inet_is_ours(net_stack(), local);
+    // A datagram to a group made its call: that address was never ours.
+    return !inet_addr_any(local) && !inet_addr_multicast(local) &&
+           !inet_is_ours(net_stack(), local);
 }
 
 void conv_drop(const char *why)

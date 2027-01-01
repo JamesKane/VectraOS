@@ -16,9 +16,9 @@
 //
 // The settings of interface 0 are the node file `net` (/node/net, M05-1 §3.4);
 // the others ask DHCP until told otherwise. What ctl changes lasts until this
-// program ends: the node file is read only (M05-1 §3.4). Nothing else is kept: a restart loses every
-// connection and asks DHCP again.
-// A card or driver that goes is a link that is down; it is opened again.
+// program ends: the node file is read only (M05-1 §3.4). Nothing else is kept: a restart loses
+// every connection and asks DHCP again. A card or driver that goes is a link that is down; it is
+// opened again.
 #include "net.h"
 
 struct net net;
@@ -157,9 +157,9 @@ static void apply_v6(struct iface *f)
 // The interface's stack, with this address on the wire, and its place in the set.
 static void stack_init(struct iface *f, const uint8_t mac[INET_MAC])
 {
-    inet_init(&f->inet, mac,
-              &(struct inet_ops){
-                  .send = send_frame, .deliver = deliver, .failed = failed, .ctx = f});
+    inet_init(
+        &f->inet, mac,
+        &(struct inet_ops){.send = send_frame, .deliver = deliver, .failed = failed, .ctx = f});
     (void)inet_join(&net.set, &f->inet); // room for every index
 }
 
@@ -358,8 +358,8 @@ static void neighbours(const struct iface *f, struct nodetree_text *out, bool v4
         char a[INET_ADDR_TEXT];
         inet_addr_format(a, &n->address);
         const uint8_t *m = n->mac;
-        nodetree_printf(out, "%s %02x:%02x:%02x:%02x:%02x:%02x %s ipifc/%u\n", a, m[0], m[1],
-                        m[2], m[3], m[4], m[5], state[n->state], f->index);
+        nodetree_printf(out, "%s %02x:%02x:%02x:%02x:%02x:%02x %s ipifc/%u\n", a, m[0], m[1], m[2],
+                        m[3], m[4], m[5], state[n->state], f->index);
     }
 }
 

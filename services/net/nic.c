@@ -127,8 +127,8 @@ static void completed(void *ctx, uint64_t bits)
         if (done.tag >= RECEIVES) {
             if (done.tag < PORT_DEPTH)
                 nic->busy[done.tag - RECEIVES] = false;
-            while (nic->queued && post(nic, nic->backlog[nic->first].bytes,
-                                       nic->backlog[nic->first].length)) {
+            while (nic->queued &&
+                   post(nic, nic->backlog[nic->first].bytes, nic->backlog[nic->first].length)) {
                 nic->first = (nic->first + 1) % BACKLOG;
                 nic->queued--;
             }

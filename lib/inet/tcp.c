@@ -921,8 +921,7 @@ static void keepalive(struct tcp *t, struct tcp_conn *c, uint64_t now)
     c->keepalive_at = now + c->keepalive_ns;
     // With something of ours unacknowledged, or waiting for a window, the other
     // timer asks. The states that send a FIN are all of that kind.
-    if ((c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT &&
-         c->state != TCP_FIN_WAIT_2) ||
+    if ((c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT && c->state != TCP_FIN_WAIT_2) ||
         c->tx_len || c->snd_una != c->snd_max) {
         c->probes = 0;
         return;

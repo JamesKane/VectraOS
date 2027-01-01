@@ -19,7 +19,7 @@
 #define TCP_SYN_RETRIES 2
 #define TCP_ACK_DELAY_NS UINT64_C(200000000)
 #define TCP_KEEPALIVE_NS UINT64_C(30000000000) // services §2.4
-#define TCP_KEEPALIVE_PROBES 3                  // unanswered, then the peer is gone
+#define TCP_KEEPALIVE_PROBES 3                 // unanswered, then the peer is gone
 
 enum tcp_state : uint8_t {
     TCP_CLOSED,
