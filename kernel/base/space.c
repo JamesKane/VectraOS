@@ -848,6 +848,12 @@ uint32_t space_resize(struct memory *m, uint64_t pages, struct resize *rs, bool 
         LOCKED(&m->lock);
         more = m->trim_from == m->pages && m->tree && !memory_trim(m, &rs->at, SPACE_STEP, false);
         if (!more) {
+            // An abandoned one's record goes before the claim does: after it,
+            // the next resize may be abandoned and leave its own there.
+            if (rs == &m->rest) {
+                m->abandoned = false;
+                *rs = (struct resize){0};
+            }
             memory_unclaim(m);
             // Nothing is left for a release of the call to hand on.
             rs->started = false;
@@ -885,11 +891,6 @@ enum job_result space_resize_rest(struct memory *m)
     space_resize(m, m->rest.pages, &m->rest, &done, &old);
     if (!done)
         return JOB_AGAIN;
-    {
-        LOCKED(&m->lock);
-        m->abandoned = false;
-        m->rest = (struct resize){0};
-    }
     object_drop(&m->object);
     return JOB_PARKED;
 }

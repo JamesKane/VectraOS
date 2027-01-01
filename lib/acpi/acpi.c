@@ -202,17 +202,20 @@ static void parse_fadt(const struct table *t, const struct acpi_memory *m, enum 
     struct table dsdt;
     if (!open_table(m, dsdt_at, "DSDT", &dsdt))
         return;
-    for (uint32_t at = HEADER; at + 12 < dsdt.length; at++) {
+    for (uint32_t at = HEADER; at + 5 < dsdt.length; at++) {
         if (memcmp(dsdt.data + at, "_S5_", 4) != 0 || dsdt.data[at + 4] != 0x12)
             continue;
         uint32_t p = at + 5;
         p += 1u + (dsdt.data[p] >> 6); // PkgLength
         p += 1;                        // element count
-        if (p + 2 > dsdt.length)
+        if (p >= dsdt.length)
             return;
         uint8_t v = dsdt.data[p];
-        if (v == 0x0A) // BytePrefix
+        if (v == 0x0A) { // BytePrefix
+            if (p + 1 >= dsdt.length)
+                return;
             v = dsdt.data[p + 1];
+        }
         out->s5_type = v;
         out->has_s5 = true;
         return;

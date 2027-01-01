@@ -218,6 +218,22 @@ static void test_manifest(void)
     }
     CHECK(!manifest_decode(bytes, n - 1, &got));
 
+    // Names that differ only past their NUL are one name.
+    struct manifest twins = m;
+    twins.count = 2;
+    twins.file[1] = twins.file[0];
+    memcpy(twins.file[0].name, "a", 2);
+    memcpy(twins.file[1].name, "b", 2);
+    static uint8_t two[MANIFEST_SIZE_MAX];
+    size_t size = manifest_encode(&twins, two, sizeof two);
+    CHECK(size == 64 + 2 * 64 + 4 && manifest_decode(two, size, &got));
+    two[64 + 64] = 'a';     // the second name: "a", as the first
+    two[64 + 64 + 2] = 'y'; // and something past its NUL
+    uint32_t crc = slot_crc32(two, size - 4);
+    for (int i = 0; i < 4; i++)
+        two[size - 4 + i] = (uint8_t)(crc >> (8 * i));
+    CHECK(!manifest_decode(two, size, &got));
+
     // A file of fixed size: what follows the manifest is not read, zeros or not.
     static uint8_t padded[4096];
     for (int fill = 0; fill < 2; fill++) {

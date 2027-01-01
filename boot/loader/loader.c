@@ -255,11 +255,13 @@ static bool read_manifest(enum slot_id slot, struct manifest *m)
 }
 
 static struct handover handover;
+// What each file's pages were asked for: its size may be less, when read short.
+static uint64_t allocated[HANDOVER_FILES];
 
 static void forget_files(void)
 {
     for (uint32_t i = 0; i < handover.files; i++)
-        release((void *)handover.file[i].address, handover.file[i].size + 1);
+        release((void *)handover.file[i].address, allocated[i] + 1);
     handover.files = 0;
     memset(handover.file, 0, sizeof handover.file);
 }
@@ -271,6 +273,7 @@ static struct handover_file *add_file(const char *prefix, const char *name, uint
     void *at = allocate(size + 1);
     if (!at)
         return nullptr;
+    allocated[handover.files] = size;
     struct handover_file *f = &handover.file[handover.files++];
     vx_snprintf(f->name, sizeof f->name, "%s%s", prefix, name);
     f->address = (uint64_t)at;

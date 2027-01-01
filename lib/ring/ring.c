@@ -278,7 +278,10 @@ size_t ring_stream_read(struct ring *r, void *out, size_t n, bool *end, bool *ri
     size_t done = 0;
     *end = false;
     *ring_peer = false;
-    while (done < n || n == 0) {
+    // At most a ring's worth: a peer that keeps publishing empty slots would else
+    // hold the call for ever.
+    uint32_t taken = 0;
+    while ((done < n || n == 0) && taken < r->slot_count) {
         const uint8_t *slot = ring_consume(r);
         if (!slot)
             break;
@@ -306,6 +309,7 @@ size_t ring_stream_read(struct ring *r, void *out, size_t n, bool *end, bool *ri
         bool wake;
         ring_release(r, &wake);
         *ring_peer |= wake;
+        taken++;
         if (*end || n == 0)
             break;
     }

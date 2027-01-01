@@ -170,6 +170,17 @@ int main(void)
     CHECK(!memcmp(dir + 2 * 32, "ONE        ", 11) && !memcmp(dir + 3 * 32, "TWO        ", 11) &&
           !memcmp(dir + 4 * 32, "THREE      ", 11));
 
+    // A name that is 8.3 already, after a long one whose number it would be.
+    const struct image_file alike[] = {FILE_OF("d/abcdefghij.txt", big, 5),
+                                       FILE_OF("d/ABCDEF~1.TXT", big + 1, 6)};
+    CHECK(!image_write(again, alike, 2, records));
+    v = (struct volume){part + reserved * 512, part + (reserved + 2 * fat_sectors) * 512};
+    CHECK(holds(v, &alike[0]) && holds(v, &alike[1]));
+    CHECK(find(v, 2, "d", &cluster, &size));
+    dir = v.data + (size_t)(cluster - 2) * 512;
+    // ".", "..", two long entries, then the two 8.3 names.
+    CHECK(!memcmp(dir + 5 * 32, "ABCDEF~1TXT", 11) && memcmp(dir + 4 * 32, dir + 5 * 32, 11));
+
     memset(again, 0x5a, IMAGE_SIZE);
     const struct image_file over[] = {{.path = "c", .data = big, .size = 2, .capacity = 1}};
     const struct image_file apart[] = {{.path = "x/y", .data = big, .size = 1, .together = true},
