@@ -1,0 +1,7 @@
+# DNS (services §3.2): messages, the resolver's steps and the cache. No I/O.
+name dns
+kind lib
+targets user
+src message.c resolve.c
+deps rt inet sha256
+test test_dns.c
