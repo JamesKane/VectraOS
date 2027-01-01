@@ -166,15 +166,17 @@ so the refused warm boot happens only on amd64; no watchdog reset.
 ### Exit record (2027-01-01, QEMU only)
 
 Everything above is shown by the scenarios listed, on both architectures, debug
-build. The board was not used.
+build. The board was not used. The last run of the whole set was on commit
+5e9a4c8: `vx check`; `vx test`, 90 programs; `vx boot --exit`, 54 scenario runs
+and the two first boots; `vx boot --slots --exit`, 38 runs. All passed.
 
 Measured, reported and not judged. The host was also building and running other
 boots for some runs, and QEMU's user network is not a real link.
 
 | | |
 |---|---|
-| warm boot, request to new system ready | 4.9 to 7.0 s in the last full run (the platform §5 budget is 5 s, on the board) |
-| push of a kernel and boot image, about 16 MB | 13 to 23 MB/s |
+| warm boot, request to new system ready | 4.9 to 6.6 s in that run, eight scenarios at once (the platform §5 budget is 5 s, on the board) |
+| push of a kernel and boot image, about 16 MB | 11 to 22 MB/s |
 
 How `vx` does its part (`tools/vx`), added after the record above:
 
