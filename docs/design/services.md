@@ -3,7 +3,7 @@
 Scope: network, name service, node-to-node access (9P gate, remote sessions), factotum, time, crash records, console and input, plumber, /proc, power, audio, board test.
 Not here: file system services, block services, the compositor, launcher, devmgr, drivers (other documents). Where a service leans on one of those, the dependency is stated as an assumption (A-n).
 
-Remote sessions are a first-class goal, built before the desktop ([remote loop](../architecture/remote-loop.md)). Swarm membership, unlock answering and replication are deferred (§3.4, §3.5). Services are dynamic programs like any other ([system §11](system.md)), except the remote set ([platform §7.1](platform.md)), which is statically linked in bootfs. Until a release candidate's feature freeze no protocol or format version is enforced: both ends are built together. Product prefix, ports and magic numbers: [names](../architecture/names.md).
+Remote sessions are a first-class goal, built before the desktop ([remote loop](../architecture/remote-loop.md)). Swarm membership, unlock answering and replication are deferred (§3.4, §3.6). Services are dynamic programs like any other ([system §11](system.md)), except the remote set ([platform §7.1](platform.md)), which is statically linked in bootfs. Until a release candidate's feature freeze no protocol or format version is enforced: both ends are built together. Product prefix, ports and magic numbers: [names](../architecture/names.md).
 
 The first release candidate is the Orange Pi 6 Plus with every base component and no GPU, NPU or VPU driver ([scope](../architecture/scope.md)).
 
@@ -245,7 +245,7 @@ Not in the first release candidate: trust is gate's static list. Kept for when i
 
 ### 3.5 factotum
 
-Protocols: `pass`, `scram-sha-256` (RFC 5802/7677), `ed25519` (RFC 8032, server signs), `noise-ik`. McCallum-Relyea (`mcr`) returns with unlock (§3.5).
+Protocols: `pass`, `scram-sha-256` (RFC 5802/7677), `ed25519` (RFC 8032, server signs), `noise-ik`. McCallum-Relyea (`mcr`) returns with unlock (§3.6).
 
 Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), and with `admin` also `ctl`.
 
@@ -260,7 +260,7 @@ Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), a
 
 Auth session: `start` carries the parameters; `step(peerBytes) -> (bytes, done)` (for `noise-ik` as responder, `step` then `accept`, so trust is judged before an answer exists; [M05-1](../milestones/lld/M05-1-session-trust.md) §3.3). M5 builds `noise-ik` alone, with no key generation: `vx` writes the node key. Parameters are not passed as a first "peer message" `[changed: F-services-03]`.
 
-Lock screen: factotum is the password checker and is the compositor's lock client ([desktop §3.5](desktop.md)): it says it is ready, asks the unlock question, verifies the password itself and unlocks. It keeps reconnecting for as long as it runs (backoff to 5 s) and never gives up `[changed: F-services-04]`.
+Lock screen: factotum is the password checker and is the compositor's lock client ([desktop §3.6](desktop.md)): it says it is ready, asks the unlock question, verifies the password itself and unlocks. It keeps reconnecting for as long as it runs (backoff to 5 s) and never gives up `[changed: F-services-04]`.
 
 Storage: `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume. The node key is the exception: it is one of the node files on the ESP (§2.5, decision 25). Slot images carry no secrets.
 
