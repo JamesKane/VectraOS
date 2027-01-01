@@ -1,0 +1,7 @@
+# The network service (services §3.1): lib/inet over one network card's port,
+# published as /net. Statically linked, one of the remote set.
+name net
+kind static
+targets user
+src main.c nic.c conv.c
+deps inet drvclass port ns nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt sha256
