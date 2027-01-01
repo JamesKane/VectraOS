@@ -113,7 +113,25 @@ static enum vx_status call_kernel(uint64_t flags)
     vx_exits(2, "a reset is due");
 }
 
-enum node_error launcher_warm_boot(void)
+enum node_error warm_stage(enum warm_file which, uint64_t offset, const uint8_t *data,
+                           uint32_t size)
+{
+    uint32_t count;
+    return staged_write(&warm.file[which], nullptr, offset, data, size, &count);
+}
+
+void warm_discard(enum warm_file which)
+{
+    if (!warm.pending)
+        discard(&warm.file[which]);
+}
+
+unsigned warm_count(void)
+{
+    return warm.facts.warm_boots;
+}
+
+enum node_error warm_prepare(void)
 {
     if (warm.pending || L.super.phase != SUPER_PHASE_RUN)
         return NODE_ERROR_EXISTS;
@@ -129,11 +147,25 @@ enum node_error launcher_warm_boot(void)
                : status == VX_INVALID   ? NODE_ERROR_INVALID
                                         : NODE_ERROR_IO;
     }
+    return NODE_OK;
+}
+
+void warm_go(void)
+{
+    if (warm.pending || L.super.phase != SUPER_PHASE_RUN)
+        return;
     vx_print("launcher: warm boot: stopping the system");
     warm.pending = true;
     super_shutdown(&L.super, launcher_now());
     launcher_kick();
-    return NODE_OK;
+}
+
+enum node_error launcher_warm_boot(void)
+{
+    enum node_error e = warm_prepare();
+    if (e == NODE_OK)
+        warm_go();
+    return e;
 }
 
 void warm_shutdown_done(void)

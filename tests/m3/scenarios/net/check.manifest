@@ -6,5 +6,6 @@ mount /net net
 grant net dial 'tcp!10.0.2.*!*'
 grant net listen 7
 use devmgr
+grant devmgr ctl
 resource launcher
 until

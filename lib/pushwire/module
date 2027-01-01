@@ -1,0 +1,7 @@
+# What `push` carries (M05-2): names, one argument a file, and an image's build
+# stamp. Shared by vx, gate and the launcher. No I/O.
+name pushwire
+kind lib
+src pushwire.c
+deps rt
+test test_pushwire.c

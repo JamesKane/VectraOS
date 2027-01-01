@@ -1,0 +1,4 @@
+# The node's side of the remote loop scenario (M05-2, M05-4).
+name loopcheck
+src loopcheck.c
+deps ns node session wire queue ring urt sys abi elf rt

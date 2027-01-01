@@ -17,3 +17,14 @@ enum node_error launcher_warm_boot(void);
 void launcher_boot_confirmed(void);
 // Everything is stopped. Returns only if no warm boot was asked for.
 void warm_shutdown_done(void);
+
+// For push (push.c): the same files, filled from there.
+enum warm_file { WARM_KERNEL, WARM_BOOTFS, WARM_CMDLINE };
+enum node_error warm_stage(enum warm_file which, uint64_t offset, const uint8_t *data,
+                           uint32_t size);
+void warm_discard(enum warm_file which);
+// The two halves of launcher_warm_boot: the check, and the stop that follows.
+enum node_error warm_prepare(void);
+void warm_go(void);
+// How many warm boots led here.
+unsigned warm_count(void);
