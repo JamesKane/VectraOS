@@ -201,12 +201,62 @@ static void test_table(void)
         CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 10 + i, &byte, 1, i) == INET_OK);
         a.sent = 0;
     }
-    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 100) == INET_BUSY);
+    // All are being asked about: the oldest gives way.
+    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 100) == INET_OK);
+    a.sent = 0;
     // An address of ours claimed by another is not learned.
     inet_configure(&b.stack, A, 24, 0);
     CHECK(inet_send(&b.stack, INET_PROTO_UDP, A + 10, &byte, 1, 0) == INET_OK);
     run(100);
     CHECK(a.stack.count.conflicts == 1);
+}
+
+static bool knows(const struct inet *s, uint32_t address)
+{
+    for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
+        if (s->neighbour[i].state != INET_FREE && s->neighbour[i].address == address)
+            return true;
+    }
+    return false;
+}
+
+// An ARP request for A from a sender that may be made up.
+static void arp_from(uint32_t sender, uint64_t now)
+{
+    uint8_t f[42] = {0};
+    memcpy(f, a.stack.mac, INET_MAC);
+    f[12] = 8, f[13] = 6;
+    uint8_t *p = f + 14;
+    p[1] = 1, p[2] = 8, p[4] = 6, p[5] = 4, p[7] = 1;
+    p[8] = 2, p[13] = (uint8_t)sender;
+    for (int i = 0; i < 4; i++) {
+        p[14 + i] = (uint8_t)(sender >> (24 - 8 * i));
+        p[24 + i] = (uint8_t)(A >> (24 - 8 * i));
+    }
+    inet_input(&a.stack, f, sizeof f, now);
+    a.sent = 0;
+}
+
+// Neighbours in use stay, whatever is made up around them.
+static void test_flood(void)
+{
+    start();
+    static const uint8_t byte = 1;
+    CHECK(inet_send(&a.stack, INET_PROTO_UDP, B, &byte, 1, 0) == INET_OK);
+    run(0);
+    // Made-up senders of ARP requests, then sends that nothing answers.
+    for (uint32_t i = 0; i < 100; i++)
+        arp_from(A + 10 + i, 1 + i);
+    CHECK(knows(&a.stack, B));
+    for (uint32_t i = 0; i < 100; i++) {
+        CHECK(inet_send(&a.stack, INET_PROTO_UDP, A + 120 + i, &byte, 1, 200 + i) == INET_OK);
+        a.sent = 0;
+    }
+    CHECK(knows(&a.stack, B));
+    // A table full of lookups takes nothing heard, but what we send still goes.
+    for (uint32_t i = 0; i < 100; i++)
+        arp_from(A + 10 + i, 400 + i);
+    CHECK(knows(&a.stack, B) && knows(&a.stack, A + 219));
 }
 
 static void test_unreachable(void)
@@ -276,6 +326,7 @@ int main(void)
     test_stale();
     test_routes();
     test_table();
+    test_flood();
     test_unreachable();
     test_damage();
     return TEST_RESULT();

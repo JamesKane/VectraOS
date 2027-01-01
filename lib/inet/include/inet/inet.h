@@ -28,7 +28,6 @@ enum inet_error {
     INET_NO_ADDRESS,  // the interface has none, and this is not a broadcast
     INET_UNREACHABLE, // off the link with no gateway
     INET_TOO_BIG,     // nothing is fragmented
-    INET_BUSY,        // every neighbour entry is waiting for an answer
 };
 
 // Why a datagram we sent did not arrive.
@@ -63,6 +62,7 @@ struct inet_neighbour {
     enum inet_neighbour_state state;
     uint8_t mac[INET_MAC];
     uint8_t tries;
+    bool sent; // something of ours has gone to it, not only been heard from it
     uint32_t address;
     uint64_t deadline, used;
     size_t held; // the frame waiting for the answer, or 0

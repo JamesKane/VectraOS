@@ -218,8 +218,16 @@ struct tcp_conn *conv_accept(struct tcp_conn *listener)
     unsigned waiting = 0;
     for (unsigned i = 0; i < CONVS; i++)
         waiting += convs[i].kind == PENDING && convs[i].parent == l;
-    if (l->kind != LISTENING || waiting >= BACKLOG)
+    if (l->kind != LISTENING)
         return nullptr;
+    // A full backlog gives up the oldest handshake not yet finished: SYNs that
+    // are never answered cannot shut the listener.
+    if (waiting >= BACKLOG) {
+        struct tcp_conn *old = tcp_oldest_half_open(&net.tcp, listener);
+        if (!old)
+            return nullptr;
+        unused(old->owner);
+    }
     struct conv *c = take();
     if (!c || !buffers(c)) {
         if (c)

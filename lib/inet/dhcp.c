@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <inet/dhcp.h>
 #include <rt/string.h>
+#include <sha256/sha256.h>
 
 #include "bytes.h"
 
@@ -19,10 +20,14 @@
 
 static uint32_t draw(struct dhcp *d)
 {
-    d->seed ^= d->seed << 13;
-    d->seed ^= d->seed >> 17;
-    d->seed ^= d->seed << 5;
-    return d->seed;
+    uint8_t digest[32];
+    struct sha256 hash;
+    sha256_init(&hash);
+    sha256_update(&hash, d->secret, sizeof d->secret);
+    sha256_update(&hash, (const uint8_t *)&d->drawn, sizeof d->drawn);
+    sha256_final(&hash, digest);
+    d->drawn++;
+    return be32(digest);
 }
 
 // 4, 8, 16, 32 then 64 seconds, each within a second either way.
@@ -98,10 +103,11 @@ static void restart(struct dhcp *d, uint64_t now)
     ask(d, DHCP_SELECTING, now);
 }
 
-void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops, uint32_t seed,
-                uint64_t now)
+void dhcp_start(struct dhcp *d, struct inet *inet, const struct dhcp_ops *ops,
+                const uint8_t secret[32], uint64_t now)
 {
-    *d = (struct dhcp){.inet = inet, .ops = *ops, .seed = seed ? seed : 1};
+    *d = (struct dhcp){.inet = inet, .ops = *ops};
+    memcpy(d->secret, secret, sizeof d->secret);
     inet_configure(inet, 0, 0, 0);
     ask(d, DHCP_SELECTING, now);
 }
@@ -216,6 +222,10 @@ void dhcp_input(struct dhcp *d, const struct inet_udp *udp, uint64_t now)
         d->state != DHCP_REBOOTING)
         return;
     if (type == NAK) {
+        // Only the server asked, or the one that gave the lease, may say no.
+        uint32_t asked = d->state == DHCP_REQUESTING ? d->offer.server : d->lease.server;
+        if (got.server != asked)
+            return;
         restart(d, now);
         return;
     }

@@ -369,6 +369,16 @@ void tcp_release(struct tcp *t, struct tcp_conn *c, uint64_t now)
     c->retransmit_at = c->ack_at = INET_NEVER;
 }
 
+struct tcp_conn *tcp_oldest_half_open(const struct tcp *t, const struct tcp_conn *listener)
+{
+    struct tcp_conn *oldest = nullptr;
+    for (struct tcp_conn *c = t->conns; c; c = c->next) { // the newest first
+        if (c->listener == listener && c->state == TCP_SYN_RECEIVED)
+            oldest = c;
+    }
+    return oldest;
+}
+
 static void wait_out(struct tcp *t, struct tcp_conn *c, uint64_t now)
 {
     struct tcp_time_wait *slot = &t->wait[0];
@@ -402,14 +412,15 @@ static void refuse(struct tcp *t, uint32_t source, const uint8_t *s, size_t data
 }
 
 // An acknowledgement asked for by a segment that is not believed (RFC 5961),
-// no more than a few a second.
+// no more than a few a second on each connection. A bound shared by all would
+// tell one who can see their own challenges what others were sent (CVE-2016-5696).
 static void challenge(struct tcp *t, struct tcp_conn *c, uint64_t now)
 {
-    if (now - t->challenge_window >= 1000000000u) {
-        t->challenge_window = now;
-        t->challenges = 0;
+    if (now - c->challenge_window >= 1000000000u) {
+        c->challenge_window = now;
+        c->challenges = 0;
     }
-    if (t->challenges++ < CHALLENGES_A_SECOND)
+    if (c->challenges++ < CHALLENGES_A_SECOND)
         segment(t, c, c->snd_max, ACK, 0, 0, now);
 }
 
@@ -819,7 +830,8 @@ static void expire(struct tcp *t, struct tcp_conn *c, uint64_t now)
 {
     bool probing = !c->snd_wnd && c->state != TCP_SYN_SENT && c->state != TCP_SYN_RECEIVED;
     // A shut window is probed for as long as the peer answers.
-    if (++c->retries > TCP_RETRIES && !probing) {
+    unsigned most = c->state == TCP_SYN_RECEIVED ? TCP_SYN_RETRIES : TCP_RETRIES;
+    if (++c->retries > most && !probing) {
         finish(t, c, TCP_TIMED_OUT);
         return;
     }

@@ -101,19 +101,28 @@ static struct inet_neighbour *find(struct inet *s, uint32_t address)
     return nullptr;
 }
 
-// A free entry, else the one longest unused among those that hold nothing.
-// Nothing is dropped for its age alone.
-static struct inet_neighbour *room(struct inet *s)
+// A free entry, else one to give up: first one we never sent to, then one still
+// being asked about (which may have no one to answer), then a stale one, then
+// any; the longest unused of its kind. One only heard from takes none that we
+// send to, so that what arrives unasked cannot put those out.
+static struct inet_neighbour *room(struct inet *s, bool heard)
 {
-    struct inet_neighbour *oldest = nullptr;
+    struct inet_neighbour *best = nullptr;
+    unsigned best_kind = 0;
     for (unsigned i = 0; i < INET_NEIGHBOURS; i++) {
         struct inet_neighbour *n = &s->neighbour[i];
         if (n->state == INET_FREE)
             return n;
-        if (n->state != INET_INCOMPLETE && (!oldest || n->used < oldest->used))
-            oldest = n;
+        unsigned kind = !n->sent                      ? 0
+                        : n->state == INET_INCOMPLETE ? 1
+                        : n->state == INET_STALE      ? 2
+                                                      : 3;
+        if (heard && kind)
+            continue;
+        if (!best || kind < best_kind || (kind == best_kind && n->used < best->used))
+            best = n, best_kind = kind;
     }
-    return oldest;
+    return best;
 }
 
 // The neighbour said what its address is: send what waited.
@@ -156,7 +165,7 @@ static void arp_input(struct inet *s, const uint8_t *a, size_t length, uint64_t 
     bool ours = s->address && target == s->address;
     struct inet_neighbour *n = sender ? find(s, sender) : nullptr;
     if (!n && ours && sender) { // only one who speaks to us takes an entry
-        n = room(s);
+        n = room(s, true);
         if (n) {
             *n = (struct inet_neighbour){.state = INET_STALE, .address = sender, .used = now};
             memcpy(n->mac, mac, INET_MAC);
@@ -232,10 +241,9 @@ enum inet_error inet_send(struct inet *s, uint8_t protocol, uint32_t destination
     }
     struct inet_neighbour *n = find(s, next);
     if (!n) {
-        n = room(s);
-        if (!n)
-            return INET_BUSY;
+        n = room(s, false);
         *n = (struct inet_neighbour){.state = INET_INCOMPLETE,
+                                     .sent = true,
                                      .address = next,
                                      .used = now,
                                      .tries = 1,
@@ -245,6 +253,7 @@ enum inet_error inet_send(struct inet *s, uint8_t protocol, uint32_t destination
         return INET_OK;
     }
     n->used = now;
+    n->sent = true;
     if (n->state == INET_INCOMPLETE) { // the latest takes the one place
         n->held = datagram(s, n->frame, protocol, destination, payload, length);
         return INET_OK;
