@@ -166,7 +166,7 @@ void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up)
     struct iface *f = net.iface[index];
     f->link = up;
     if (f->started && !memcmp(mac, f->inet.mac, INET_MAC)) {
-        f->inet.down = !up;
+        f->inet.down = false;
         if (up) {
             dhcp_link_up(&f->dhcp, net_now());
             inet6_up(&f->inet, net_now());
@@ -186,7 +186,6 @@ void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up)
     apply_v4(f);
     inet6_up(&f->inet, net_now());
     apply_v6(f);
-    f->inet.down = !up;
 }
 
 void net_unlink(unsigned index)

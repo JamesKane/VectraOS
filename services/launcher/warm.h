@@ -15,6 +15,8 @@ enum node_error warm_command(const char *text, size_t n);
 enum node_error launcher_warm_boot(void);
 // This system is good: no deadline any more. For the commit of M05-3 too.
 void launcher_boot_confirmed(void);
+// Confirmed, and esp has recorded the commit: the kernel is told.
+void launcher_boot_committed(void);
 // Nothing is left to prove, or it has been confirmed.
 bool launcher_confirmed(void);
 // Seconds until the reset; 0 for no deadline.

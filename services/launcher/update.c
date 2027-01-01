@@ -255,7 +255,7 @@ static void recorded(const struct call *c)
     vx_print("launcher: esp: %s: %s", u.command, n ? said : "no answer");
     u.want_status = true;
     if (ok && (op == OP_COMMIT || op == OP_AUTO))
-        launcher_boot_confirmed();
+        launcher_boot_committed();
     if (ok && (op == OP_ROLLBACK || op == OP_REBOOT))
         reboot_soon();
     char line[96];

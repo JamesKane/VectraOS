@@ -250,6 +250,12 @@ bool tcp_listen(struct tcp *t, struct tcp_conn *c, const struct inet_addr *local
 }
 
 // Sends what the windows allow, and an acknowledgement if one is owed.
+// Closed with nothing left to send but the FIN, which is not yet acknowledged.
+static bool fin_alone(const struct tcp_conn *c)
+{
+    return !c->tx_len && (c->state == TCP_FIN_WAIT_1 || c->state == TCP_LAST_ACK);
+}
+
 static void output(struct tcp *t, struct tcp_conn *c, uint64_t now)
 {
     if (c->state == TCP_CLOSED || c->state == TCP_LISTEN || c->state == TCP_SYN_SENT ||
@@ -295,8 +301,8 @@ static void output(struct tcp *t, struct tcp_conn *c, uint64_t now)
         if (c->retransmit_at == INET_NEVER)
             c->retransmit_at = now + c->rto;
     }
-    // A shut window with data waiting: the timer probes it.
-    if (c->retransmit_at == INET_NEVER && c->tx_len && !c->snd_wnd)
+    // A shut window with data or a FIN waiting: the timer probes it.
+    if (c->retransmit_at == INET_NEVER && (c->tx_len || fin_alone(c)) && !c->snd_wnd)
         c->retransmit_at = now + c->rto;
     // The highest sent, not snd_nxt: see above.
     if (!sent && c->ack_now)
@@ -895,6 +901,9 @@ static void expire(struct tcp *t, struct tcp_conn *c, uint64_t now)
             segment(t, c, c->snd_una, ACK, 0, 1, now);
             if (after(c->snd_una + 1, c->snd_max))
                 c->snd_max = c->snd_nxt = c->snd_una + 1;
+        } else if (fin_alone(c)) {
+            segment(t, c, c->snd_una, ACK | FIN, 0, 0, now);
+            c->snd_max = c->snd_nxt = c->snd_una + 1;
         }
     } else {
         uint32_t flight = c->snd_max - c->snd_una;
