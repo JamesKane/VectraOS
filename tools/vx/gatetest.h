@@ -11,3 +11,7 @@
 void gate_files(struct config *c, const char *arch, struct image_file *files, size_t count);
 // The host's side, against the port forwarded to gate. Null: all was well.
 const char *gate_peer(struct config *c, const char *arch, uint16_t port);
+// An update pushed from `dir`, whose build is `stamp`, to the node on the same
+// port: committed when the host reconnects, or left to fall back.
+const char *update_peer(struct config *c, const char *arch, uint16_t port, bool falls_back,
+                        const char *dir, const char *stamp);

@@ -1,0 +1,2 @@
+# The update scenarios (M05-3) add nothing: the system is that of services/, and
+# the host ends the run (tools/vx/gatetest.c).

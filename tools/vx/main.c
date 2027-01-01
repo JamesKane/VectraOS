@@ -136,6 +136,51 @@ static int repro(struct config *c)
     return differ || first.n != second.n;
 }
 
+// `update NODE [tries=N] [mode=M]` and `update-loader NODE`: this tree built for
+// the node, then pushed (remote.c takes what is built already, with from=).
+static int update(struct config *c, int argc, char **argv)
+{
+    bool loader = !strcmp(argv[0], "update-loader");
+    const char *node = nullptr, *arch = nullptr, *settings[4];
+    unsigned count = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--release"))
+            c->variant = "release";
+        else if (!strcmp(argv[i], "--arch") && i + 1 < argc &&
+                 (!strcmp(argv[i + 1], "arm64") || !strcmp(argv[i + 1], "amd64")))
+            arch = argv[++i];
+        else if (!node)
+            node = argv[i];
+        else if (!loader && count < 4)
+            settings[count++] = argv[i];
+        else
+            die("%s", usage);
+    }
+    if (!node)
+        die("%s", usage);
+    if (!arch) {
+        const char *status = remote_status(node);
+        if (!status)
+            die("the node did not say its architecture; give --arch");
+        arch = strstr(status, "arch=amd64") ? "amd64" : "arm64";
+    }
+    c->arches = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
+    find_tools(&c->tools);
+    c->build_dir = fmt("%s/build", c->tools.root);
+    lock(c->build_dir);
+    load_graph(&c->graph);
+    build_all(c);
+    struct remote_file file[REMOTE_SLOT_FILES];
+    if (loader) {
+        update_loader_file(c, arch, &file[0]);
+        return remote_update_loader(node, &file[0]);
+    }
+    char *stamp = update_files(c, arch, nullptr, file);
+    printf("build %s\n", stamp);
+    fflush(stdout);
+    return remote_update(node, settings, count, file, REMOTE_SLOT_FILES);
+}
+
 int main(int argc, char **argv)
 {
     static struct config c = {.variant = "debug", .arches = ARCH_ARM64 | ARCH_AMD64};
@@ -147,6 +192,8 @@ int main(int argc, char **argv)
     int remote = remote_command(argc - 1, argv + 1); // nor does talking to a node
     if (remote >= 0)
         return remote;
+    if (!strcmp(command, "update") || !strcmp(command, "update-loader"))
+        return update(&c, argc - 1, argv + 1);
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             c.variant = "release";

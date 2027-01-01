@@ -7,13 +7,16 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <bootimg/bootimg.h>
+#include <fat32/fat32.h>
 #include <image/image.h>
 #include <sha256/sha256.h>
 #include <slot/slot.h>
 #include "gatetest.h"
+#include "remote.h"
 #include "vx.h"
 
 static const char *find_first(const char *variable, const char *const *paths)
@@ -150,6 +153,11 @@ struct scenario {
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
     bool gate;
+    const char *mark; // an extra file of the image, so that an update differs
+    // The node is updated over the wire and reboots (M05-3): 1 the host
+    // commits, 2 it does not and the node falls back. The run ends with the
+    // host.
+    int update;
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -365,6 +373,26 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vectra: warm boot 1", "panic: test.panic: provoked"}},
     // The remote loop's front door (M05-1): vx on the host, through hostfwd,
     // against gate and factotum (tools/vx/gatetest.c).
+    // Update, trial, commit and fallback (M05-3), over gate, esp and the real
+    // path: firmware, loader and the slot record.
+    {.name = "launcher: update, committed",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'b',
+     .system = "update",
+     .gate = true,
+     .mark = "first\n",
+     .update = 1,
+     .expect = {"esp: update stage: ok", "launcher: this boot is confirmed"}},
+    {.name = "launcher: update, falls back",
+     .record = {ON_A},
+     .cmdline = {"\n", "\n"},
+     .slot = 'a',
+     .system = "update",
+     .gate = true,
+     .mark = "first\n",
+     .update = 2,
+     .expect = {"esp: update stage: ok"}},
     {.name = "launcher: gate",
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -444,7 +472,8 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
         files[*count].data = load(path, &files[*count].size);
         ++*count;
     }
-    add_manifests(c, files, count, scenario_dir(c, scenario));
+    if (exists(fmt("%s/%s", c->tools.root, scenario_dir(c, scenario))))
+        add_manifests(c, files, count, scenario_dir(c, scenario));
 }
 
 // The drivers' records, which devmgr matches devices against.
@@ -480,6 +509,34 @@ static size_t add_warm(struct bootimg_file *files, size_t count, const uint8_t *
     files[count] = (struct bootimg_file){"warm/kernel", kernel, kernel_size};
     files[count + 1] = (struct bootimg_file){"warm/bootfs", image, size};
     return count + 2;
+}
+
+#define STAMP_FILE "etc/stamp"
+
+static void add_stamp(struct bootimg_file *files, size_t *count, const struct slot_data *slot,
+                      const char *line)
+{
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, slot->data[0], slot->size[0]);
+    sha256_update(&h, slot->data[1], slot->size[1]);
+    sha256_update(&h, line, strlen(line) + 1);
+    for (size_t i = 0; i < *count; i++) {
+        uint64_t size = files[i].size;
+        sha256_update(&h, files[i].name, strlen(files[i].name) + 1);
+        sha256_update(&h, &size, sizeof size);
+        sha256_update(&h, files[i].data, files[i].size);
+    }
+    uint8_t hash[32];
+    sha256_final(&h, hash);
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++)
+        v = v << 8 | hash[i];
+    if (*count > TESTS_MAX)
+        die("too many files for the boot image");
+    char *text = fmt("%016llx", (unsigned long long)v);
+    files[(*count)++] =
+        (struct bootimg_file){STAMP_FILE, (const uint8_t *)text, strlen(text)};
 }
 
 static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
@@ -541,6 +598,17 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         add_system_manifests(c, programs, &count, system ? sc->system : "boot");
         add_driver_records(c, programs, &count);
     }
+    const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
+                       : c->control         ? "test.control=panic\n"
+                                            : "trace=1\n";
+    // Tells one system from another for `status` and `commit` (M05-1 §3): over
+    // all that boots. A file of the image, so a warm boot carries its own.
+    if (sc && sc->mark) {
+        programs[count] = (struct bootimg_file){"etc/mark", (const uint8_t *)sc->mark,
+                                                strlen(sc->mark)};
+        count++;
+    }
+    add_stamp(programs, &count, out, line);
     if (system && !strncmp(sc->system, "warm", 4))
         count = add_warm(programs, count, out->data[1], out->size[1]);
     out->size[2] = bootimg_write(nullptr, 0, programs, count);
@@ -549,9 +617,6 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
     uint8_t *bootfs = xalloc(out->size[2]);
     bootimg_write(bootfs, out->size[2], programs, count);
     out->data[2] = bootfs;
-    const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
-                       : c->control         ? "test.control=panic\n"
-                                            : "trace=1\n";
     out->data[3] = (const uint8_t *)line;
     out->size[3] = strlen(line);
 
@@ -572,6 +637,26 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         die("the manifest cannot be written");
     if (damage == BAD_MANIFEST)
         out->manifest[out->manifest_size / 2] ^= 1;
+}
+
+char *update_files(struct config *c, const char *arch, const char *scenario,
+                   struct remote_file *out)
+{
+    const struct scenario sc = {.system = scenario ? scenario : "none", .cmdline = {"trace=1\n"}};
+    static struct slot_data slot;
+    fill_slot(c, arch, &sc, 0, &slot);
+    for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++)
+        out[i] = (struct remote_file){remote_slot_files[i], slot.data[i], slot.size[i]};
+    struct bootimg_entry e;
+    if (!bootimg_find(slot.data[2], slot.size[2], STAMP_FILE, &e))
+        die("the boot image has no stamp");
+    return fmt("%.*s", (int)e.size, (const char *)e.data);
+}
+
+void update_loader_file(struct config *c, const char *arch, struct remote_file *out)
+{
+    out->name = "loader";
+    out->data = load(image_path(c, arch, "efi", module_named(c, "loader")), &out->size);
 }
 
 // The node files of tests/m5/scenarios/node, which its services know: the
@@ -804,12 +889,26 @@ static const char *run(struct config *c, const char *arch, const struct scenario
 
     const char *image = make_image(c, arch, sc);
 
+    // What an update scenario pushes: this system without the first one's mark.
+    const char *update_dir = fmt("%s/%s/update-%s", c->build_dir, c->variant, arch);
+    char *update_stamp = nullptr;
+    if (sc && sc->update) {
+        struct remote_file file[REMOTE_SLOT_FILES];
+        update_stamp = update_files(c, arch, sc->system, file);
+        for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
+            const char *path = fmt("%s/%s", update_dir, file[i].name);
+            make_dirs(path);
+            write_file(path, file[i].data, file[i].size);
+        }
+    }
+
     struct list a = {};
     const char *const common[] = {"-display", "none", "-serial", "stdio", "-monitor", "none",
                                   "-net",     "none", "-m",      "512",   "-drive"};
     push(&a, qemu);
     // A reset ends the run, except where the next boot is what is looked at.
-    if (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS))
+    if (!(sc && sc->update) &&
+        (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
         push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
@@ -880,14 +979,27 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     const char *why = "QEMU exited";
     peer_failure = forwarded || gated ? "the guest never listened" : nullptr;
     bool exchanged = false;
+    int host = 0; // the process that updates the node
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= 180) {
-            why = "timeout after 180 s";
+        if (now.tv_sec - start.tv_sec >= (sc && sc->update ? 600 : 180)) {
+            why = "timeout";
             break;
         }
+        // An update takes the host across reboots, while the serial line is
+        // read on: a process of its own.
+        if (host) {
+            int status;
+            if (waitpid(host, &status, WNOHANG) == host) {
+                peer_failure = WIFEXITED(status) && !WEXITSTATUS(status)
+                                   ? nullptr
+                                   : "the host's side failed";
+                host = 0;
+                break;
+            }
+        }
         struct pollfd p = {.fd = fd[0], .events = POLLIN};
-        if (poll(&p, 1, 1000) <= 0)
+        if (poll(&p, 1, host ? 100 : 1000) <= 0)
             continue;
         ssize_t got = read(fd[0], log + n, sizeof log - n - 1);
         if (got <= 0)
@@ -903,7 +1015,23 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             exchanged = true;
             peer_failure = exchange(forwarded);
         }
-        if (gated && !exchanged && strstr(log, "net: address ") &&
+        if (sc && sc->update && !exchanged && strstr(log, "net: address ") &&
+            strstr(log, "gate: listening")) {
+            exchanged = true;
+            fflush(stdout);
+            host = fork();
+            if (host < 0)
+                die("cannot fork");
+            if (!host) {
+                const char *failure = update_peer(c, arch, gated, sc->update == 2, update_dir,
+                                                  update_stamp);
+                if (failure)
+                    fprintf(stderr, "vx: update: %s\n", failure);
+                fflush(stderr);
+                _exit(failure ? 1 : 0);
+            }
+        }
+        if (gated && !(sc && sc->update) && !exchanged && strstr(log, "net: address ") &&
             strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
             peer_failure = gate_peer(c, arch, gated);
@@ -921,6 +1049,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             why = "too much output";
             break;
         }
+    }
+    if (host) { // QEMU ended first
+        kill(host, SIGKILL);
+        waitpid(host, nullptr, 0);
     }
     kill_child(pid);
     close(fd[0]);
@@ -1020,6 +1152,62 @@ static const char *wrote_one_sector(struct config *c, const char *arch)
     return nullptr;
 }
 
+static bool image_blocks(void *ctx, uint64_t block, uint32_t count, void *out)
+{
+    if (block >= IMAGE_SIZE / SLOT_SECTOR || count > IMAGE_SIZE / SLOT_SECTOR - block)
+        return false;
+    memcpy(out, (const uint8_t *)ctx + block * SLOT_SECTOR, (size_t)count * SLOT_SECTOR);
+    return true;
+}
+
+// After an update only the slot written, the record and the node files differ
+// from the image as made (M05-3 §7). On amd64 the firmware writes there too.
+static const char *wrote_within(struct config *c, const char *arch)
+{
+    size_t size;
+    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    struct slot_gpt gpt;
+    uint64_t copy[2];
+    if (size != IMAGE_SIZE ||
+        !slot_gpt_header(now + SLOT_SECTOR, SLOT_SECTOR, 1, IMAGE_SIZE / SLOT_SECTOR - 1, &gpt) ||
+        slot_gpt_find(&gpt, now + gpt.table * SLOT_SECTOR, SLOT_SECTOR, 2048, copy) !=
+            SLOT_GPT_FOUND)
+        return "no record partition in the image";
+    static const char *const paths[] = {
+        "vectra/b/boot.efi",     "vectra/b/kernel.elf",  "vectra/b/bootfs.img",
+        "vectra/b/cmdline",      "vectra/b/manifest",    "vectra/node/trust.0",
+        "vectra/node/trust.1",
+    };
+    enum { PATHS = sizeof paths / sizeof *paths };
+    static struct fat32_want want[PATHS];
+    for (unsigned i = 0; i < PATHS; i++)
+        want[i].path = paths[i];
+    static struct fat32_scratch scratch;
+    static struct fat32_map map;
+    const uint8_t *entry = now + 2 * (size_t)SLOT_SECTOR;
+    uint64_t first = 0, last = 0;
+    memcpy(&first, entry + 32, 8);
+    memcpy(&last, entry + 40, 8);
+    const struct fat32_disk disk = {image_blocks, (void *)image_made, SLOT_SECTOR, first,
+                                    last - first + 1};
+    if (fat32_map_build(&disk, want, PATHS, &scratch, &map) != FAT32_OK)
+        return "the image's files cannot be mapped";
+    for (size_t at = 0; !strcmp(arch, "arm64") && at < IMAGE_SIZE; at += SLOT_SECTOR) {
+        if (!memcmp(now + at, image_made + at, SLOT_SECTOR))
+            continue;
+        uint64_t block = at / SLOT_SECTOR;
+        bool allowed = block == copy[0] || block == copy[1];
+        for (unsigned f = 0; f < PATHS && !allowed; f++) {
+            for (uint32_t x = 0; x < map.file[f].extents; x++)
+                allowed |= block >= map.file[f].extent[x].block &&
+                           block - map.file[f].extent[x].block < map.file[f].extent[x].count;
+        }
+        if (!allowed)
+            return fmt("sector %llu was written", (unsigned long long)block);
+    }
+    return nullptr;
+}
+
 static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
 {
     const char *why;
@@ -1030,6 +1218,9 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     for (const char *at = strstr(log, "vectra: slot "); at; at = strstr(at + 1, "vectra: slot "))
         last = at;
     const char *failure = last ? judge(last) : "no kernel came up";
+    // An update ends with the host, not with the system.
+    if (sc->update && last)
+        failure = strstr(log, "panic:") ? "it panicked" : peer_failure;
     // One that is to stop with an error fails its userboot.exit check.
     if (sc->fails && last && !strstr(log, "panic:") && strstr(last, "vx-check: end"))
         failure = nullptr;
@@ -1047,6 +1238,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     // What the host saw goes before what the cut run then lacks.
     if (sc->gate && peer_failure)
         failure = peer_failure;
+    if (!failure && sc->update)
+        failure = wrote_within(c, arch);
     if (!failure && sc->one_sector)
         failure = wrote_one_sector(c, arch);
     if (!failure && sc->masked_limit_ns) {

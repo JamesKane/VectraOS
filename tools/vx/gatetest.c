@@ -149,7 +149,7 @@ static const char *expect(struct config *c, const char *home, const char *const 
 {
     static struct command k;
     start(c, &k, home, words);
-    int got = finish(&k, 30);
+    int got = finish(&k, 60);
     if (got == status && strstr(k.out, want))
         return nullptr;
     fprintf(stderr, "vx: gate: `vx %s %s` exited %d, expected %d and \"%s\":\n%s\n", words[0],
@@ -362,9 +362,9 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
         return failure;
 
     // Roles and the list.
-    RUN(host, 1, "reboot is not built yet", "reboot", "test");
+    RUN(host, 1, "stamp: the running build is", "commit", "test", "stamp=0000000000000000");
     RUN(host, 1, "that would leave no admin", "untrust", "test", own);
-    RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "second");
+    RUN(host, 0, "done", "trust", "test", hex, "terminal", "second");
     RUN(other, 0, "trust=2", "status", "test");
     RUN(other, 1, "role does not allow", "reboot", "test");
     RUN(other, 1, "role does not allow", "trust", "test", own, "terminal", "x");
@@ -374,12 +374,104 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
     start(c, &watching, other, (const char *const[]){"log", "test", nullptr});
     if (!follow(&watching, "seq=", 30))
         return "the second key's log did not start";
-    RUN(host, 0, "in memory only", "untrust", "test", hex);
+    RUN(host, 0, "done", "untrust", "test", hex);
     if (finish(&watching, 30) != 1)
         return "an untrusted key's connection was not closed";
     RUN(other, 1, "closed with no reply", "status", "test");
 
     // The guest's sign that the host is done.
-    RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "done");
+    RUN(host, 0, "done", "trust", "test", hex, "terminal", "done");
+    return nullptr;
+}
+
+// ---- updates (M05-3) ----
+
+// What `vx status` says once the node, which may be on its way down or up, says
+// `want`; null if it never does.
+static const char *status_until(struct config *c, const char *home, const char *want,
+                                unsigned seconds)
+{
+    static struct command k;
+    uint64_t until = now_ns() + seconds * GC_SECOND;
+    do {
+        start(c, &k, home, (const char *const[]){"status", "test", nullptr});
+        if (!finish(&k, 20) && strstr(k.out, want))
+            return k.out;
+        usleep(500000);
+    } while (now_ns() < until);
+    fprintf(stderr, "vx: update: status never said \"%s\"; last:\n%s\n", want, k.out);
+    return nullptr;
+}
+
+#define STATUS(want, seconds)                                                                      \
+    do {                                                                                           \
+        if (!(status = status_until(c, host, want, seconds)))                                      \
+            return "the node did not come to what was expected";                                   \
+    } while (0)
+
+#define HAS(want)                                                                                  \
+    do {                                                                                           \
+        if (!strstr(status, want)) {                                                               \
+            fprintf(stderr, "vx: update: status lacks \"%s\":\n%s\n", want, status);               \
+            return "status did not say what was expected";                                         \
+        }                                                                                          \
+    } while (0)
+
+const char *update_peer(struct config *c, const char *arch, uint16_t port, bool falls_back,
+                        const char *dir, const char *stamp)
+{
+    signal(SIGPIPE, SIG_IGN);
+    const char *host = home_of(c, arch, "host");
+    uint8_t node[NOISE_KEY], other[NOISE_KEY];
+    crypto_x25519_public(node, node_private);
+    setenv("VX_HOME", host, 1);
+    remote_node_set("test", fmt("127.0.0.1:%u", port), node);
+    fresh(other, sizeof other);
+    char hex[2 * NOISE_KEY + 1] = {};
+    gw_key_format(other, hex);
+    const char *from = fmt("from=%s", dir), *build = fmt("build=%s", stamp),
+               *commit = fmt("stamp=%s", stamp), *status;
+
+    STATUS("slot=a", 60);
+    HAS("trial=0");
+    HAS("running=a");
+    if (strstr(status, build))
+        return "the update is the build that runs: nothing would be shown";
+
+    RUN(host, 0, "staged", "update", "test", falls_back ? "tries=1" : "tries=3", from);
+    STATUS("slot-b manifest=ok", 30);
+    HAS("state=trial");
+    HAS("slot=a");
+    // What is staged is not yet what runs.
+    RUN(host, 1, "stamp: the running build is", "commit", "test", commit);
+
+    RUN(host, 0, "ok", "reboot", "test");
+    STATUS("slot=b", 90);
+    HAS("trial=1");
+    HAS("confirmed=0");
+    HAS(build);
+
+    if (!falls_back) {
+        RUN(host, 0, "ok", "commit", "test", commit);
+        STATUS("state=committed", 30);
+        HAS("confirmed=1");
+        // A commit that holds: the next boot is it, and no trial. A trust list
+        // written now is on the disk.
+        RUN(host, 0, "done", "trust", "test", hex, "terminal", "kept");
+        RUN(host, 0, "ok", "reboot", "test");
+        STATUS("trial=0", 90);
+        HAS("slot=b");
+        HAS("trust=2");
+        HAS(build);
+    } else {
+        // On trial nothing that both slots read is written.
+        RUN(host, 0, "in memory only", "trust", "test", hex, "terminal", "lost");
+        RUN(host, 1, "trialRunning", "update", "test", from);
+        // Not committed, and one try: the next boot is the old one.
+        RUN(host, 0, "ok", "reboot", "test");
+        STATUS("slot=a", 90);
+        HAS("state=failed");
+        HAS("trust=1");
+    }
     return nullptr;
 }

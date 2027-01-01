@@ -88,5 +88,11 @@ const char *image_path(const struct config *c, const char *arch, const char *env
                        const struct module *m);
 
 int boot(struct config *c, const char *arch);
+// The files of a slot as built from this tree, with the manifests of the system,
+// or of a boot scenario of that name. Returns the build's stamp.
+struct remote_file;
+char *update_files(struct config *c, const char *arch, const char *scenario,
+                   struct remote_file *out);
+void update_loader_file(struct config *c, const char *arch, struct remote_file *out);
 int check(struct config *c);
 int telemetry(int argc, char **argv);

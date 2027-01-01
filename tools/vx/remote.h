@@ -3,11 +3,28 @@
 // ~/.config/vectra: `key`, 32 bytes, mode 0600, and `nodes`, one line a node,
 //     name=<name> addr=<host>[:<port>] key=<64 hex>
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 // `vx key` and the operations of §3.2 that carry no data from the host.
 // -1: argv[0] is not one of them.
 int remote_command(int argc, char **argv);
+
+// A file an update pushes.
+struct remote_file {
+    const char *name;
+    const uint8_t *data;
+    size_t size;
+};
+#define REMOTE_SLOT_FILES 4
+extern const char *const remote_slot_files[REMOTE_SLOT_FILES];
+
+// `settings` are "tries=N" and "mode=M", each at most once.
+int remote_update(const char *node, const char *const *settings, unsigned count,
+                  const struct remote_file *file, unsigned files);
+int remote_update_loader(const char *node, const struct remote_file *loader);
+// The node's `status`, or null. Good until the next call.
+char *remote_status(const char *node);
 
 // The host user's public key, making the key if there is none.
 void remote_host_public(uint8_t out[32]);

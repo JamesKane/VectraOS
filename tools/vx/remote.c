@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <gateconn/gateconn.h>
+#include <sha256/sha256.h>
 
 #include "remote.h"
 #include "vx.h"
@@ -19,6 +20,8 @@ static const char usage[] = "usage: vx key\n"
                             "       vx warmboot|rollback NODE\n"
                             "       vx reboot NODE [other N]\n"
                             "       vx commit NODE stamp=S\n"
+                            "       vx update NODE [tries=N] [mode=confirmed|auto|manual]\n"
+                            "       vx update-loader NODE\n"
                             "       vx trust NODE KEY ROLES NAME\n"
                             "       vx untrust NODE KEY";
 
@@ -170,10 +173,60 @@ static void send_all(int fd, const uint8_t *p, size_t n)
     }
 }
 
+// What an update sends after its request, and where data that comes back goes.
+struct io {
+    const struct remote_file *file;
+    unsigned files;
+    char *capture; // null: stdout
+    size_t captured, capture_cap;
+};
+
+#define PIECE 16384u // of one data record sent
+
+// The records of the files, one after another, then the end.
+struct sender {
+    unsigned at;
+    size_t offset;
+    bool ended, broken;
+    uint8_t record[GW_PREFIX + 1 + PIECE + CRYPTO_TAG];
+    size_t length, sent;
+};
+
+static bool sending(const struct sender *s, const struct io *io)
+{
+    return io->files && !s->broken && (s->sent < s->length || !s->ended);
+}
+
+// As much as the socket takes now.
+static void send_some(int fd, struct gc *c, struct sender *s, const struct io *io)
+{
+    if (s->sent == s->length) {
+        while (s->at < io->files && s->offset == io->file[s->at].size)
+            s->at++, s->offset = 0;
+        if (s->at == io->files) {
+            s->length = gc_send(c, GW_END, nullptr, 0, s->record, sizeof s->record, now());
+            s->ended = true;
+        } else {
+            size_t left = io->file[s->at].size - s->offset, n = left < PIECE ? left : PIECE;
+            s->length = gc_send(c, GW_DATA, io->file[s->at].data + s->offset, n, s->record,
+                                sizeof s->record, now());
+            s->offset += n;
+        }
+        s->sent = 0;
+        if (!s->length)
+            die("a record could not be sealed");
+    }
+    ssize_t k = send(fd, s->record + s->sent, s->length - s->sent, MSG_DONTWAIT);
+    if (k > 0)
+        s->sent += (size_t)k;
+    else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        s->broken = true; // it has said why, or will not
+}
+
 // One request and what comes back, to stdout. 0 when the node said yes and the
 // data, if any, was whole.
 static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const char *const *words,
-                   unsigned count)
+                   unsigned count, struct io *io)
 {
     static struct gc c;
     static uint8_t in[GW_FRAME_MAX], got[65536];
@@ -192,20 +245,27 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
     send_all(fd, out, GW_PREFIX + NOISE_MESSAGE1);
 
     int status = -1; // no reply yet
+    static struct sender s;
+    s = (struct sender){};
+    bool requested = false;
     for (;;) {
         uint64_t t = now(), at = gc_deadline(&c);
         int wait = at == GC_NEVER ? -1 : at <= t ? 0 : (int)((at - t) / 1000000 + 1);
-        struct pollfd p = {.fd = fd, .events = POLLIN};
+        bool writing = requested && sending(&s, io);
+        struct pollfd p = {.fd = fd, .events = (short)(POLLIN | (writing ? POLLOUT : 0))};
         int ready = poll(&p, 1, wait);
         if (ready < 0 && errno != EINTR)
             die("poll: %s", strerror(errno));
         const char *why = gc_expired(&c, now());
         if (why)
             die("%s", why);
-        size_t n = gc_control(&c, out, sizeof out, now());
+        // A ping or pong goes between records, never inside one.
+        size_t n = s.sent == s.length && !s.broken ? gc_control(&c, out, sizeof out, now()) : 0;
         if (n)
             send_all(fd, out, n);
-        if (ready <= 0)
+        if (ready > 0 && writing && (p.revents & POLLOUT))
+            send_some(fd, &c, &s, io);
+        if (ready <= 0 || !(p.revents & (POLLIN | POLLHUP | POLLERR)))
             continue;
         ssize_t r = read(fd, got, sizeof got);
         if (r < 0 && errno == EINTR)
@@ -227,6 +287,7 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
             case GC_OPEN:
                 n = gc_send(&c, GW_REQUEST, body, body_length, out, sizeof out, now());
                 send_all(fd, out, n);
+                requested = true;
                 break;
             case GC_REPLY:
                 status = (int)item.status;
@@ -237,8 +298,13 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
                     return status ? 1 : 0;
                 break;
             case GC_DATA:
-                fwrite(item.data, 1, item.length, stdout);
-                fflush(stdout); // a log follows
+                if (!io->capture) {
+                    fwrite(item.data, 1, item.length, stdout);
+                    fflush(stdout); // a log follows
+                } else if (item.length < io->capture_cap - io->captured) {
+                    memcpy(io->capture + io->captured, item.data, item.length);
+                    io->captured += item.length;
+                }
                 break;
             case GC_END:
                 return status ? 1 : 0;
@@ -249,8 +315,110 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
     }
 }
 
+static int converse(const char *name, enum gc_op op, const char *const *words, unsigned count,
+                    struct io *io)
+{
+    char *address;
+    uint8_t node[NOISE_KEY];
+    find_node(name, &address, node);
+    signal(SIGPIPE, SIG_IGN);
+    int fd = dial(address);
+    int status = session(fd, node, op, words, count, io);
+    close(fd);
+    return status;
+}
+
+char *remote_status(const char *node)
+{
+    static char text[16384];
+    struct io io = {.capture = text, .capture_cap = sizeof text};
+    static const char *const words[] = {"status"};
+    memset(text, 0, sizeof text);
+    return converse(node, GC_OP_STATUS, words, 1, &io) ? nullptr : text;
+}
+
+static const char *digest(const struct remote_file *f)
+{
+    uint8_t hash[32];
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, f->data, f->size);
+    sha256_final(&h, hash);
+    char hex[65];
+    for (int i = 0; i < 32; i++)
+        snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+    return fmt("%zu:%s", f->size, hex);
+}
+
+int remote_update(const char *node, const char *const *settings, unsigned count,
+                  const struct remote_file *file, unsigned files)
+{
+    const char *word[GW_WORDS_MAX] = {"update"};
+    unsigned n = 1;
+    bool tries = false, mode = false;
+    for (unsigned i = 0; i < count; i++) {
+        tries |= !strncmp(settings[i], "tries=", 6);
+        mode |= !strncmp(settings[i], "mode=", 5);
+        if ((strncmp(settings[i], "tries=", 6) && strncmp(settings[i], "mode=", 5)) || n > 2)
+            die("%s", usage);
+        word[n++] = settings[i];
+    }
+    if (!tries)
+        word[n++] = "tries=3";
+    if (!mode)
+        word[n++] = "mode=confirmed";
+    word[n++] = fmt("build=%llu", (unsigned long long)time(nullptr));
+    for (unsigned i = 0; i < files; i++)
+        word[n++] = fmt("%s=%s", file[i].name, digest(&file[i]));
+    struct io io = {.file = file, .files = files};
+    return converse(node, GC_OP_UPDATE, word, n, &io);
+}
+
+int remote_update_loader(const char *node, const struct remote_file *loader)
+{
+    const char *word[] = {"update-loader", digest(loader)};
+    struct io io = {.file = loader, .files = 1};
+    return converse(node, GC_OP_UPDATE_LOADER, word, 2, &io);
+}
+
+const char *const remote_slot_files[REMOTE_SLOT_FILES] = {"boot.efi", "kernel.elf", "bootfs.img",
+                                                          "cmdline"};
+
+// `update NODE from=DIR ...` and `update-loader NODE from=FILE`: what is
+// already built is pushed. -1: to be built first.
+static int from_disk(int argc, char **argv)
+{
+    bool loader = !strcmp(argv[0], "update-loader");
+    const char *from = nullptr;
+    const char *settings[4];
+    unsigned count = 0;
+    for (int i = 2; i < argc; i++) {
+        if (!strncmp(argv[i], "from=", 5))
+            from = argv[i] + 5;
+        else if (count < 4)
+            settings[count++] = argv[i];
+    }
+    if (!from || argc < 2)
+        return -1;
+    struct remote_file file[REMOTE_SLOT_FILES];
+    unsigned files = loader ? 1 : REMOTE_SLOT_FILES;
+    for (unsigned i = 0; i < files; i++) {
+        const char *path = loader ? from : fmt("%s/%s", from, remote_slot_files[i]);
+        size_t size = 0;
+        const char *data = read_file(path, &size);
+        if (!data)
+            die("cannot read %s", path);
+        file[i] = (struct remote_file){remote_slot_files[i], (const uint8_t *)data, size};
+    }
+    if (loader)
+        return count ? (die("%s", usage), 2) : remote_update_loader(argv[1], &file[0]);
+    return remote_update(argv[1], settings, count, file, files);
+}
+
 int remote_command(int argc, char **argv)
 {
+    if (!strcmp(argv[0], "update") || !strcmp(argv[0], "update-loader"))
+        return from_disk(argc, argv);
     if (!strcmp(argv[0], "key")) {
         if (argc != 1)
             die("%s", usage);
@@ -276,12 +444,6 @@ int remote_command(int argc, char **argv)
     enum gc_op op;
     if (!gc_op_parse(&request, &op)) // before anything is looked up or dialled
         die("%s", usage);
-    char *address;
-    uint8_t node[NOISE_KEY];
-    find_node(argv[1], &address, node);
-    signal(SIGPIPE, SIG_IGN);
-    int fd = dial(address);
-    int status = session(fd, node, op, request.word, request.count);
-    close(fd);
-    return status;
+    struct io io = {};
+    return converse(argv[1], op, request.word, request.count, &io);
 }
