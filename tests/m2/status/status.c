@@ -899,7 +899,7 @@ static int spent(void)
     for (unsigned round = 0;; round++) {
         for (unsigned i = 0; i < SOURCES_PER_SET && watch == VX_OK; i++)
             watch = vx_waitset_watch(filled, watched[i], 1, i, 0);
-        if (watch != VX_OK || round == 3)
+        if (watch != VX_OK || round == 16)
             break;
         for (unsigned i = 0; i < SOURCES_PER_SET; i++)
             EXPECT_STATUS(VX_OK, vx_waitset_watch(filled, watched[i], 0, i, 0));

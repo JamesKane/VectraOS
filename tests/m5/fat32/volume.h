@@ -92,7 +92,7 @@ static void volume_make(struct volume *v)
         uint8_t *data = malloc(made[i].size + 1);
         for (size_t k = 0; k < made[i].size; k++)
             data[k] = byte_of(i, k);
-        files[i] = (struct image_file){made[i].path, data, made[i].size};
+        files[i] = (struct image_file){.path = made[i].path, .data = data, .size = made[i].size};
     }
     v->image = malloc(IMAGE_SIZE);
     v->scratch = malloc(sizeof *v->scratch);

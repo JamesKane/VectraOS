@@ -82,7 +82,9 @@ static struct efi_file *open_path(const char *path, uint64_t mode)
     return root->open(root, &file, wide, mode, 0) ? nullptr : file;
 }
 
-// Reads at most cap bytes. Returns the length, or cap + 1 if there is more.
+// Reads at most cap bytes and returns how many there were, 0 on an error. A file
+// of a fixed size is longer than what it holds (M05-3 §3.6): nothing past cap is
+// looked at.
 static size_t read_some(struct efi_file *file, void *buffer, size_t cap)
 {
     size_t total = 0;
@@ -91,12 +93,10 @@ static size_t read_some(struct efi_file *file, void *buffer, size_t cap)
         if (file->read(file, &n, (uint8_t *)buffer + total))
             return 0;
         if (!n)
-            return total;
+            break;
         total += n;
     }
-    uint8_t extra;
-    size_t n = 1;
-    return !file->read(file, &n, &extra) && n ? cap + 1 : total;
+    return total;
 }
 
 static size_t read_path(const char *path, void *buffer, size_t cap)
@@ -243,13 +243,15 @@ static bool write_record(struct slot_record next)
 
 // ---- slots ----
 
+// The manifest is as long as its own size field says, and no longer than what
+// was read: manifest_decode holds it to both.
 static bool read_manifest(enum slot_id slot, struct manifest *m)
 {
     static uint8_t bytes[MANIFEST_SIZE_MAX];
     char path[64];
     vx_snprintf(path, sizeof path, "\\vectra\\%c\\manifest", slot == SLOT_A ? 'a' : 'b');
     size_t n = read_path(path, bytes, sizeof bytes);
-    return n && n <= sizeof bytes && manifest_decode(bytes, n, m) && m->arch == ARCH;
+    return manifest_decode(bytes, n, m) && m->arch == ARCH;
 }
 
 static struct handover handover;
@@ -294,6 +296,7 @@ static bool load_slot(enum slot_id slot, const struct manifest *m)
             return false;
         char path[96];
         vx_snprintf(path, sizeof path, "\\vectra\\%c\\%s", 'a' + slot, want->name);
+        // Exactly the manifest's size: a shorter file gives fewer, and fails.
         size_t n = read_path(path, (void *)f->address, want->size);
         if (!manifest_check(want, (void *)f->address, n)) {
             say("slot %c: %s does not match its manifest", 'a' + slot, want->name);

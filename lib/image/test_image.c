@@ -103,12 +103,17 @@ int main(void)
     static uint8_t big[100000];
     for (size_t i = 0; i < sizeof big; i++)
         big[i] = (uint8_t)(i * 7);
+    // path, data, size
+#define FILE_OF(p, d, n)                                                                           \
+    {                                                                                              \
+        .path = (p), .data = (d), .size = (n)                                                      \
+    }
     const struct image_file files[] = {
-        {"EFI/BOOT/BOOTAA64.EFI", big, sizeof big},
-        {"vectra/proof.elf", big, 513},
-        {"vectra/a/a-long-name.one.text", big, 3},
-        {"vectra/a/a-long-name.two.text", big + 1, 4},
-        {"vectra/empty", big, 0},
+        FILE_OF("EFI/BOOT/BOOTAA64.EFI", big, sizeof big),
+        FILE_OF("vectra/proof.elf", big, 513),
+        FILE_OF("vectra/a/a-long-name.one.text", big, 3),
+        FILE_OF("vectra/a/a-long-name.two.text", big + 1, 4),
+        FILE_OF("vectra/empty", big, 0),
     };
     static uint8_t record[2][512] = {{"first"}, {"second"}};
     const uint8_t *const records[2] = {record[0], record[1]};
@@ -140,11 +145,41 @@ int main(void)
     for (int i = 0; i < 5; i++)
         CHECK(holds(v, &files[i]));
 
+    // A capacity: the file is that long, zeros past its data. Files marked
+    // together share a block, whatever else their directory holds.
+    static uint8_t padded[8192];
+    memcpy(padded, big, 600);
+    static char filler[20][16];
+    struct image_file sized[23];
+    for (int i = 0; i < 20; i++) {
+        snprintf(filler[i], sizeof filler[i], "d/long-name-%d", i);
+        sized[i] = (struct image_file){.path = filler[i], .data = big, .size = 1};
+    }
+    sized[20] = (struct image_file){"d/ONE", big, 600, sizeof padded, true};
+    sized[21] = (struct image_file){"d/TWO", nullptr, 0, sizeof padded, true};
+    sized[22] = (struct image_file){"d/THREE", nullptr, 0, sizeof padded, true};
+    CHECK(!image_write(again, sized, 23, records));
+    part = again + 2048 * 512;
+    v = (struct volume){part + reserved * 512, part + (reserved + 2 * fat_sectors) * 512};
+    CHECK(holds(v, &(struct image_file)FILE_OF("d/ONE", padded, sizeof padded)));
+    static const uint8_t zeros[8192];
+    CHECK(holds(v, &(struct image_file)FILE_OF("d/TWO", zeros, sizeof zeros)));
+    uint32_t cluster, size;
+    CHECK(find(v, 2, "d", &cluster, &size));
+    const uint8_t *dir = v.data + (size_t)(cluster - 2) * 512;
+    CHECK(!memcmp(dir + 2 * 32, "ONE        ", 11) && !memcmp(dir + 3 * 32, "TWO        ", 11) &&
+          !memcmp(dir + 4 * 32, "THREE      ", 11));
+
     memset(again, 0x5a, IMAGE_SIZE);
-    const struct image_file bad[] = {{"a?b", big, 1}};
-    const struct image_file twice[] = {{"x/y", big, 1}, {"X/Y", big, 1}};
-    const struct image_file through[] = {{"x", big, 1}, {"x/y", big, 1}};
-    const struct image_file huge[] = {{"h", big, IMAGE_SIZE}};
+    const struct image_file over[] = {{.path = "c", .data = big, .size = 2, .capacity = 1}};
+    const struct image_file apart[] = {{.path = "x/y", .data = big, .size = 1, .together = true},
+                                       {.path = "z/y", .data = big, .size = 1, .together = true}};
+    CHECK(image_write(again, over, 1, records));
+    CHECK(image_write(again, apart, 2, records));
+    const struct image_file bad[] = {FILE_OF("a?b", big, 1)};
+    const struct image_file twice[] = {FILE_OF("x/y", big, 1), FILE_OF("X/Y", big, 1)};
+    const struct image_file through[] = {FILE_OF("x", big, 1), FILE_OF("x/y", big, 1)};
+    const struct image_file huge[] = {FILE_OF("h", big, IMAGE_SIZE)};
     CHECK(image_write(again, bad, 1, records));
     CHECK(image_write(again, twice, 2, records));
     CHECK(image_write(again, through, 2, records));

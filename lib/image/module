@@ -1,6 +1,6 @@
 name image
 kind lib
 targets host
-src image.c
+src image.c esp.c
 deps rt slot
 test test_image.c

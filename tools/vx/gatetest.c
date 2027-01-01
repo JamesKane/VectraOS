@@ -42,7 +42,21 @@ static void new_home(const char *home)
         die("cannot set VX_HOME");
 }
 
-void gate_files(struct config *c, const char *arch, struct image_file *files, size_t *count)
+// Gives one of the image's fixed-size files its contents.
+static void set_file(struct image_file *files, size_t count, const char *path, const uint8_t *data,
+                     size_t size)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (!strcmp(files[i].path, path)) {
+            files[i].data = data;
+            files[i].size = size;
+            return;
+        }
+    }
+    die("no %s in the image", path);
+}
+
+void gate_files(struct config *c, const char *arch, struct image_file *files, size_t count)
 {
     enum { COPY = 4096 };
     static uint8_t key_file[COPY], trust_file[COPY];
@@ -56,10 +70,8 @@ void gate_files(struct config *c, const char *arch, struct image_file *files, si
     if (!slot_envelope_encode(1, node_private, sizeof node_private, key_file, COPY) ||
         !slot_envelope_encode(1, trust, strlen(trust), trust_file, COPY))
         die("a node file does not fit");
-    files[(*count)++] =
-        (struct image_file){.path = "vectra/node/key.0", .data = key_file, .size = COPY};
-    files[(*count)++] =
-        (struct image_file){.path = "vectra/node/trust.0", .data = trust_file, .size = COPY};
+    set_file(files, count, "vectra/node/key.0", key_file, COPY);
+    set_file(files, count, "vectra/node/trust.0", trust_file, COPY);
 }
 
 static uint64_t now_ns(void)
