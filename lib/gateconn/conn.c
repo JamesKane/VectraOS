@@ -28,6 +28,26 @@ void gc_host(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t key[N
     gw_reader_limit(&c->reader, NOISE_MESSAGE2, NOISE_MESSAGE2);
 }
 
+void gc_dial(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t message1[NOISE_MESSAGE1],
+             uint8_t out[GW_PREFIX + NOISE_MESSAGE1], uint64_t now)
+{
+    start(c, GW_HOST, buffer, capacity, now);
+    c->dialled = true;
+    gw_put_prefix(out, NOISE_MESSAGE1);
+    memcpy(out + GW_PREFIX, message1, NOISE_MESSAGE1);
+    c->state = GC_WANT_MESSAGE2;
+    gw_reader_limit(&c->reader, NOISE_MESSAGE2, NOISE_MESSAGE2);
+}
+
+void gc_keys(struct gc *c, const struct noise_transport *keys)
+{
+    if (c->state != GC_WANT_KEYS)
+        return;
+    c->keys = *keys;
+    c->state = GC_WANT_REPLY;
+    gw_reader_limit(&c->reader, GW_SEALED_MIN, GW_FRAME_MAX);
+}
+
 void gc_buffer(struct gc *c, uint8_t *buffer, size_t capacity)
 {
     // A record may be partly here, if the peer sent on without waiting.
@@ -104,7 +124,7 @@ enum gc_event gc_input(struct gc *c, const uint8_t **data, size_t *n, struct gc_
         if (c->state == GC_CLOSED)
             return fail(c, item, "closed");
         // Bytes before message 2 is sent: a host has nothing to say yet.
-        if (c->state == GC_WANT_ACCEPT)
+        if (c->state == GC_WANT_ACCEPT || c->state == GC_WANT_KEYS)
             return *n ? fail(c, item, "input before message 2") : GC_MORE;
         size_t length = 0;
         enum gw_read got = gw_reader_push(&c->reader, data, n, &length);
@@ -118,6 +138,12 @@ enum gc_event gc_input(struct gc *c, const uint8_t **data, size_t *n, struct gc_
             item->data = m;
             item->length = length;
             return GC_MESSAGE1;
+        }
+        if (c->state == GC_WANT_MESSAGE2 && c->dialled) {
+            c->state = GC_WANT_KEYS;
+            item->data = m;
+            item->length = length;
+            return GC_MESSAGE2;
         }
         if (c->state == GC_WANT_MESSAGE2) {
             size_t payload = 0;

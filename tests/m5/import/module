@@ -1,0 +1,8 @@
+# Host tests of an import (services §3.3): a node tree whose directory is
+# fetched from lib/nineexport's server through lib/nineclient, with the calls
+# made as a client of the tree makes them.
+name importtest
+kind lib
+targets host
+deps nineimport nineclient nineexport ninep node wire sysfake sys abi rt
+test test_import.c

@@ -294,6 +294,7 @@ static void test_trust_text(void)
         "key=" K1 " role=admin name=abcdefghijklmnopqrstuvwxyz0123456",
         "key=" K1 " role= name=a",
         "key=" K1 " role=root name=a",
+        "key=" K1 " role=server,server name=a",
         "key=" K1 " role=admin, name=a",
         "key=" K1 " role=admin,admin name=a",
         "key=" K1 "  role=admin name=a",
@@ -385,7 +386,7 @@ static void test_trust_changes(void)
     CHECK(gw_trust_remove(&t, k2) == GW_TRUST_LAST_ADMIN);
 
     CHECK(gw_trust_set(&t, k1, 0, "a", nullptr) == GW_TRUST_BAD);
-    CHECK(gw_trust_set(&t, k1, 4, "a", nullptr) == GW_TRUST_BAD);
+    CHECK(gw_trust_set(&t, k1, 8, "a", nullptr) == GW_TRUST_BAD);
     CHECK(gw_trust_set(&t, k1, GW_ROLE_ADMIN, "", nullptr) == GW_TRUST_BAD);
     CHECK(gw_trust_set(&t, k1, GW_ROLE_ADMIN, "a name", nullptr) == GW_TRUST_BAD);
     CHECK(t.count == 1);
@@ -417,6 +418,17 @@ static void test_trust_changes(void)
     CHECK(gw_role_allows(GW_ROLE_ADMIN, GW_ROLE_TERMINAL));
     CHECK(gw_role_allows(GW_ROLE_ADMIN, GW_ROLE_ADMIN));
     CHECK(!gw_role_allows(0, GW_ROLE_TERMINAL));
+    // A server is let do nothing here.
+    CHECK(!gw_role_allows(GW_ROLE_SERVER, GW_ROLE_TERMINAL));
+    CHECK(!gw_role_allows(GW_ROLE_SERVER, GW_ROLE_ADMIN));
+    static struct gw_trust peer;
+    static const char line[] = "key=" K1 " role=admin,server name=peer\n";
+    gw_trust_parse(&peer, line, sizeof line - 1);
+    CHECK(peer.count == 1 && peer.entry[0].roles == (GW_ROLE_ADMIN | GW_ROLE_SERVER));
+    char text[256];
+    size_t made = 0;
+    CHECK(gw_trust_format(&peer, text, sizeof text, &made) && made == sizeof line - 1 &&
+          !memcmp(text, line, made));
 }
 
 // A whole connection, as M05-1 §3.1 has it, through the framing.

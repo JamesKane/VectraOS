@@ -17,6 +17,7 @@
 #include <sha256/sha256.h>
 #include <slot/slot.h>
 #include "gatetest.h"
+#include "importtest.h"
 #include "looptest.h"
 #include "netpeer.h"
 #include "v6peer.h"
@@ -161,6 +162,8 @@ struct scenario {
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
     bool gate;
+    // With gate: the node imports a directory the host serves (services §3.3).
+    bool import;
     const char *mark; // an extra file of the image, so that an update differs
     // The node is updated over the wire and reboots (M05-3): 1 the host
     // commits, 2 it does not and the node falls back. The run ends with the
@@ -493,7 +496,18 @@ static const struct scenario launcher_scenarios[] = {
      .six = true,
      .expect = {"vx-check: m5.gate.no-grant pass", "vx-check: m5.gate.host-done pass",
                 "vx-check: m5.gate.restarts pass", "factotum: ready, with the node key",
-                "gate: refused"}},
+                "vx-check: m5.gate.no-import pass", "gate: refused"}},
+    // Import, read, a peer that drops, redial, unimport (services §3.3).
+    {.name = "launcher: import",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "import",
+     .gate = true,
+     .import = true,
+     .expect = {"vx-check: m5.import.refused pass", "vx-check: m5.import.reads pass",
+                "vx-check: m5.import.redials pass", "vx-check: m5.import.unimport pass",
+                "gate: import host: ready"}},
     // Push, run and warm boot over the network, in one run of QEMU
     // (tools/vx/looptest.c).
     {.name = "launcher: remote loop",
@@ -582,6 +596,8 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
 
 // The host's echo, for a network scenario's image to name its ports.
 static struct netpeer peer;
+// And where it serves a directory, for the import scenario.
+static uint16_t import_port;
 
 // ndb's base database (services §3.2), a scenario's own or the image's; and the
 // ports of the host's echo, where there is one.
@@ -596,6 +612,11 @@ static void add_data(struct config *c, struct bootimg_file *files, size_t *count
     files[*count] = (struct bootimg_file){.name = "etc/ndb/common"};
     files[*count].data = load(path, &files[*count].size);
     ++*count;
+    if (import_port) {
+        char *text = fmt("tcp!10.0.2.2!%u", import_port);
+        files[(*count)++] =
+            (struct bootimg_file){"etc/import", (const uint8_t *)text, strlen(text)};
+    }
     if (peer.pid) {
         char *text = fmt("%u %u\n", peer.tcp6, peer.udp);
         files[(*count)++] =
@@ -917,7 +938,7 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     if (sc && sc->node_files)
         set_node_files(files, count);
     if (sc && sc->gate)
-        gate_files(c, arch, files, count);
+        gate_files(c, arch, sc->import, files, count);
     if (sc && sc->settings) {
         enum { COPY = 256 };
         static uint8_t copy[COPY];
@@ -1051,7 +1072,13 @@ static const char *run(struct config *c, const char *arch, const struct scenario
 
     if (sc && sc->network)
         peer = netpeer_start();
+    int listener = -1, served = 0;
+    import_port = 0;
+    if (sc && sc->import)
+        listener = import_listen(&import_port);
     const char *image = make_image(c, arch, sc);
+    if (listener >= 0)
+        served = import_serve(c, arch, listener);
 
     // What an update scenario pushes: this system without the first one's mark.
     const char *update_dir = fmt("%s/%s/update-%s", c->build_dir, c->variant, arch);
@@ -1172,7 +1199,8 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     // it works, which is through two warm boots.
     int looping = -1;
     unsigned limit = sc && (sc->loop || sc->update || sc->fault) ? 600 : 180;
-    peer_failure = forwarded || gated ? "the guest never listened" : nullptr;
+    peer_failure =
+        forwarded || (gated && !(sc && sc->import)) ? "the guest never listened" : nullptr;
     bool exchanged = false;
     int host = 0; // the process that updates the node, or makes a fault
     int cut[2] = {-1, -1};
@@ -1283,7 +1311,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
             }
             peer_failure = "the host's side did not end";
         }
-        if (gated && !sc->update && !sc->loop && !sc->fault && !exchanged &&
+        if (gated && !sc->update && !sc->loop && !sc->fault && !sc->import && !exchanged &&
             strstr(log, "net: address ") && strstr(log, "gatecheck: the host may begin")) {
             exchanged = true;
             peer_failure = six.pid ? gate_peer6(c, arch, six.port) : nullptr;
@@ -1311,6 +1339,11 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         waitpid(host, nullptr, 0);
     }
     kill_child(pid);
+    if (served) {
+        // Our own server, started above.
+        kill(served, SIGKILL);
+        waitpid(served, nullptr, 0);
+    }
     close(fd[0]);
     if (monitor) {
         close(cut[0]);

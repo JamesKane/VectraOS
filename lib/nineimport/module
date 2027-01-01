@@ -1,0 +1,8 @@
+# A remote tree as a directory of a node tree (services §3.3 "Import"): fetched
+# over lib/nineclient when it is used, read-only; held calls fail disconnected
+# when the connection goes. No I/O.
+name nineimport
+kind lib
+targets user
+src import.c
+deps rt ninep nineclient node

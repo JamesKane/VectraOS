@@ -251,6 +251,50 @@ void nodetree_remove(struct treenode *n)
     node_idle(t);
 }
 
+static void mark(struct treenode *top)
+{
+    // Down and across by the parent pointers, as remove_tree: no stack.
+    struct treenode *n = top;
+    top->disconnected = true;
+    for (;;) {
+        if (n->count) {
+            n = n->child[0];
+        } else {
+            uint32_t at = 0;
+            for (; n != top; n = n->parent) {
+                struct treenode *up = n->parent;
+                for (at = 0; up->child[at] != n; at++)
+                    ;
+                if (at + 1 < up->count) {
+                    n = up->child[at + 1];
+                    break;
+                }
+            }
+            if (n == top)
+                return;
+        }
+        n->disconnected = true;
+    }
+}
+
+void nodetree_disconnect(struct treenode *n)
+{
+    if (n->detached)
+        return;
+    mark(n);
+    nodetree_remove(n);
+}
+
+uint64_t nodetree_stamp(const struct nodetree *t)
+{
+    return t->stamp;
+}
+
+void nodetree_set_mtime(struct treenode *n, int64_t mtime)
+{
+    n->mtime = mtime;
+}
+
 void node_modified(struct treenode *n)
 {
     uint64_t seq = ++n->tree->seq;
@@ -483,6 +527,15 @@ struct treenode *nodetree_add_refresh_dir(struct treenode *parent, const char *n
     struct treenode *n = add(parent, name, TYPE_DIR, ctx);
     if (n)
         n->refresh = refresh;
+    return n;
+}
+
+struct treenode *nodetree_add_lazy_dir(struct treenode *parent, const char *name,
+                                       nodetree_fill_fn *fill, void *ctx)
+{
+    struct treenode *n = add(parent, name, TYPE_DIR, ctx);
+    if (n)
+        n->fill = fill;
     return n;
 }
 

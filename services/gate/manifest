@@ -4,7 +4,8 @@
 service gate
 program gate
 describe the remote loop front door
-export
+# Its clients' words say who may write its ctl: `admin` (services §3.3).
+export per-client
 restart always
 mount /net net
 use factotum
@@ -16,8 +17,9 @@ mount /export/log log
 # holds without it.
 use esp optional
 grant esp status update loader
-grant net listen 17019
-grant factotum proto=noise-ik role=server
+# And to dial the address an import's ctl was given (services §3.3).
+grant net listen 17019 dial tcp!*!*
+grant factotum proto=noise-ik role=server role=client
 resource node-trust
 # To report service states in status, and for commit and reboot later.
 resource launcher

@@ -187,7 +187,7 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 
 **Trust.** One static list of keys with roles, added locally or by the image build. Each service requires a role: `session` needs `terminal`; `export` needs any listed key or a per-export key list `[changed: F-services-06]`.
 
-**ctl** (`/svc/gate/ctl`, admin scope only; not built in M5, where `trust` and `untrust` are session operations): `trust KEY [role…]`, `untrust KEY`, `export NAME PATHHANDLE`, `listen`, `unlisten ADDR`, `import ADDR NAME [aname]`, `unimport NAME`. All reversible and retryable; a failed import's name is free for a new attempt `[changed: F-services-11]`.
+**ctl** (`/svc/gate/ctl`, admin scope only; M5 builds `import` and `unimport` alone, and `trust` and `untrust` are session operations): `trust KEY [role…]`, `untrust KEY`, `export NAME PATHHANDLE`, `listen`, `unlisten ADDR`, `import ADDR NAME [aname]`, `unimport NAME`. All reversible and retryable; a failed import's name is free for a new attempt `[changed: F-services-11]`.
 
 **Export.**
 - What is exported is a **directory handle** granted to gate, not a path resolved in gate's namespace. Fids hold open node handles and walk relative to them; renames by others do not retarget a fid `[changed: F-services-15]`.
@@ -198,12 +198,20 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 - Requests in flight are bounded per connection (e.g. 64); excess waits in the socket.
 - 9P2000 errors are strings on the wire; keep one table code↔string at the edge only.
 
-**As built in M5.** The export list is what gate's manifest mounts at `/export/<name>`, fixed with the image; the shipped one is `log` alone, which `vx log` already gives every listed key. Every listed key may export every name: per-export key lists, `rw`, `.vx` extensions and `ctl export` are not built. A request is `export <name>`, then 9P2000 both ways in data records, served one message at a time (so a `Tflush` finds nothing pending; no read waits). `vx export NODE NAME ls|cat|stat` is the host's side. Import is not built: its one trigger, `ctl import`, is not built in M5.
+**As built in M5.** The export list is what gate's manifest mounts at `/export/<name>`, fixed with the image; the shipped one is `log` alone, which `vx log` already gives every listed key. Every listed key may export every name: per-export key lists, `rw`, `.vx` extensions and `ctl export` are not built. A request is `export <name>`, then 9P2000 both ways in data records, served one message at a time (so a `Tflush` finds nothing pending; no read waits). `vx export NODE NAME ls|cat|stat` is the host's side. Import is described below.
 
 **Import.**
 - A mounted remote tree has states `dialing → ready → lost → dialing…`; on loss held calls fail with `disconnected`, and new walks succeed after redial `[changed: F-services-13]`.
 - Between VectraOS nodes, extensions carry what 9P lacks: rename across directories, truncate, sync, attributes, watch (D151). Without an extension the operation returns `unsupported`.
 - Directory reads keep the server's cursor; no rescan from zero.
+
+**Import as built in M5** ([M05-1](../milestones/lld/M05-1-session-trust.md) §3.5).
+- `ctl import [tcp!]ADDR[!PORT] NAME [aname]`, by a session granted `admin`; ADDR is numbers, not a name. The write is held until the tree is there or fails. `unimport NAME`.
+- The peer must hold the key of the trust entry named NAME with role `server`, which lets that key do nothing here. Nothing else is imported.
+- The tree is `/n/NAME` of gate's own tree (`mount /n gate/n`): any program with `use gate` can read it. It is not placed in any other namespace.
+- Read-only: no write, create, remove, rename, attribute or watch, and no `.vx` extensions. A file read is a pure read.
+- A directory is listed again for each walk or read from its start, so the cursor rule above is not built. At most 4 imports, 1024 nodes each, paths of 16 names.
+- After `ready`, a loss is dialled again each second until `unimport`. Imports are not saved: a restart of gate forgets them.
 
 **Built-in session operations.** Served by gate and the remote set itself, so they work with no shell, volume or desktop:
 

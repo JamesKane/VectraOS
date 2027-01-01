@@ -38,6 +38,7 @@ struct nodetree_batch {
     struct treenode *node;
     uint32_t fid;
     uint64_t generation;
+    uint64_t stamp; // when it was taken, for a directory that is fetched
     // While it waits for a capability:
     uint64_t ticket;
     bool continue_there;
@@ -126,7 +127,9 @@ static int use(struct nodetree_session *s, uint32_t id, struct fid **out)
     *out = find(s, id);
     if (!*out)
         return NODE_ERROR_INVALID;
-    return (*out)->node->detached ? NODE_ERROR_NOT_FOUND : NODE_OK;
+    if (!(*out)->node->detached)
+        return NODE_OK;
+    return (*out)->node->disconnected ? NODE_ERROR_DISCONNECTED : NODE_ERROR_NOT_FOUND;
 }
 
 // May walk or create bind `to`, starting at `from`? Fid 0 stays the root, and a
@@ -222,6 +225,17 @@ static uint64_t size_of(const struct treenode *n)
     }
 }
 
+static int wait_on(struct nodetree_batch *b, struct treenode *n, const struct fid *f);
+
+// A fetched directory, brought up to date for this call: 0, HELD, or an error.
+static int fetch(struct nodetree_batch *b, struct treenode *dir, const struct fid *f)
+{
+    if (!dir->fill)
+        return NODE_OK;
+    enum node_error e = dir->fill(dir->ctx, dir, b->stamp);
+    return e == NODETREE_PENDING ? wait_on(b, dir, f) : e;
+}
+
 static void refresh(struct treenode *n)
 {
     if (n->type == TYPE_DIR && !n->area_root && n->refresh)
@@ -254,6 +268,11 @@ static int do_walk(struct nodetree_batch *b, const struct node_op_walk *op)
         if (!node_is_dir(n))
             return NODE_ERROR_NOT_DIRECTORY;
         refresh(n);
+        if ((e = fetch(b, n, f))) {
+            if (e == HELD && !b->entry)
+                unkeep(b); // the qids: the walk is done again
+            return e;
+        }
         struct treenode *next = node_child(n, name->data, name->count);
         if (!next) // past a mount point the client walks in the other tree
             return n->type == TYPE_MOUNT ? NODE_ERROR_CROSS_DEVICE : NODE_ERROR_NOT_FOUND;
@@ -367,6 +386,8 @@ static int do_readdir(struct nodetree_batch *b, const struct node_op_readdir *op
     if (!op->max || !fits(b, whole))
         return NODE_ERROR_INVALID;
     refresh(dir);
+    if (!op->cursor && (e = fetch(b, dir, f)))
+        return e;
     uint32_t max = op->max < NODE_MAX_PAGE_ENTRIES ? op->max : NODE_MAX_PAGE_ENTRIES;
     uint32_t at = node_after(dir, op->cursor), count = 0;
     if (max > dir->count - at)
@@ -453,14 +474,20 @@ static int opened(struct fid *f)
     return e;
 }
 
-// Holds the batch until its current operation's file may have something.
-static int wait_for(struct nodetree_batch *b, const struct fid *f)
+// Holds the batch until n's source is ready, for the operation on fid f.
+static int wait_on(struct nodetree_batch *b, struct treenode *n, const struct fid *f)
 {
-    b->node = f->node;
+    b->node = n;
     b->node->refs++;
     b->fid = f->id;
     b->generation = f->generation;
     return HELD;
+}
+
+// Holds the batch until its current operation's file may have something.
+static int wait_for(struct nodetree_batch *b, const struct fid *f)
+{
+    return wait_on(b, f->node, f);
 }
 
 static int give(struct nodetree_batch *b, const uint8_t *data, uint32_t count)
@@ -510,24 +537,26 @@ static int read_callbacks(struct nodetree_batch *b, struct fid *f, const struct 
         return NODE_ERROR_UNSUPPORTED;
     if (pure && !n->ops->pure)
         max = 0;
-    else if (n->ops->size)
+    else if (n->ops->size && !n->ops->size_hint)
         max = within(n->ops->size(n->ctx), op->offset, max);
     if (!room_to_read(b, max))
         return NODE_ERROR_INVALID; // before a read that may take something
     uint8_t *data = b->entry ? b->ring->scratch : keep(b, max);
     if (!data)
         return NODE_ERROR_NO_SPACE;
-    if ((pure && !n->ops->pure) || (n->ops->size && !max))
+    if ((pure && !n->ops->pure) || (n->ops->size && !n->ops->size_hint && !max))
         return give(b, data, 0);
     int e = opened(f);
     if (e)
         return e;
     uint32_t count = 0;
     e = n->ops->read(n->ctx, f->open, op->offset, data, max, &count);
-    if (e == NODE_ERROR_WOULD_BLOCK) {
-        if (pure)
+    if (e == NODE_ERROR_WOULD_BLOCK || e == NODETREE_PENDING) {
+        // A pure read is not held for something to happen, only for what is
+        // being fetched from elsewhere.
+        if (pure && e != NODETREE_PENDING)
             return give(b, data, 0);
-        if (!(op->flags & NODE_IO_FLAGS_WAIT))
+        if (e != NODETREE_PENDING && !(op->flags & NODE_IO_FLAGS_WAIT))
             return e;
         // Each try makes its own: a held read keeps none.
         if (!b->entry)
@@ -663,6 +692,8 @@ static int do_write(struct nodetree_batch *b, const struct node_op_write *op)
             return e;
         uint32_t count = 0;
         e = n->ops->write(n->ctx, f->open, op->offset, op->data.data, size, &count);
+        if (e == NODETREE_PENDING)
+            return wait_for(b, f);
         if (e == NODE_ERROR_WOULD_BLOCK)
             return op->flags & NODE_IO_FLAGS_WAIT ? wait_for(b, f) : e;
         return e ? e : wrote(b, count < size ? count : size);
@@ -887,6 +918,9 @@ static int do_watch(struct nodetree_batch *b, const struct node_op_watch *op)
         return e;
     if (!(f->rights & NODE_RIGHTS_READ))
         return NODE_ERROR_DENIED;
+    // What is elsewhere tells of no change.
+    if (f->node->fill || (f->node->type == TYPE_FILE && f->node->ops->size_hint))
+        return NODE_ERROR_UNSUPPORTED;
     if (!fits(b, outcome_size(sizeof(struct node_outcome_watch))))
         return NODE_ERROR_INVALID;
     struct node_outcome_watch out;
@@ -1439,6 +1473,7 @@ void nodetree_bulk_submit(struct nodetree_session *s, struct nodetree_bulk *k,
     }
     uint32_t length = e->length < NODE_BULK_IO ? (uint32_t)e->length : NODE_BULK_IO;
     b->session = s;
+    b->stamp = ++t->stamp;
     b->entry = true;
     b->ring = k;
     b->tag = e->head.tag;
@@ -1482,6 +1517,7 @@ static void on_batch(void *ctx, const struct node_batch_request *request,
     static const struct node_failure failure;
     const struct node_batch_reply empty = {.failure = &failure};
     b->session = s;
+    b->stamp = ++t->stamp;
     b->used = WIRE_HEADER + wire_body_size(&node_batch_reply_type, &empty);
     b->room = room > b->used ? room : b->used;
     b->responder = node_batch_keep(responder);

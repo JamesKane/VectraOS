@@ -58,7 +58,13 @@ static void set_file(struct image_file *files, size_t count, const char *path, c
     die("no %s in the image", path);
 }
 
-void gate_files(struct config *c, const char *arch, struct image_file *files, size_t count)
+void gate_node_public(uint8_t out[32])
+{
+    crypto_x25519_public(out, node_private);
+}
+
+void gate_files(struct config *c, const char *arch, bool import, struct image_file *files,
+                size_t count)
 {
     enum { COPY = 4096 };
     static uint8_t key_file[COPY], trust_file[COPY];
@@ -69,6 +75,16 @@ void gate_files(struct config *c, const char *arch, struct image_file *files, si
     char hex[2 * NOISE_KEY];
     gw_key_format(host, hex);
     char *trust = fmt("key=%.*s role=admin name=host\n", 2 * NOISE_KEY, hex);
+    if (import) {
+        // The host is also a server to import from, and "wrong" names a key
+        // that nobody holds.
+        uint8_t other[NOISE_KEY];
+        fresh(other, sizeof other);
+        char wrong[2 * NOISE_KEY];
+        gw_key_format(other, wrong);
+        trust = fmt("key=%.*s role=admin,server name=host\nkey=%.*s role=server name=wrong\n",
+                    2 * NOISE_KEY, hex, 2 * NOISE_KEY, wrong);
+    }
     if (!slot_envelope_encode(1, node_private, sizeof node_private, key_file, COPY) ||
         !slot_envelope_encode(1, trust, strlen(trust), trust_file, COPY))
         die("a node file does not fit");

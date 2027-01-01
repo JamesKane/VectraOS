@@ -5,11 +5,15 @@
 // calls to the services it is wired to.
 //
 //   status  listening=yes|no key=yes|no trust=N connections=N
-//   ctl     the endpoint holder's: grant records (nodeserve_command)
+//           import NAME ADDR tree=TREE dialing|ready|lost, a line for each
+//   ctl     import and unimport, for a grant of `admin` (import.h); grant
+//           records from the endpoint's holder (nodeserve_command)
+//   n/      the imported trees
 //
 // Its endpoint is answered only while net and factotum answer it (§4.2): the
 // launcher's heartbeat stops if either hangs.
 #include "export.h"
+#include "import.h"
 #include "update.h"
 
 #define PROBE_PERIOD (2 * GC_SECOND)
@@ -152,6 +156,8 @@ static void mend(void)
                 continue;
             }
             conns_drop_all();
+            if (i == LINK_NET || i == LINK_FACTOTUM)
+                imports_drop();
             if (i == LINK_NET)
                 listener_drop();
             for (unsigned k = 0; k < PROBES; k++) {
@@ -174,14 +180,7 @@ static void status(void *ctx, struct nodetree_text *out)
     nodetree_printf(out, "listening=%s key=%s trust=%u connections=%u\n",
                     gate.listening ? "yes" : "no", gate.have_key ? "yes" : "no", gate.trust.count,
                     conns_count());
-}
-
-static enum node_error control(void *ctx, const char *text, size_t n)
-{
-    (void)ctx;
-    if (nodetree_session_grant(nodetree_caller(gate.tree)))
-        return NODE_ERROR_DENIED;
-    return nodeserve_command(&gate.serve, text, n);
+    imports_status(out);
 }
 
 static void read_trust(void)
@@ -208,9 +207,9 @@ int vx_main(void)
     if (!gate.tree)
         vx_exits(2, "gate: no memory");
     struct treenode *root = nodetree_root(gate.tree);
-    if (!nodetree_add_text(root, "status", status, nullptr, nullptr) ||
-        !nodetree_add_text(root, "ctl", nullptr, control, nullptr))
+    if (!nodetree_add_text(root, "status", status, nullptr, nullptr))
         vx_exits(2, "gate: no memory");
+    import_init(root);
     if (dispatch_init(&gate.loop, &(struct dispatch_config){}) != VX_OK ||
         nodeserve_start(&gate.serve, &(struct nodeserve_config){.self = vx_self(),
                                                                 .endpoint = endpoint,
@@ -253,11 +252,13 @@ int vx_main(void)
         if (refusals)
             vx_print("gate: refused %u connections; the last: %s", refusals, gate.refused_for);
         conns_tick(now);
+        imports_tick(now);
         clunk_kick();
 
         uint64_t next = conns_deadline();
-        uint64_t others[] = {probe_at, retry_at, gp_refusals_deadline(&gate.refusals)};
-        for (unsigned i = 0; i < 3; i++)
+        uint64_t others[] = {probe_at, retry_at, gp_refusals_deadline(&gate.refusals),
+                             imports_deadline()};
+        for (unsigned i = 0; i < 4; i++)
             next = others[i] < next ? others[i] : next;
         enum vx_status s = dispatch_step(&gate.loop, next == GC_NEVER ? 0 : next ? next : 1);
         if (s != VX_OK && s != VX_TIMED_OUT && s != VX_WOULD_BLOCK)

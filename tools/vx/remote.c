@@ -15,6 +15,7 @@
 
 #include "export.h"
 #include "remote.h"
+#include "serve.h"
 #include "vx.h"
 
 static const char usage[] = "usage: vx key\n"
@@ -26,7 +27,8 @@ static const char usage[] = "usage: vx key\n"
                             "       vx update-loader NODE\n"
                             "       vx trust NODE KEY ROLES NAME\n"
                             "       vx untrust NODE KEY\n"
-                            "       vx export NODE TREE ls|cat|stat [PATH]";
+                            "       vx export NODE TREE ls|cat|stat [PATH]\n"
+                            "       vx serve NODE DIR [ADDRESS:]PORT";
 
 static char *home(void)
 {
@@ -455,6 +457,8 @@ int remote_command(int argc, char **argv)
         return from_disk(argc, argv);
     if (!strcmp(argv[0], "export"))
         return export_command(argc, argv);
+    if (!strcmp(argv[0], "serve"))
+        return serve_command(argc, argv);
     if (!strcmp(argv[0], "key")) {
         if (argc != 1)
             die("%s", usage);

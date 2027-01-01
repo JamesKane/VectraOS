@@ -63,6 +63,42 @@ static enum gc_event node_to_host(enum gw_type type, const void *body, size_t n,
     return feed(&host, wire, length, 11, item);
 }
 
+// A host whose private key is elsewhere (an import).
+static void test_dial(void)
+{
+    uint8_t node_public[32], m1[GW_PREFIX + NOISE_MESSAGE1], out[GW_PREFIX + NOISE_MESSAGE2];
+    uint8_t message1[NOISE_MESSAGE1], m2[NOISE_MESSAGE2];
+    crypto_x25519_public(node_public, node_key);
+    struct noise mine, theirs;
+    noise_initiator(&mine, GW_PROLOGUE, GW_PROLOGUE_LENGTH, host_key, node_public);
+    CHECK(noise_write1(&mine, e1, nullptr, 0, message1));
+    gc_node(&node, node_in, GC_REQUEST_BUFFER, 0);
+    gc_dial(&host, host_in, sizeof host_in, message1, m1, 0);
+    struct gc_item item;
+    CHECK(feed(&node, m1, sizeof m1, 7, &item) == GC_MESSAGE1);
+    noise_responder(&theirs, GW_PROLOGUE, GW_PROLOGUE_LENGTH, node_key);
+    struct noise_transport node_keys, host_keys;
+    size_t got = 0;
+    CHECK(noise_read1(&theirs, item.data, item.length, nullptr, 0, &got));
+    CHECK(noise_write2(&theirs, e2, nullptr, 0, m2) && noise_split(&theirs, &node_keys));
+    gc_accept(&node, m2, &node_keys, out, S);
+    CHECK(feed(&host, out, sizeof out, 5, &item) == GC_MESSAGE2 && item.length == NOISE_MESSAGE2);
+    // Nothing may be sent, and nothing more taken, before the keys.
+    CHECK(!gc_send(&host, GW_REQUEST, "log", 4, wire, sizeof wire, S));
+    CHECK(noise_read2(&mine, item.data, item.length, nullptr, 0, &got));
+    CHECK(noise_split(&mine, &host_keys));
+    gc_keys(&host, &host_keys);
+    const char *words[] = {"export", "tree"};
+    request(words, 2);
+    uint8_t reply[64];
+    size_t n = gw_reply_build(reply, sizeof reply, 0, "", 0);
+    CHECK(node_to_host(GW_REPLY, reply, n, &item) == GC_REPLY && !item.status);
+    CHECK(node_to_host(GW_DATA, "9p", 2, &item) == GC_DATA && item.length == 2);
+    // Never answered: closed in time.
+    gc_dial(&host, host_in, sizeof host_in, message1, m1, 0);
+    CHECK(!gc_expired(&host, GC_OPEN_DEADLINE - 1) && gc_expired(&host, GC_OPEN_DEADLINE));
+}
+
 static void test_operation(void)
 {
     begin(GC_REQUEST_BUFFER);
@@ -191,6 +227,7 @@ static void test_ops(void)
 
 int main(void)
 {
+    test_dial();
     test_operation();
     test_data_from_host();
     test_buffer_mid_record();

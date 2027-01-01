@@ -316,7 +316,8 @@ static void request(struct conn *c, const struct gc_item *item)
     unsigned i = index_of(c);
     struct gw_request r;
     const struct gw_trust_entry *e = gw_trust_find(&gate.trust, c->key);
-    if (!e || !gw_request_parse(&r, item->data, item->length)) {
+    if (!e || !(e->roles & (GW_ROLE_TERMINAL | GW_ROLE_ADMIN)) ||
+        !gw_request_parse(&r, item->data, item->length)) {
         drop(c, "a request that is not one");
         return;
     }
@@ -408,7 +409,9 @@ static void handshake_stepped(struct rpc *r, int32_t result, const struct node_b
     }
     memcpy(c->key, key, NOISE_KEY);
     c->has_key = true;
-    if (!gw_trust_find(&gate.trust, c->key)) {
+    // A key listed only as a server to import from is not let in.
+    const struct gw_trust_entry *e = gw_trust_find(&gate.trust, c->key);
+    if (!e || !(e->roles & (GW_ROLE_TERMINAL | GW_ROLE_ADMIN))) {
         drop(c, "a key that is not in the list");
         return;
     }

@@ -30,7 +30,7 @@ Made in the change that accepts this LLD.
 | S7 | Connection lifetime of S2 replaces "rekey or close after 1 h" (services §3.3) | |
 | S8 | A per-client service learns its client's words from the grant record: the `ctl` line and the start arguments carry them after PATH. There is no separate `Clients.open` call (system §7.3) | The records and the badge already say who asks |
 | S9 | Three `resource` names, `node-key`, `node-trust` and `node-net`, each in at most one manifest (system §7.3) | A node file reaches exactly one service |
-| S10 | The trust list is also changed remotely (`trust`, `untrust`). `/svc/gate/ctl` is not built in M5 | One way in, with one set of rules |
+| S10 | The trust list is changed remotely (`trust`, `untrust`), as session operations. `/svc/gate/ctl` has `import` and `unimport` alone (§3.5), no `trust` | One way in for trust, with one set of rules |
 | S11 | A request is the operation and its arguments; there is no `session` prefix (services §3.3). The auth session has `step` and `accept`, so trust is judged before an answer exists (§3.5) | §3.3 |
 
 ## 2. Types and ownership
@@ -100,7 +100,7 @@ reply.
 
 ### 3.2 Operations and roles
 
-A key has roles `terminal`, `admin` or both; `admin` includes `terminal`.
+A key has any of the roles `terminal`, `admin` and `server`; `admin` includes `terminal`. `server` marks a node to import from (§3.5) and allows nothing inbound: a key with no other role is treated as unlisted.
 
 | Operation | Role | Data |
 |---|---|---|
@@ -155,8 +155,9 @@ Closing the session without `accept` forgets the handshake. `gate` looks the key
 up between the two calls, so an unknown host gets no byte back. `factotum` asks
 nothing about trust: that is `gate`'s list alone.
 
-For the node as initiator (`import`): `start` with the peer's key, `step` for
-message 1, `step` with message 2 for the keys, under a grant `role=client`.
+For the node as initiator (`import`): `start` with the peer's key and the
+prologue, an empty `step` for message 1, `step` with message 2 for the keys,
+under a grant `role=client`.
 
 ### 3.4 Keys and node files
 
@@ -181,6 +182,28 @@ run, under the build directory. No key is committed to the repository.
 A name is 1 to 32 of `a-z`, `0-9`, `-` and `.`. A line of `trust` that does not
 parse is skipped and reported, and the next rewrite drops it. A key on two lines
 is refused: neither counts. A list with no usable line means no one is let in.
+
+### 3.5 Import
+
+`/svc/gate/ctl` takes `import [tcp!]ADDR[!PORT] NAME [aname]` and `unimport
+NAME` from a session whose grant has the word `admin`; gate's manifest says
+`export per-client` for that. The endpoint's holder still writes grant records
+to the same file.
+
+For an import, gate dials through `net` (`grant net ... dial tcp!*!*`), has
+`factotum` make the initiator's handshake with the key of the trust entry NAME
+of role `server`, sends `export <aname>` (aname is NAME when not given) and
+speaks 9P2000 in data records. Only the holder of that key can make message 2.
+The trust list is consulted at each dial, and an entry that goes or changes ends
+the connection. The peer's replies are untrusted input: `lib/nineclient` checks
+each for size, tag, type, count, qid and name, and any fault closes the
+connection.
+
+The host's side is `vx serve NODE DIR [ADDRESS:]PORT`, on loopback unless an
+address is given: a responder that lets in the named node's key alone and serves
+DIR read-only, following no symbolic link.
+
+The states and what is not built are in [services §3.3](../../design/services.md).
 
 ## 4. Behaviour
 

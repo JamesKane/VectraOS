@@ -128,6 +128,7 @@ are those of `vx boot --slots`.
 | an update that commits; one that falls back | launcher: update, committed; update, falls back (rebooted); fault: a boot image without gate (deadline) |
 | a bootfs without `gate` refused; forced, it falls back | `lib/remoteset` host test; fault: a boot image without gate, forced in |
 | warm boot time and push MB/s | printed by launcher: remote loop |
+| `import`: read, a dropped peer, redial, `unimport` (item 7) | launcher: import |
 
 | Fault (remote-loop §8) | Scenario | Outcome |
 |---|---|---|
@@ -165,8 +166,10 @@ boots for some runs, and QEMU's user network is not a real link.
 
 Moved out of M5:
 
-- `import` (9P): the design's one trigger is `/svc/gate/ctl`, which M5 does not
-  build, and no session request defines it. `export` is built, read-only.
+- From `import` (9P, built after the record above): writing, watch, `.vx`
+  extensions, saved imports, name resolution, and a place in any namespace but
+  gate's own `/n`. `ctl` has `import` and `unimport` alone
+  ([services §3.3](../design/services.md)). `export` is built, read-only.
 - `/data/lib/ndb/local` waits for the volume (M9).
 - A multicast filter in virtio-net, which IPv6 needs on hardware (M6).
 

@@ -51,6 +51,7 @@ unsigned gw_roles_parse(const char *s, size_t n)
             continue;
         unsigned role = is(s + start, at - start, "terminal") ? GW_ROLE_TERMINAL
                         : is(s + start, at - start, "admin")  ? GW_ROLE_ADMIN
+                        : is(s + start, at - start, "server") ? GW_ROLE_SERVER
                                                               : 0;
         if (!role || (roles & role))
             return 0;
@@ -189,9 +190,10 @@ bool gw_trust_format(const struct gw_trust *t, char *out, size_t capacity, size_
         const struct gw_trust_entry *e = &t->entry[i];
         char hex[2 * NOISE_KEY];
         gw_key_format(e->key, hex);
-        const char *roles = e->roles == GW_ROLE_ADMIN      ? "admin"
-                            : e->roles == GW_ROLE_TERMINAL ? "terminal"
-                                                           : "terminal,admin";
+        static const char *const words[8] = {
+            "",       "terminal",        "admin",        "terminal,admin",
+            "server", "terminal,server", "admin,server", "terminal,admin,server"};
+        const char *roles = words[e->roles & 7];
         if (!put_string(out, capacity, &at, "key=") || !put(out, capacity, &at, hex, sizeof hex) ||
             !put_string(out, capacity, &at, " role=") || !put_string(out, capacity, &at, roles) ||
             !put_string(out, capacity, &at, " name=") || !put_string(out, capacity, &at, e->name) ||
@@ -227,7 +229,8 @@ enum gw_trust_result gw_trust_set(struct gw_trust *t, const uint8_t key[NOISE_KE
     if (lost)
         *lost = 0;
     size_t n = strnlen(name, GW_NAME_MAX + 1);
-    if (!roles || (roles & ~(GW_ROLE_TERMINAL | GW_ROLE_ADMIN)) || !gw_name_valid(name, n))
+    if (!roles || (roles & ~(GW_ROLE_TERMINAL | GW_ROLE_ADMIN | GW_ROLE_SERVER)) ||
+        !gw_name_valid(name, n))
         return GW_TRUST_BAD;
     const struct gw_trust_entry *found = gw_trust_find(t, key);
     struct gw_trust_entry *e;
