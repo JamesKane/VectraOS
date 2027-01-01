@@ -493,7 +493,9 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
 // The node files of tests/m5/scenarios/node, which its services know: the
 // second copy of the key is the newer, the second of the trust list is damaged,
 // and there are no network settings.
-static void add_node_files(struct image_file *files, size_t *count)
+static struct image_file *file_named(struct image_file *files, size_t count, const char *path);
+
+static void set_node_files(struct image_file *files, size_t count)
 {
     enum { COPY = 128 };
     static const struct {
@@ -514,8 +516,9 @@ static void add_node_files(struct image_file *files, size_t *count)
             die("a node file does not fit");
         if (copies[i].damaged)
             bytes[i][n - 1] ^= 1;
-        files[(*count)++] =
-            (struct image_file){.path = copies[i].path, .data = bytes[i], .size = COPY};
+        struct image_file *f = file_named(files, count, copies[i].path);
+        f->data = bytes[i];
+        f->size = COPY;
     }
 }
 
@@ -590,7 +593,7 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     }
 
     if (sc && sc->node_files)
-        add_node_files(files, &count);
+        set_node_files(files, count);
 
     uint8_t *image = xalloc(IMAGE_SIZE);
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
