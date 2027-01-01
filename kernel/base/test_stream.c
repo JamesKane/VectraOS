@@ -458,7 +458,7 @@ static void test_warm(void)
     CHECK(exclude(0x10, 0x10, 0) == VX_OK);
     uint64_t u = stream(top, 100), s = stream(top, 1), m = memory(4, 0, 0);
     CHECK(iommu_warm_begin() == VX_BUSY); // an unconfined stream
-    CHECK(CALL(destroy, u) == VX_OK); // its holder's word for the device
+    CHECK(CALL(destroy, u) == VX_OK);     // its holder's word for the device
     settle();
     CHECK(iommu_warm_begin() == VX_OK);
     CHECK(attach(s, m, 4, 3) == VX_BUSY);
