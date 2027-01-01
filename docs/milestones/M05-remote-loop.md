@@ -16,7 +16,7 @@ M6 then has nothing left to invent but hardware.
 |---|---|
 | `net`: Ethernet, ARP/NDP, IPv4/IPv6, DHCP, ICMP, UDP, TCP, `/net` with grants ([services §3.1](../design/services.md)); `ndb` (`cs`, `dns`, [services §3.2](../design/services.md)) | SNTP (M12); TLS client (not in RC1: [scope](../architecture/scope.md) does not ask for it) |
 | `factotum`: what `noise-ik` and the node key need, per-client scope ([services §3.5](../design/services.md)) | keys kept on a volume, consent prompts, lock screen (M9, M10) |
-| `gate`: Noise, trust list, built-in session operations, then 9P export and import ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11) |
+| `gate`: Noise, trust list, built-in session operations, then 9P export and import, read-only ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11); writing and the rest of 9P (M9) |
 | operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` (M8) |
 | warm boot; heartbeat-gated watchdog; unconfirmed-boot deadline | real devices (M6) |
 | ESP service (reads FAT32, overwrites file data in place), `update`, trial modes | NVMe (M7); FAT32 create, rename and remove (with `fatfs`) |
@@ -198,10 +198,10 @@ How `vx` does its part (`tools/vx`), added after the record above:
 
 Moved out of M5:
 
-- From `import` (9P, built after the record above): writing, watch, `.vx`
-  extensions, saved imports, name resolution, and a place in any namespace but
-  gate's own `/n`. `ctl` has `import` and `unimport` alone
-  ([services §3.3](../design/services.md)). `export` is built, read-only.
+- To M9 (owner, 2027-01-01): writing through `export` and `import`, per-export
+  key lists, `ctl export`, the `.vx` extensions, saved imports, import by host
+  name and a place in other namespaces; and of `net`, `/net/log`, `ether0`, TCP
+  SACK, IPv6 fragments and route metrics.
 - `/data/lib/ndb/local` waits for the volume (M9).
 - A multicast filter in virtio-net, which IPv6 needs on hardware (M6).
 

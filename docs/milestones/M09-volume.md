@@ -17,6 +17,14 @@ program installed on the volume runs with no more authority than its record.
 | `vx disk`, `vx fsck` (check and free-space rebuild) | on-device installer (decision 6) |
 | trusted store users, volume apps ([system](../design/system.md) §7.3, §16 Grants) | settings service (M11); USB and SD volumes, `ramdisk` if no test needs it (M12) |
 | `factotum` kept keys on the volume ([services](../design/services.md) §3.5) | format or version checks on disk (M13) |
+| the rest of 9P `export` and `import`, and of `net`, moved from M5 (owner, 2027-01-01): see below | |
+
+**Moved from M5.** 9P: writing through `export` and `import`, per-export key
+lists, `ctl export`, the `.vx` extensions (rename, truncate, sync, attributes,
+watch), saved imports, import by host name, and an import seen outside `gate`'s
+own `/n` ([services §3.3](../design/services.md)). `net`: `/net/log` and
+`ether0`, TCP SACK, IPv6 fragments, route metrics
+([services §3.1](../design/services.md)).
 
 ## Needs
 
