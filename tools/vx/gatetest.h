@@ -15,3 +15,8 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port);
 // port: committed when the host reconnects, or left to fall back.
 const char *update_peer(struct config *c, const char *arch, uint16_t port, bool falls_back,
                         const char *dir, const char *stamp);
+// The node as gate_files made it, named "test" at the forwarded port, and
+// VX_HOME set to the host's.
+void gate_node(struct config *c, const char *arch, uint16_t port);
+// A public key for a second trust entry, as hex.
+void gate_done_key(char out[65]);

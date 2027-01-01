@@ -3,7 +3,9 @@
 //
 //   status  one line a device (§3.8):
 //             pci:SSSS:BB:DD.F ids=VVVV:DDDD class=CC.SS.PP state=unbound
-//   ctl     the endpoint holder's: grant records (nodeserve_command)
+//   ctl     the endpoint holder's: grant records (nodeserve_command), and
+//           "shutdown". "restart NAME" (and a debug build's words) are the
+//           holder's or a client's granted `ctl`: `grant devmgr ctl`.
 //
 // Started with the lease on all hardware (VX_START_LEASE), where the firmware's
 // tables start ("rsdp N") and the endpoint to serve. Each other argument is one
@@ -63,6 +65,12 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         drivers_shutdown();
         return NODE_OK;
     }
+    // Opening the file is no authority: every `use devmgr` can. What commands a
+    // driver, and the grants below, is the holder's or a granted word's.
+    const struct nodetree_session *who = nodetree_caller(devmgr.tree);
+    bool commands = !nodetree_session_grant(who) || nodeserve_has_word(&devmgr.serve, who, "ctl");
+    if (!commands)
+        return NODE_ERROR_DENIED;
     if (n > 8 && n - 8 < sizeof name && !memcmp(text, "restart ", 8)) {
         size_t length = text[n - 1] == '\n' ? n - 9 : n - 8;
         memcpy(name, text + 8, length);

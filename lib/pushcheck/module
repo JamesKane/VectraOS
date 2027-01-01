@@ -1,0 +1,7 @@
+# What a pushed program's manifest may ask (M05-2). No I/O.
+name pushcheck
+kind lib
+targets user
+src pushcheck.c
+deps rt manifest
+test test_pushcheck.c

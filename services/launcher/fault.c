@@ -3,6 +3,7 @@
 // §7.3, kernel §4.3). A faulting thread waits in the kernel while its registers,
 // backtrace and code map are recorded; then its domain ends with 0x46.
 #include "internal.h"
+#include "push.h"
 
 #if defined(__aarch64__)
 typedef struct vx_regs_arm64 regs_t;
@@ -255,8 +256,10 @@ void kernel_ready(void *ctx, uint64_t bits)
             fault(&in);
         } else if (in.msg.tag == VX_TAG_DOMAIN_GONE && in.cookie & COOKIE_CHILD) {
             struct child *c = child_of(in.cookie);
-            if (c)
+            if (c) {
+                push_child_ended(c);
                 child_ended(c);
+            }
         } else if (in.msg.tag == VX_TAG_DOMAIN_GONE) {
             ended(in.cookie & 0xffff, (uint32_t)(in.cookie >> 16));
         }

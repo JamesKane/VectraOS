@@ -4,7 +4,7 @@
 // whether a trust list reached the disk. update.c is them; conn.c gives them the
 // connection.
 #pragma once
-#include "gate.h"
+#include "transfer.h"
 
 // ---- update.c ----
 
@@ -20,14 +20,9 @@ void update_drained(struct conn *c); // all that waited has been written
 void update_closed(struct conn *c);
 void update_esp_gone(void); // the session with esp is about to be dropped
 
-// ---- conn.c ----
+// ---- conn.c, besides what transfer.h has ----
 
 unsigned conn_index(const struct conn *c);
-void conn_answer(struct conn *c, enum gp_status status, const char *text); // the last word
+void conn_final(struct conn *c, enum gp_status status, const char *text); // the last word
 bool conn_reply(struct conn *c, enum gp_status status, const char *text);
-bool conn_record(struct conn *c, enum gw_type type, const void *body, size_t n);
-void conn_flush(struct conn *c);
-void conn_finish(struct conn *c); // closes once all is written
-void conn_buffer(struct conn *c, uint8_t *buffer, size_t capacity); // for what comes next
-void conn_read(struct conn *c);                                     // reads on
 void conn_status(struct conn *c, const char *boot, size_t boot_n, const char *esp, size_t esp_n);

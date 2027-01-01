@@ -80,7 +80,7 @@ static void task_answer(struct task *t, enum gp_status status, const char *text)
     struct conn *c = t->conn;
     task_end(t);
     release(c);
-    conn_answer(c, status, text);
+    conn_final(c, status, text);
 }
 
 // A fid on the link for the task, walked to `path` by the batch begun.
@@ -214,10 +214,11 @@ static void panic_read(struct rpc *r, int32_t result, const struct node_batch_re
         return;
     if (!n) {
         task_end(t);
-        conn_finish(c);
+        conn_last(c);
+        conn_send(c);
         return;
     }
-    conn_flush(c);
+    conn_send(c);
 }
 
 static void panic_next(struct task *t)
@@ -300,7 +301,7 @@ static void upload_answer(enum gp_status status, const char *text)
 {
     struct conn *c = up.conn;
     upload_end();
-    conn_answer(c, status, text);
+    conn_final(c, status, text);
 }
 
 static const char *upload_op(void)
@@ -360,7 +361,7 @@ static void wrote_piece(struct rpc *r, int32_t result, const struct node_batch_r
     memmove(up.staging, up.staging + n, up.fill);
     if (up.paused && up.fill < PAUSE) {
         up.paused = false;
-        conn_read(up.conn);
+        conn_read_more(up.conn);
     }
     if (up.conn)
         pump();
@@ -492,7 +493,7 @@ static void upload(struct conn *c, bool loader, const struct gw_request *r)
         return;
     }
     // The request's words are done with: data records are larger than it was.
-    conn_buffer(c, up.frames, sizeof up.frames);
+    conn_expect_data(c, up.frames, sizeof up.frames);
 }
 
 bool update_data(struct conn *c, const uint8_t *data, size_t n, bool end)
@@ -559,7 +560,7 @@ bool update_request(struct conn *c, enum gc_op op, const struct gw_request *r)
         return true;
     }
     if (gate.alone) {
-        conn_answer(c, GP_BUSY, "another such operation is running");
+        conn_final(c, GP_BUSY, "another such operation is running");
         return true;
     }
     char command[96];
@@ -574,7 +575,7 @@ bool update_request(struct conn *c, enum gc_op op, const struct gw_request *r)
         else if (r->count == 3 && !strcmp(r->word[1], "other"))
             n = vx_snprintf(command, sizeof command, "reboot other %s", r->word[2]);
         else {
-            conn_answer(c, GP_BAD, "reboot [other N]");
+            conn_final(c, GP_BAD, "reboot [other N]");
             return true;
         }
     } else {
@@ -582,7 +583,7 @@ bool update_request(struct conn *c, enum gc_op op, const struct gw_request *r)
         return true;
     }
     if (n >= 48) { // what the launcher takes
-        conn_answer(c, GP_BAD, "an argument is too long");
+        conn_final(c, GP_BAD, "an argument is too long");
         return true;
     }
     operate(c, command);

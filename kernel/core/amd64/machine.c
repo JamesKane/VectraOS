@@ -35,6 +35,7 @@ enum {
     IDT_ENTRIES = 256,
     // The local APIC's registers, as 32-bit words.
     APIC_TPR = 0x80 / 4,
+    APIC_ID = 0x20 / 4,
     APIC_EOI = 0xb0 / 4,
     APIC_SPURIOUS = 0xf0 / 4,
     APIC_ICR = 0x300 / 4,
@@ -83,6 +84,9 @@ static_assert(offsetof(struct cpu, self) == CPU_SELF && offsetof(struct cpu, reg
 
 static struct cpu cpus[VX_CORES_MAX];
 static unsigned running = 1;
+// Cores asked to start, whether or not they answered in time: one that arrives
+// late is halted in the old kernel's text.
+static unsigned started = 1;
 static uint64_t kernel_region, kernel_root, counter_hz, apic_hz;
 static volatile uint32_t *apic;
 
@@ -288,8 +292,13 @@ void machine_park_if_stopped(void)
 {
     if (!atomic_load(&stopping))
         return;
-    // An NMI can find a core already here (stop_nmi).
-    unsigned core = machine_core();
+    // An NMI can find a core already here (stop_nmi), and can find one with the
+    // user's GS (around each swapgs): which core this is comes from its APIC.
+    unsigned core = 0;
+    uint32_t id = apic[APIC_ID] >> 24;
+    while (core + 1 < running && cpus[core].apic != id)
+        core++;
+    wrmsr(MSR_GS_BASE, (uintptr_t)&cpus[core]); // it does not go back to user
     if (atomic_exchange(&down[core], true))
         return;
     atomic_fetch_add(&parked, 1);
@@ -619,11 +628,6 @@ bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *)
     return ok;
 }
 
-size_t machine_warm_kept(struct boot_span *, size_t)
-{
-    return 0;
-}
-
 bool machine_iommu_stop(void)
 {
     return true; // none is driven here
@@ -640,7 +644,7 @@ static void jump(const struct warm_jump *j)
 {
     // The other cores halt in code about to be overwritten, where an SMI would
     // resume them: INIT leaves them waiting for the next kernel's start-up.
-    for (unsigned i = 1; i < running; i++)
+    for (unsigned i = 1; i < started; i++)
         apic_send(cpus[i].apic, 0x4500);
     wait_ns(10000000);
     apic[APIC_TIMER] = 1u << 16;
@@ -1207,6 +1211,7 @@ bool machine_core_boot(const struct bootinfo *info, unsigned index, uint64_t sta
     atomic_store(&answered, 0);
     uint32_t id = (uint32_t)info->cpu[index];
     cpus[index].apic = id;
+    started = index + 1;
     apic_send(id, 0x4500); // INIT
     wait_ns(10000000);
     for (int i = 0; i < 2 && !atomic_load(&claim[index]); i++) {

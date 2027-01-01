@@ -60,7 +60,6 @@ bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info);
 void machine_warm_release(struct warm_jump *j);
 // Memory no later kernel may be given, which hardware may go on using. Returns
 // how many spans there are.
-size_t machine_warm_kept(struct boot_span *out, size_t max);
 // Every other core stops, and the boot core is held to make the jump.
 void machine_warm_stop(void);
 // With them stopped: every IOMMU unit off. False if one would not.

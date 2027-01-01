@@ -20,10 +20,12 @@ extern const char __image_start[];
 static struct panic_header *record; // the reserved range, or null
 static uint64_t image;
 static bool reset;
-static _Atomic bool warming; // the jump is under way: any core's panic resets
 static char message[512];
 static size_t length;
 static _Atomic unsigned owner; // the panicking core + 1
+// Set in it by a warm boot, in the one store that takes the machine: the jump is
+// under way, and any core\'s panic resets.
+#define WARMING (1u << 31)
 // Not on the stack, which may be what failed.
 static struct vx_log_record logs[TAIL];
 static struct trace_record traces[TAIL * 4];
@@ -98,7 +100,7 @@ void panic_halt(void)
 {
     unsigned none = 0, me = machine_core() + 1;
     if (!atomic_compare_exchange_strong(&owner, &none, me)) {
-        if (atomic_load(&warming))
+        if (none & WARMING)
             machine_reset(); // the core that owns it may wait on this one
         if (none != me)
             machine_halt_in_panic(); // another core is writing
@@ -144,10 +146,9 @@ void panic_warm(const struct warm_jump *j)
 {
     // A panic that got there first has the machine.
     unsigned none = 0;
-    if (!atomic_compare_exchange_strong(&owner, &none, machine_core() + 1))
+    if (!atomic_compare_exchange_strong(&owner, &none, (machine_core() + 1) | WARMING))
         machine_halt();
     reset = true;
-    atomic_store(&warming, true);
     machine_warm_stop();
     replay();
     if (!machine_iommu_stop()) {

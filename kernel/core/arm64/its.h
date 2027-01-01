@@ -18,7 +18,7 @@ void its_core_start(unsigned core, volatile uint32_t *redist);
 bool its_stop(void);
 // The tables a core may go on reading, where LPIs cannot be turned off: no later
 // kernel may use that memory.
-size_t its_kept(struct boot_span *out, size_t max);
+bool its_can_stop(void);
 // The page a device writes its messages to, 0 without an ITS.
 uint64_t its_doorbell(void);
 // The CPU interface, from machine.c.

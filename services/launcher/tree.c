@@ -5,6 +5,7 @@
 #include <textrec/textrec.h>
 #include "internal.h"
 #include "nodefiles.h"
+#include "push.h"
 #include "update.h"
 #include "warm.h"
 
@@ -96,6 +97,7 @@ static void status(void *ctx, struct nodetree_text *out)
     for (unsigned u = 0; u < L.units; u++)
         nodetree_printf(out, "%s %s restarts %u\n", L.unit[u].m->service,
                         super_state_name(L.super.unit[u].state), L.super.unit[u].restarts);
+    nodetree_printf(out, "warm %u\n", warm_count());
 }
 
 // ---- /proc/N ----
@@ -536,6 +538,7 @@ void tree_setup(void)
     nodetree_add_text(launcher, "ctl", nullptr, control, nullptr);
     nodetree_add_text(machine, "ctl", nullptr, machine_control, nullptr);
     warm_setup(machine);
+    push_setup(launcher);
     nodetree_add_text(L.proc, "memory", memory_text, nullptr, nullptr);
     nodetree_set_post(L.proc, register_child, nullptr);
     nodetree_set_post(srv, post, nullptr);

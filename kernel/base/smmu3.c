@@ -530,6 +530,18 @@ static bool poll_for(struct smmu3 *u, uint32_t at, uint32_t mask, uint32_t want)
     return true;
 }
 
+// For the stop: every other core is stopped, and machine_spin would park this
+// one with them.
+static bool poll_alone(struct smmu3 *u, uint32_t at, uint32_t mask, uint32_t want)
+{
+    uint64_t end = machine_now() + POLL_NS;
+    while ((rd(u, at) & mask) != want) {
+        if (machine_now() > end)
+            return false;
+    }
+    return true;
+}
+
 static bool set_cr0(struct smmu3 *u, uint32_t value)
 {
     wr(u, R_CR0, value);
@@ -676,10 +688,14 @@ struct iommu_unit *smmu3_unit(struct smmu3 *u)
 
 bool smmu3_stop(struct smmu3 *u)
 {
-    if (!abort_all(u) || !set_cr0(u, 0))
+    wr(u, R_GBPA, GBPA_ABORT | GBPA_UPDATE);
+    if (!poll_alone(u, R_GBPA, GBPA_UPDATE, 0))
+        return false;
+    wr(u, R_CR0, 0);
+    if (!poll_alone(u, R_CR0ACK, UINT32_MAX, 0))
         return false;
     wr(u, R_IRQ_CTRL, 0);
-    return poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 0);
+    return poll_alone(u, R_IRQ_CTRLACK, UINT32_MAX, 0);
 }
 
 void smmu3_reset(void)

@@ -2,13 +2,15 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include "push.h"
 #include "remote.h"
 #include "vx.h"
 
 static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
                             " [--release] [--control] [--slots]"
                             " | telemetry [--site [PATH]]\n"
-                            "       vx key | status|log|... NODE";
+                            "       vx key | status|log|... NODE\n"
+                            "       vx push|run|warmboot NODE ...";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -188,8 +190,10 @@ int main(int argc, char **argv)
         die("%s", usage);
     const char *command = argv[1];
     if (!strcmp(command, "telemetry"))
-        return telemetry(argc - 2, argv + 2);        // builds nothing, so takes no lock
-    int remote = remote_command(argc - 1, argv + 1); // nor does talking to a node
+        return telemetry(argc - 2, argv + 2);      // builds nothing, so takes no lock
+    int remote = push_command(argc - 1, argv + 1); // nor does talking to a node
+    if (remote < 0)
+        remote = remote_command(argc - 1, argv + 1);
     if (remote >= 0)
         return remote;
     if (!strcmp(command, "update") || !strcmp(command, "update-loader"))

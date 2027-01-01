@@ -31,7 +31,6 @@
 #endif
 
 #define RANGES_MAX ((KERNEL_REGION_IMAGE - KERNEL_REGION_RANGES) / sizeof(struct memory_range))
-#define KEPT_MAX 258 // every core's table and the shared one
 
 // The next kernel's note, which the kernel now running looks for.
 [[gnu::used, gnu::retain, gnu::section(".note.vectra.bootinfo"), gnu::aligned(4)]]
@@ -39,7 +38,6 @@ static const struct bootinfo_note note = BOOTINFO_NOTE(VX_BOOT_STAMP);
 
 static const struct bootinfo *boot;
 static atomic_flag busy = ATOMIC_FLAG_INIT; // one warm boot at a time
-static struct boot_span kept[KEPT_MAX];
 static struct warm_jump jump;
 
 void warm_init(const struct bootinfo *info)
@@ -172,9 +170,6 @@ static uint32_t describe(struct staging *s)
     random_read(info->entropy, sizeof info->entropy);
     info->entropy_bytes = sizeof info->entropy;
 
-    size_t n = machine_warm_kept(kept, KEPT_MAX);
-    if (n > KEPT_MAX)
-        return VX_LIMIT;
     struct memmap map = {.range = (struct memory_range *)(region + KERNEL_REGION_RANGES),
                          .capacity = RANGES_MAX};
     const struct boot_span images[] = {
@@ -183,7 +178,7 @@ static uint32_t describe(struct staging *s)
         {s->node.pa, s->node.size},
     };
     warm_map(&map, machine_phys(boot->ranges), boot->range_count, boot->kernel_region, images,
-             sizeof images / sizeof *images, kept, n);
+             sizeof images / sizeof *images, nullptr, 0);
     if (map.overflow)
         return VX_LIMIT;
     info->ranges = boot->kernel_region + KERNEL_REGION_RANGES;

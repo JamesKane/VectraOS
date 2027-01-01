@@ -30,3 +30,9 @@ char *remote_status(const char *node);
 void remote_host_public(uint8_t out[32]);
 // Sets a node's line in `nodes`, replacing one of the same name.
 void remote_node_set(const char *name, const char *address, const uint8_t key[32]);
+
+// For push.c: the host user's private key (made if there is none), random
+// bytes, and a node of `nodes` by name.
+void remote_key(uint8_t out[32]);
+void remote_random(uint8_t *out, size_t n);
+void remote_find(const char *name, char **address, uint8_t key[32]);

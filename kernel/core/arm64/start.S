@@ -370,7 +370,16 @@ warm_code_start:
     b.hs 3f
     stp xzr, xzr, [x9], #16
     b 2b
-3:  mrs x11, ctr_el0
+3:  dsb sy
+    // Caches off first: while C is set the core may bring a line of the region
+    // back at any time after it was invalidated.
+    mrs x11, sctlr_el1
+    bic x11, x11, #(1 << 0)         // M
+    bic x11, x11, #(1 << 2)         // C
+    bic x11, x11, #(1 << 12)        // I
+    msr sctlr_el1, x11
+    isb
+    mrs x11, ctr_el0
     ubfx x11, x11, #16, #4
     mov x12, #4
     lsl x12, x12, x11               // the data line's size
@@ -381,12 +390,6 @@ warm_code_start:
     cmp x9, x10
     b.lo 4b
     dsb sy
-    mrs x11, sctlr_el1
-    bic x11, x11, #(1 << 0)         // M
-    bic x11, x11, #(1 << 2)         // C
-    bic x11, x11, #(1 << 12)        // I
-    msr sctlr_el1, x11
-    isb
     tlbi vmalle1
     dsb nsh
     ic iallu

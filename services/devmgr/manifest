@@ -3,7 +3,8 @@
 service devmgr
 program devmgr
 describe devices and their drivers
-export
+# Per client: a grant's words say who may command a driver.
+export per-client
 shutdown ctl shutdown
 resource mmio
 loads

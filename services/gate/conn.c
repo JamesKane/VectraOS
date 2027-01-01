@@ -3,16 +3,18 @@
 // of net's, taken from /net/tcp/N/listen, with the state machine of
 // lib/gateconn over it. factotum answers its handshake; the key it then names
 // is looked up before any byte goes back.
+#include "transfer.h"
 #include "update.h"
 
-#define READ_MAX 2048u  // of one read of the socket
-#define WRITE_MAX 8192u // of one write
-#define LOG_MAX 8192u   // of one read of the log
-#define OUT 16384u      // what waits to be written
+#define READ_MAX 2048u   // of one read of the socket
+#define READ_BULK 32768u // and of one while it carries a push
+#define WRITE_MAX 8192u  // of one write
+#define LOG_MAX 8192u    // of one read of the log
+#define OUT 16384u       // what waits to be written
 #define STALL (120 * GC_SECOND)
 
 struct conn {
-    bool used, closing, logging;
+    bool used, closing, logging, bulk;
     struct gc gc;
     uint8_t in[GC_REQUEST_BUFFER];
     // The conversation: the open of listen owns it.
@@ -70,6 +72,7 @@ static void close_conn(struct conn *c)
 {
     if (!c->used)
         return;
+    transfer_closed(c);
     c->used = false;
     update_closed(c);
     rpc_cancel(&c->read);
@@ -141,6 +144,8 @@ static void wrote(struct rpc *r, int32_t result, const struct node_batch_reply *
     flush(c);
     if (c->used && c->logging)
         log_next(c);
+    if (c->used)
+        transfer_wrote(c);
     if (c->used && !c->length)
         update_drained(c);
 }
@@ -340,6 +345,11 @@ static void request(struct conn *c, const struct gc_item *item)
                 log_next(c);
         }
         return;
+    case GC_OP_PUSH:
+    case GC_OP_RUN:
+    case GC_OP_WARMBOOT:
+        transfer_request(c, op, &r);
+        return;
     case GC_OP_TRUST:
     case GC_OP_UNTRUST:
         trust_op(c, op, &r);
@@ -438,12 +448,19 @@ static void input(struct conn *c, const uint8_t *data, size_t n)
             drop(c, item.why);
             return;
         case GC_DATA:
+            if (!update_data(c, item.data, item.length, false) &&
+                !transfer_data(c, item.data, item.length)) {
+                drop(c, "data nobody asked for");
+                return;
+            }
+            break;
         case GC_END:
-            if (update_data(c, item.data, event == GC_END ? 0 : item.length, event == GC_END))
-                break;
-            [[fallthrough]];
+            if (!update_data(c, item.data, 0, true) && !transfer_end(c)) {
+                drop(c, "data nobody asked for");
+                return;
+            }
+            break;
         default:
-            // Data no operation asked for.
             drop(c, "a record out of place");
             return;
         }
@@ -451,6 +468,11 @@ static void input(struct conn *c, const uint8_t *data, size_t n)
 }
 
 static void read_next(struct conn *c);
+
+static bool may_read(const struct conn *c)
+{
+    return !update_paused(c) && transfer_may_read(c);
+}
 
 static void received(struct rpc *r, int32_t result, const struct node_batch_reply *reply)
 {
@@ -462,7 +484,7 @@ static void received(struct rpc *r, int32_t result, const struct node_batch_repl
         return;
     }
     input(c, data, n);
-    if (c->used && !update_paused(c))
+    if (c->used && may_read(c))
         read_next(c);
 }
 
@@ -471,19 +493,20 @@ static void read_next(struct conn *c)
     if (c->read.busy)
         return;
     struct node_builder *b = rpc_build();
-    node_build_read(b, c->fid_data, 0, update_read_max(c, READ_MAX), NODE_IO_FLAGS_WAIT);
+    node_build_read(b, c->fid_data, 0, update_read_max(c, c->bulk ? READ_BULK : READ_MAX),
+                    NODE_IO_FLAGS_WAIT);
     if (!rpc_send(&c->read, LINK_NET, 0, received, c))
         close_conn(c);
 }
 
-// ---- for update.c ----
+// ---- for push.c and update.c ----
 
 unsigned conn_index(const struct conn *c)
 {
     return index_of(c);
 }
 
-void conn_answer(struct conn *c, enum gp_status status, const char *text)
+void conn_final(struct conn *c, enum gp_status status, const char *text)
 {
     answer(c, status, text);
 }
@@ -498,25 +521,37 @@ bool conn_record(struct conn *c, enum gw_type type, const void *body, size_t n)
     return record(c, type, body, n);
 }
 
-void conn_flush(struct conn *c)
+void conn_send(struct conn *c)
 {
     flush(c);
 }
 
-void conn_finish(struct conn *c)
+// Unlike conn_final, an OK reply does not end the connection.
+void conn_answer(struct conn *c, enum gp_status status, const char *text)
+{
+    if (reply_with(c, status, text))
+        flush(c);
+}
+
+void conn_last(struct conn *c)
 {
     c->closing = true;
-    flush(c);
 }
 
-void conn_buffer(struct conn *c, uint8_t *buffer, size_t capacity)
+bool conn_room(const struct conn *c, size_t n)
 {
+    return sizeof c->out - c->length >= n;
+}
+
+void conn_expect_data(struct conn *c, uint8_t *buffer, size_t capacity)
+{
+    c->bulk = true;
     gc_buffer(&c->gc, buffer, capacity);
 }
 
-void conn_read(struct conn *c)
+void conn_read_more(struct conn *c)
 {
-    if (c->used)
+    if (c->used && may_read(c))
         read_next(c);
 }
 
@@ -594,7 +629,7 @@ static void met(struct rpc *r, int32_t result, const struct node_batch_reply *re
     if (c) {
         uint64_t now = gate_now();
         c->used = true;
-        c->closing = c->logging = c->has_key = false;
+        c->closing = c->logging = c->has_key = c->bulk = false;
         c->length = c->sent = 0;
         c->opened = now;
         c->fid_call = listener.fid_call;

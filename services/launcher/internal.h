@@ -93,7 +93,7 @@ struct post {
 };
 
 // What the worker does in one go: it waits for services, the loop never does.
-enum job_kind { JOB_NONE, JOB_START, JOB_REVOKE, JOB_SHUTDOWN, JOB_SRV };
+enum job_kind { JOB_NONE, JOB_START, JOB_REVOKE, JOB_SHUTDOWN, JOB_SRV, JOB_PUSH };
 
 struct job_write {
     int server;

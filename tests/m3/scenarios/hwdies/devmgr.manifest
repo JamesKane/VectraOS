@@ -2,7 +2,7 @@
 service devmgr
 program devmgr
 arg die
-export
+export per-client
 resource mmio
 loads
 mount /bin bootfs/bin

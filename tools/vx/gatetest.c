@@ -316,6 +316,23 @@ static const char *limits(uint16_t port)
     return failure;
 }
 
+void gate_node(struct config *c, const char *arch, uint16_t port)
+{
+    uint8_t node[NOISE_KEY];
+    crypto_x25519_public(node, node_private);
+    if (setenv("VX_HOME", home_of(c, arch, "host"), 1))
+        die("cannot set VX_HOME");
+    remote_node_set("test", fmt("127.0.0.1:%u", port), node);
+}
+
+void gate_done_key(char out[65])
+{
+    uint8_t private[NOISE_KEY], public[NOISE_KEY];
+    fresh(private, sizeof private);
+    crypto_x25519_public(public, private);
+    gw_key_format(public, out);
+}
+
 const char *gate_peer(struct config *c, const char *arch, uint16_t port)
 {
     signal(SIGPIPE, SIG_IGN);

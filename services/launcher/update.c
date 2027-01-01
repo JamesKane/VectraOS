@@ -485,11 +485,13 @@ static enum node_error stored_read(void *ctx, void *open, uint64_t offset, uint8
 static void boot_text(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
+    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
     nodetree_printf(out,
-                    "slot=%c\ntrial=%u\nwarm=%u\nconfirmed=%u\ndeadline=%llu\nmode=%s\nbuild=%s\n",
+                    "slot=%c\ntrial=%u\nwarm=%u\nconfirmed=%u\ndeadline=%llu\nmode=%s\nbuild=%s\nabi=%016llx\n",
                     u.facts.slot == 1 ? 'b' : 'a', u.facts.trial, u.facts.warm_boots,
                     unconfirmed_boot() ? 0u : 1u,
-                    (unsigned long long)launcher_deadline_left(), u.mode, u.build);
+                    (unsigned long long)launcher_deadline_left(), u.mode, u.build,
+                    (unsigned long long)support->abi_stamp);
 }
 
 static void panic_file(void *ctx, struct nodetree_text *out)
