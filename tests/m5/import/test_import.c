@@ -236,6 +236,12 @@ static void reading(void)
     CHECK(finish() == 0);
     CHECK(RESULT(c, 1, stat)->stat.size == 5 && read_is(c, 2, "deep\n"));
 
+    // A pure read is answered with the bytes too, not with none.
+    node_build_read(&c->b, 1, 0, 100, NODE_IO_FLAGS_PURE);
+    start();
+    pump();
+    CHECK(finish() == 0 && read_is(c, 0, "deep\n"));
+
     node_build_walk(&c->b, 0, 2, "n/host");
     node_build_readdir(&c->b, 2, 0, 100, NODE_FIELDS_NAME);
     CHECK(run() == 0);

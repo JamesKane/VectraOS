@@ -167,7 +167,7 @@ struct nodetree_file_ops {
     enum node_error (*open)(void *ctx, void **open);
     void (*close)(void *ctx, void *open);
     enum node_error (*sync)(void *ctx); // null: nothing to keep
-    bool pure;                          // reading has no side effect and never waits
+    bool pure;                          // reading has no side effect and never waits (but to fetch)
     // size is what stat says and does not bound a read; such a file takes no
     // watch. read may return NODETREE_PENDING, as write may.
     bool size_hint;

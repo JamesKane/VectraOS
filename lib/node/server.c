@@ -552,7 +552,9 @@ static int read_callbacks(struct nodetree_batch *b, struct fid *f, const struct 
     uint32_t count = 0;
     e = n->ops->read(n->ctx, f->open, op->offset, data, max, &count);
     if (e == NODE_ERROR_WOULD_BLOCK || e == NODETREE_PENDING) {
-        if (pure)
+        // A pure read is not held for something to happen, only for what is
+        // being fetched from elsewhere.
+        if (pure && e != NODETREE_PENDING)
             return give(b, data, 0);
         if (e != NODETREE_PENDING && !(op->flags & NODE_IO_FLAGS_WAIT))
             return e;

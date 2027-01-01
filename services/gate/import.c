@@ -404,7 +404,8 @@ static void cloned(struct rpc *r, int32_t result, const struct node_batch_reply 
     size_t k = vx_snprintf(command, sizeof command, "connect %s", m->address);
     struct node_builder *b = rpc_build();
     node_build_walk(b, 0, m->fid_ctl, at);
-    node_build_write(b, m->fid_ctl, 0, command, k, 0); // held until it is or is not
+    // Held until it is connected or is not.
+    node_build_write(b, m->fid_ctl, 0, command, k, NODE_IO_FLAGS_WAIT);
     if (!rpc_send(&m->step, LINK_NET, gate_now() + DIAL_WAIT, connected, m))
         lose(m, NODE_ERROR_IO, "net is not there");
 }

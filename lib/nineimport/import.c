@@ -345,7 +345,10 @@ static enum node_error file_read(void *ctx, void *open, uint64_t offset, uint8_t
     return NODETREE_PENDING;
 }
 
-static const struct nodetree_file_ops file_ops = {.size = file_size,
+// pure: a read by offset of the peer's file, so that what reads whole files
+// (ns_read_file) reads these.
+static const struct nodetree_file_ops file_ops = {.pure = true,
+                                                  .size = file_size,
                                                   .open = file_open,
                                                   .close = file_close,
                                                   .read = file_read,

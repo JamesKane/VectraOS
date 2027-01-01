@@ -1,0 +1,4 @@
+# The program the import boot scenario runs (services §3.3).
+name importcheck
+src importcheck.c
+deps ns node session wire queue ring urt sys abi elf rt

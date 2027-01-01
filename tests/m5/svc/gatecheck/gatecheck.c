@@ -103,10 +103,16 @@ int vx_main(void)
         return 2;
     bool refused = no_grant(ns);
     vx_print("vx-check: m5.gate.no-grant %s", refused ? "pass" : "fail");
+    // Nor without the word `admin` may it have gate import anything.
+    static const char command[] = "import tcp!10.0.2.2!1 host";
+    bool no_import =
+        ns_write_file(ns, "/svc/gate/ctl", command, sizeof command - 1) == NODE_ERROR_DENIED &&
+        ns_write_file(ns, "/svc/gate/ctl", "unimport host", 13) == NODE_ERROR_DENIED;
+    vx_print("vx-check: m5.gate.no-import %s", no_import ? "pass" : "fail");
     bool again = restarts(ns);
     vx_print("vx-check: m5.gate.restarts %s", again ? "pass" : "fail");
     vx_print("gatecheck: the host may begin");
     bool done = wait_log(ns, "gate: trust: set done");
     vx_print("vx-check: m5.gate.host-done %s", done ? "pass" : "fail");
-    return refused && again && done ? 0 : 1;
+    return refused && no_import && again && done ? 0 : 1;
 }

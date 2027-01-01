@@ -1,0 +1,9 @@
+service importcheck
+program importcheck
+use log
+use gate
+# What lets it write gate's ctl (services §3.3).
+grant gate admin
+mount /n gate/n
+mount /etc bootfs/etc
+until

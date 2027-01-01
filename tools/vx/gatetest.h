@@ -8,7 +8,10 @@
 // Keys made for this run, under the build directory: the node key and the trust
 // list with the host's public key, as files of the image. Sets VX_HOME to a
 // directory of the run's own.
-void gate_files(struct config *c, const char *arch, struct image_file *files, size_t count);
+void gate_files(struct config *c, const char *arch, bool import, struct image_file *files,
+                size_t count);
+// The public key of the node that gate_files last made.
+void gate_node_public(uint8_t out[32]);
 // The host's side, against the port forwarded to gate. Null: all was well.
 const char *gate_peer(struct config *c, const char *arch, uint16_t port);
 // `vx status` through a port relayed to gate's link-local IPv6 address.
