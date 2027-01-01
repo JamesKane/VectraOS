@@ -1,0 +1,9 @@
+# The network service (M5; services §3.1). One of the remote set. Of devmgr it
+# has only the device directory, not ctl. Optional: without devmgr it serves a
+# tree with no link.
+service net
+program net
+describe the network
+export
+restart always
+mount /dev devmgr/dev optional

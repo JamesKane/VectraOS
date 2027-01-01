@@ -1,0 +1,8 @@
+# net on QEMU's user network (M5): an address by DHCP, TCP out to the network's
+# echo (guestfwd), TCP in from the host (hostfwd), and net's restart.
+service check
+program netcheck
+mount /net net
+use devmgr
+resource launcher
+until

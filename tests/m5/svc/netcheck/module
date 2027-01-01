@@ -1,0 +1,4 @@
+# The program the net boot scenario runs (M5; services §3.1).
+name netcheck
+src netcheck.c
+deps ns node session wire queue ring urt sys abi elf rt
