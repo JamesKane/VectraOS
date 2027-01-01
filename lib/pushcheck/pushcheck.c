@@ -5,13 +5,19 @@
 #define GATE_PORT 17019u // gate's: a pushed program may not take its place
 
 // "dial [pattern]" and "listen N": N a port, not gate's and not a pattern, so
-// that it cannot stand in for a service of the remote set. No "inspect".
+// that it cannot stand in for a service of the remote set. No "inspect": the
+// word after dial is its pattern, proto!host!port, and nothing else.
 static const char *net_words(const char *const *word, unsigned count)
 {
     for (unsigned i = 0; i < count; i++) {
         if (!strcmp(word[i], "dial")) {
-            if (i + 1 < count && strcmp(word[i + 1], "dial") && strcmp(word[i + 1], "listen"))
-                i++;
+            if (i + 1 < count && strcmp(word[i + 1], "dial") && strcmp(word[i + 1], "listen")) {
+                unsigned parts = 1;
+                for (const char *p = word[++i]; *p; p++)
+                    parts += *p == '!';
+                if (parts != 3)
+                    return "a dial pattern that is not proto!host!port";
+            }
             continue;
         }
         if (strcmp(word[i], "listen"))
@@ -40,6 +46,11 @@ const char *push_manifest_refused(const struct manifest *m, const char *program)
         const struct manifest_wire *w = &m->wires[i];
         if (!w->name || (strcmp(w->service, "log") && strcmp(w->service, "net")))
             return "a service other than log and net";
+        // Each wire is a grant of its own, and net bounds conversations by grant.
+        for (unsigned j = 0; j < i; j++) {
+            if (!strcmp(m->wires[j].service, w->service))
+                return "two wires to one service";
+        }
     }
     for (unsigned i = 0; i < m->grant_count; i++) {
         const struct manifest_grant *g = &m->grants[i];

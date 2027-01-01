@@ -4,6 +4,6 @@
 name inet
 kind lib
 targets user
-src inet.c udp.c tcp.c dhcp.c
+src inet.c udp.c tcp.c dhcp.c scope.c
 deps rt sha256
-test test_inet.c test_tcp.c test_dhcp.c
+test test_inet.c test_tcp.c test_dhcp.c test_scope.c
