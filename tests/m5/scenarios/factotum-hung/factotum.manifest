@@ -1,0 +1,5 @@
+# In factotum's place, under its name: it answers, then stops.
+service factotum
+program testsvc
+arg hang
+export per-client

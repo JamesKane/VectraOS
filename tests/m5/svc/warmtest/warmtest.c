@@ -180,6 +180,12 @@ static int second(const char *what)
         EXPECT(!ns_read_file(ns, "/node/trust", text, sizeof text, &got));
         EXPECT(got == sizeof TRUST - 1 && !memcmp(text, TRUST, got));
         verdict("node-files");
+        // QEMU's machines have no watchdog, and status says so (platform §4.2).
+        static char boot_facts[256];
+        size_t length = 0;
+        EXPECT(!ns_read_file(ns, "/svc/launcher/boot", boot_facts, sizeof boot_facts - 1, &length));
+        EXPECT(has(boot_facts, "watchdog=none\n"));
+        verdict("no-watchdog");
     }
     // The devices were left so that drivers can take them again.
     int32_t disk = NODE_ERROR_NOT_FOUND, net = NODE_ERROR_NOT_FOUND;
@@ -208,7 +214,7 @@ static int second(const char *what)
     if (!strncmp(what, "commit-panic", 13)) {
         EXPECT(machine("confirm") == 0);
         verdict("committed");
-        nap(100); // the console
+        nap(100);                    // the console
         vx_print("test: panic.now"); // the command line makes the kernel panic here
         nap(60000);
     }

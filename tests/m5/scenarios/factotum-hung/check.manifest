@@ -1,0 +1,6 @@
+# Reads gate's status until gate stops answering.
+service check
+program testsvc
+arg gate-silent
+use gate
+until

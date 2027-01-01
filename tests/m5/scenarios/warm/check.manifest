@@ -8,4 +8,5 @@ resource machine
 resource node-key
 resource node-trust
 use devmgr
+resource launcher
 until

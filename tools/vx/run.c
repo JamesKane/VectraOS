@@ -160,6 +160,7 @@ struct scenario {
     bool fails;           // the system is to stop with an error: expect says which
     bool resets;          // it is to reset the machine, which ends the run
     bool halts;           // it is to panic and stay halted, and not reset
+    bool no_rng;          // the machine has no virtio-rng
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
@@ -385,6 +386,7 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vx-check: m5.warm.stamp-refused pass", "vx-check: m5.warm.accepted pass",
                 "vectra: warm boot 1", "vx-check: m5.warm.node-files pass",
                 "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass",
+                "vx-check: m5.warm.no-watchdog pass", "devmgr: bus mastering off on",
                 "vx-check: m5.warm.devmgr-refused pass"}},
     {.name = "launcher: warm boot, deadline",
      .faults = true,
@@ -417,6 +419,37 @@ static const struct scenario launcher_scenarios[] = {
      .halts = true,
      .expect = {"vectra: warm boot 1", "vx-check: m5.warm.committed pass",
                 "panic: test.panic: driven"}},
+    // gate stops answering when what it needs does (M05-1 §4.2): a program that
+    // hangs stands in for factotum, then for net.
+    {.name = "launcher: gate, factotum hung",
+     .record = {ON_A},
+     .cmdline = {"test.unconfirmed\n"},
+     .slot = 'a',
+     .system = "factotum-hung",
+     .node_files = true,
+     .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
+                "vx-check: m5.gate.silent pass",
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
+    {.name = "launcher: gate, net hung",
+     .record = {ON_A},
+     .cmdline = {"test.unconfirmed\n"},
+     .slot = 'a',
+     .system = "net-hung",
+     .node_files = true,
+     .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
+                "vx-check: m5.gate.silent pass",
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
+    // No entropy source (M05-1 §7): factotum is never ready, and says why. arm64
+    // alone: amd64's boot stage refuses a processor without RDRAND.
+    {.name = "launcher: no seed",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "seedless",
+     .node_files = true,
+     .no_rng = true,
+     .arch = "arm64",
+     .expect = {"factotum: no randomness", "launcher: factotum failed: restarted too often"}},
     // The remote loop's front door (M05-1): vx on the host, through hostfwd,
     // against gate and factotum (tools/vx/gatetest.c).
     // Update, trial, commit and fallback (M05-3), over gate, esp and the real
@@ -1181,8 +1214,10 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, fmt("if=pflash,format=raw,readonly=on,file=%s", firmware));
     push(&a, "-drive");
     push(&a, fmt("file=%s,format=raw,if=none,id=d", image));
-    push(&a, "-device");
-    push(&a, "virtio-rng-pci");
+    if (!(sc && sc->no_rng)) {
+        push(&a, "-device");
+        push(&a, "virtio-rng-pci");
+    }
     // A disk for the system's own driver, behind a root port: it has a
     // function-level reset there, and its DMA goes through the unit.
     const char *scratch = fmt("%s/%s/%s-scratch.img", c->build_dir, c->variant, arch);

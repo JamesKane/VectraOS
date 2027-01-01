@@ -1,0 +1,5 @@
+# In net's place, under its name: it answers, then stops.
+service net
+program testsvc
+arg hang
+export per-client
