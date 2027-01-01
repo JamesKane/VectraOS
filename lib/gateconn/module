@@ -1,0 +1,9 @@
+# One connection of the remote loop (M05-1 §4.1), either end: the handshake's
+# steps, the order of records, the deadline and the pings; and the operations
+# and who may ask for them (§3.2). No I/O and no randomness.
+name gateconn
+kind lib
+targets user
+src conn.c ops.c
+deps rt sha256 crypto noise gatewire
+test test_gateconn.c
