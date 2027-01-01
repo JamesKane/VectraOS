@@ -54,7 +54,7 @@ find_dir VX_LLD_BIN ld.lld /opt/homebrew/opt/lld@$MAJOR/bin /opt/homebrew/opt/ll
     /usr/local/opt/lld@$MAJOR/bin /usr/local/opt/lld/bin "$VX_LLVM_BIN"
 export VX_LLVM_BIN VX_LLD_BIN
 
-LIBS="elf sha256 ifhash modfile image slot bootimg idl crypto noise gatewire gateconn pushwire fat32"
+LIBS="elf sha256 ifhash modfile image slot bootimg remoteset idl crypto noise gatewire gateconn pushwire fat32"
 exe=build/host/vx
 dirs="tools/vx lib/rt/include"
 for l in $LIBS; do dirs="$dirs lib/$l"; done

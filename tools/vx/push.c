@@ -106,6 +106,10 @@ static bool send_files(int fd, struct gc *c, struct exchange *x)
 {
     static uint8_t out[GW_PREFIX + 1 + CHUNK + CRYPTO_TAG];
     x->sent_at = now();
+    uint64_t total = 0, sent = 0;
+    for (unsigned i = 0; i < x->files; i++)
+        total += x->file[i].item.size;
+    bool paused = false;
     for (unsigned i = 0; i < x->files; i++) {
         const struct file *f = &x->file[i];
         for (uint64_t at = 0; at < f->item.size; at += CHUNK) {
@@ -113,6 +117,11 @@ static bool send_files(int fd, struct gc *c, struct exchange *x)
             size_t k = gc_send(c, GW_DATA, f->data + at, n, out, sizeof out, now());
             if (!k || !send_all(fd, out, k))
                 return false;
+            sent += n;
+            if (!paused && sent * 2 >= total) {
+                paused = true;
+                remote_pause();
+            }
         }
     }
     size_t k = gc_send(c, GW_END, nullptr, 0, out, sizeof out, now());
@@ -451,6 +460,7 @@ static int warmboot_operation(const struct node *node, int argc, char **argv)
         die("%s: no status", node->name);
     if (files) {
         one_build(kernel, bootfs);
+        remote_set_check(bootfs->data, bootfs->item.size);
         int status = push_files(node, file, files);
         if (status)
             return status;

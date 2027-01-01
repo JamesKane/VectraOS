@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+#include <remoteset/remoteset.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -285,6 +286,7 @@ static int session(int fd, const uint8_t node[NOISE_KEY], enum gc_op op, const c
                 break;
             switch (e) {
             case GC_OPEN:
+                remote_pause();
                 n = gc_send(&c, GW_REQUEST, body, body_length, out, sizeof out, now());
                 send_all(fd, out, n);
                 requested = true;
@@ -337,6 +339,27 @@ char *remote_status(const char *node)
     return converse(node, GC_OP_STATUS, words, 1, &io) ? nullptr : text;
 }
 
+void remote_set_check(const uint8_t *bootfs, size_t size)
+{
+    const char *why = remote_set_missing(bootfs, size);
+    if (!why)
+        return;
+    if (!getenv("VX_FORCE_REMOTE_SET"))
+        die("refused: %s", why);
+    fprintf(stderr, "vx: sent though %s\n", why);
+}
+
+void remote_pause(void)
+{
+    const char *path = getenv("VX_PAUSE");
+    if (!path)
+        return;
+    fprintf(stderr, "vx: paused\n");
+    fflush(stderr);
+    while (access(path, F_OK))
+        usleep(50000);
+}
+
 static const char *digest(const struct remote_file *f)
 {
     uint8_t hash[32];
@@ -353,6 +376,9 @@ static const char *digest(const struct remote_file *f)
 int remote_update(const char *node, const char *const *settings, unsigned count,
                   const struct remote_file *file, unsigned files)
 {
+    for (unsigned i = 0; i < files; i++)
+        if (!strcmp(file[i].name, "bootfs.img"))
+            remote_set_check(file[i].data, file[i].size);
     const char *word[GW_WORDS_MAX] = {"update"};
     unsigned n = 1;
     bool tries = false, mode = false;

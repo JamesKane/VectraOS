@@ -31,6 +31,13 @@ void remote_host_public(uint8_t out[32]);
 // Sets a node's line in `nodes`, replacing one of the same name.
 void remote_node_set(const char *name, const char *address, const uint8_t key[32]);
 
+// Refuses (die) a boot image without the remote set (remote-loop R3).
+// VX_FORCE_REMOTE_SET=1 sends it anyway, for the test of the fallback.
+void remote_set_check(const uint8_t *bootfs, size_t size);
+// For tests of a dropped link: with VX_PAUSE=PATH, says "vx: paused" and waits
+// until PATH exists.
+void remote_pause(void);
+
 // For push.c: the host user's private key (made if there is none), random
 // bytes, and a node of `nodes` by name.
 void remote_key(uint8_t out[32]);
