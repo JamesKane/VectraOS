@@ -136,7 +136,7 @@ static void enumerate(struct machine *m, struct segment *s)
             f->parent += (uint32_t)first;
         // A bridge forwards for what is behind it; a display keeps what firmware
         // may have it scanning out.
-        if (!f->bridge && f->class_code != 0x03)
+        if (pci_sweepable(f))
             pci_master_off(&s->ops, f);
     }
 }

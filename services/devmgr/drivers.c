@@ -52,6 +52,7 @@ static struct {
     struct vx_images images;
     struct nodetree *tree;
     bool stopped; // ordered shutdown has begun (§4.5): nothing is bound again
+    struct machine *machine;
 } drivers;
 
 // ---- the tree (§3.8) ----
@@ -581,9 +582,29 @@ bool drivers_restart(const char *name)
     return did;
 }
 
+// §4.5 step 3, for the functions no driver was given too.
+static void sweep(struct machine *m)
+{
+    size_t swept = 0;
+    for (unsigned k = 0; k < m->segments; k++) {
+        const struct segment *s = &m->segment[k];
+        if (!pci_sweep(&s->ops, s->number, m->function, m->functions, &swept))
+            continue;
+        for (size_t i = 0; i < m->functions; i++) {
+            const struct pci_function *f = &m->function[i];
+            if (f->segment == s->number && pci_sweepable(f) && pci_pending(&s->ops, f))
+                vx_print("devmgr: %04x:%02x:%02x.%u may still write", f->segment, f->bus, f->device,
+                         f->function);
+        }
+    }
+    vx_print("devmgr: bus mastering off on %zu functions", swept);
+}
+
 // Ordered shutdown (§4.5): stop binding, ask every driver to quiesce at once,
 // 2 s shared, then end them, which turns off their devices' bus mastering and
-// lets go of their streams.
+// lets go of their streams, then the sweep. There are no providers to stop after
+// them (a record that needs one is not bound), and resetting platform devices and
+// cutting power are a board's (M6).
 void drivers_shutdown(void)
 {
     uint64_t until = devmgr_now() + STOP_NS;
@@ -625,6 +646,7 @@ void drivers_shutdown(void)
         if (b->instance.stream)
             vx_print("devmgr: %s may still write", b->record->name);
     }
+    sweep(drivers.machine);
     vx_print("devmgr: drivers stopped");
 }
 
@@ -663,6 +685,7 @@ bool drivers_fault(const char *name, uint64_t bit)
 
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree)
 {
+    drivers.machine = m;
     drivers.loop = loop;
     drivers.tree = tree;
     struct treenode *root = nodetree_root(tree);

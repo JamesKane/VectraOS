@@ -255,6 +255,31 @@ void pci_enable(const struct pci_ops *ops, const struct pci_function *f)
        rd(ops, bdf, CFG_COMMAND, 2) | COMMAND_MEMORY | COMMAND_MASTER | COMMAND_INTX_OFF);
 }
 
+bool pci_pending(const struct pci_ops *ops, const struct pci_function *f)
+{
+    return f->express &&
+           (rd(ops, pci_bdf(f), f->express + EXP_DEVICE_STATUS, 2) & EXP_TRANSACTIONS_PENDING);
+}
+
+size_t pci_sweep(const struct pci_ops *ops, uint16_t segment, const struct pci_function *f,
+                 size_t n, size_t *swept)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (f[i].segment == segment && pci_sweepable(&f[i])) {
+            pci_master_off(ops, &f[i]);
+            ++*swept;
+        }
+    }
+    for (unsigned ms = 0;; ms++) {
+        size_t pending = 0;
+        for (size_t i = 0; i < n; i++)
+            pending += f[i].segment == segment && pci_sweepable(&f[i]) && pci_pending(ops, &f[i]);
+        if (!pending || ms == 500)
+            return pending;
+        ops->sleep_us(ops->ctx, 1000);
+    }
+}
+
 // True once it has no request outstanding.
 static bool drained(const struct pci_ops *ops, const struct pci_function *f)
 {

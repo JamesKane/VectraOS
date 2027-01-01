@@ -64,6 +64,22 @@ static inline uint32_t pci_requester(const struct pci_function *f)
 size_t pci_enumerate(const struct pci_ops *ops, uint16_t segment, uint8_t first, uint8_t last,
                      struct pci_function *out, size_t max, size_t *left_out);
 
+// Whether bus mastering goes off on a function nothing drives: a bridge forwards
+// for what is behind it, and a display keeps what may be scanned out.
+static inline bool pci_sweepable(const struct pci_function *f)
+{
+    return !f->bridge && f->class_code != 0x03;
+}
+
+// True if it has a transaction outstanding (PCI Express device status).
+bool pci_pending(const struct pci_ops *ops, const struct pci_function *f);
+
+// Drivers §4.5 step 3: bus mastering off on every sweepable function of the
+// segment, then at most 500 ms, shared, for what is outstanding. *swept counts
+// them; returns how many still have a transaction pending.
+size_t pci_sweep(const struct pci_ops *ops, uint16_t segment, const struct pci_function *f,
+                 size_t n, size_t *swept);
+
 // Bus mastering off; the rest of the command register as it was.
 void pci_master_off(const struct pci_ops *ops, const struct pci_function *f);
 // Memory decode on, the rest as it was.

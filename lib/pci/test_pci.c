@@ -206,9 +206,37 @@ static void test_stop(void)
     CHECK(!(get(&models[1], 0x04, 2) & 4));
 }
 
+// Shutdown's sweep: every function but bridges, drivers or none, one wait shared.
+static void test_sweep(void)
+{
+    build();
+    struct pci_function f[8];
+    CHECK(pci_enumerate(&ops, 0, 0, 1, f, 8, nullptr) == 4);
+    for (unsigned i = 0; i < n_models; i++)
+        put(&models[i], 0x04, 2, 0x6);
+    models[0].pending_ms = 100;
+    size_t swept = 0, bridges = 0;
+    slept_us = 0;
+    CHECK(pci_sweep(&ops, 0, f, 4, &swept) == 0);
+    CHECK(slept_us >= 100000 && slept_us <= 500000);
+    for (unsigned i = 0; i < 4; i++) {
+        bridges += f[i].bridge;
+        struct model *m = model_of(pci_bdf(&f[i]));
+        CHECK(!!(get(m, 0x04, 2) & 4) == !pci_sweepable(&f[i]));
+    }
+    CHECK(bridges && swept == 4 - bridges);
+
+    // One that never drains is counted, and the wait ends.
+    models[0].pending_ms = 1000000;
+    slept_us = 0;
+    CHECK(pci_sweep(&ops, 0, f, 4, &swept) == 1);
+    CHECK(slept_us == 500000);
+}
+
 int main(void)
 {
     test_enumerate();
     test_stop();
+    test_sweep();
     return TEST_RESULT();
 }
