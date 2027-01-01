@@ -9,6 +9,7 @@
 #define BOOTINFO_MAGIC UINT64_C(0x31544F4F425856) // "VXBOOT1"
 #define BOOTINFO_CPUS 256
 #define BOOTINFO_ECAMS 64
+#define BOOTINFO_KEPT 8
 
 // The kernel region: 8 MiB, 2 MiB aligned, within one GiB (kernel §3.12).
 // The last 64 KiB hold the panic record (kernel §4.5): no boot clears them.
@@ -34,6 +35,9 @@ enum memory_kind : uint32_t {
     MEMORY_UNUSABLE,
     MEMORY_KERNEL,
     MEMORY_BOOTFS, // the images handed to the kernel
+    // An IOMMU unit may still be reading it: no kernel allocates it, whether or
+    // not it takes the unit over (M04-2 §4.8).
+    MEMORY_KEPT,
 };
 
 struct memory_range {
@@ -51,6 +55,23 @@ enum console_kind : uint32_t {
 
 struct boot_span {
     uint64_t address, size;
+};
+
+// What a kernel left for a unit with reserved streams, which the next one
+// adopts: a header, a stream table's first level (or the whole of a linear
+// one), its second level (empty for a linear one) and two banks of reserved
+// domains.
+enum kept_part : uint32_t {
+    KEPT_HEADER,
+    KEPT_TABLE,
+    KEPT_TABLES,
+    KEPT_BANKS,
+    KEPT_PARTS,
+};
+
+struct boot_kept {
+    uint64_t unit; // its registers' base
+    struct boot_span span[KEPT_PARTS];
 };
 
 struct bootinfo {
@@ -104,6 +125,10 @@ struct bootinfo {
     uint32_t pm1a_control, s5_type;
     uint64_t start_page; // two pages below 1 MiB, for starting cores
     uint32_t ioapic_gsi_base, reserved4;
+
+    // Made by a kernel, carried by each warm boot; none from a boot stage.
+    struct boot_kept kept[BOOTINFO_KEPT];
+    uint32_t kepts, reserved5;
 };
 static_assert(sizeof(struct bootinfo) < KERNEL_REGION_RANGES - KERNEL_REGION_BOOTINFO);
 static_assert(offsetof(struct bootinfo, ranges) == 24);

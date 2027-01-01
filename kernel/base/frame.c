@@ -6,7 +6,7 @@
 #include <rt/panic.h>
 #include <rt/string.h>
 
-#define REGIONS 32
+#define REGIONS 64 // kept memory cuts free runs
 #define CACHE 64
 #define NONE UINT32_MAX
 #define ORPHANED (1u << 31)

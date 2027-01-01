@@ -304,7 +304,8 @@ static uint64_t ram_top(const struct memory_range *ranges, uint32_t count)
     uint64_t top = 0;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t kind = ranges[i].kind;
-        if ((kind == MEMORY_FREE || kind == MEMORY_KERNEL || kind == MEMORY_BOOTFS) &&
+        if ((kind == MEMORY_FREE || kind == MEMORY_KERNEL || kind == MEMORY_BOOTFS ||
+             kind == MEMORY_KEPT) &&
             ranges[i].base + ranges[i].size > top)
             top = ranges[i].base + ranges[i].size;
     }
