@@ -12,6 +12,7 @@
 #include <gateconn/gateconn.h>
 #include <sha256/sha256.h>
 
+#include "export.h"
 #include "remote.h"
 #include "vx.h"
 
@@ -23,7 +24,8 @@ static const char usage[] = "usage: vx key\n"
                             "       vx update NODE [tries=N] [mode=confirmed|auto|manual]\n"
                             "       vx update-loader NODE\n"
                             "       vx trust NODE KEY ROLES NAME\n"
-                            "       vx untrust NODE KEY";
+                            "       vx untrust NODE KEY\n"
+                            "       vx export NODE TREE ls|cat|stat [PATH]";
 
 static char *home(void)
 {
@@ -134,7 +136,7 @@ static uint64_t now(void)
     return (uint64_t)t.tv_sec * GC_SECOND + (uint64_t)t.tv_nsec;
 }
 
-static int dial(const char *address)
+int remote_dial(const char *address)
 {
     const char *colon = strrchr(address, ':');
     // A bare IPv6 address has more than one: it takes the default port. One with
@@ -328,7 +330,7 @@ static int converse(const char *name, enum gc_op op, const char *const *words, u
     uint8_t node[NOISE_KEY];
     remote_find(name, &address, node);
     signal(SIGPIPE, SIG_IGN);
-    int fd = dial(address);
+    int fd = remote_dial(address);
     int status = session(fd, node, op, words, count, io);
     close(fd);
     return status;
@@ -425,6 +427,8 @@ int remote_command(int argc, char **argv)
 {
     if (!strcmp(argv[0], "update") || !strcmp(argv[0], "update-loader"))
         return from_disk(argc, argv);
+    if (!strcmp(argv[0], "export"))
+        return export_command(argc, argv);
     if (!strcmp(argv[0], "key")) {
         if (argc != 1)
             die("%s", usage);

@@ -1,0 +1,23 @@
+# gate as shipped, with a second export for the scenario: the boot image, which
+# has directories to walk and files larger than a message.
+service gate
+program gate
+describe the remote loop front door
+export
+restart always
+mount /net net
+use factotum
+use log
+# What `export` may serve to a host: each mount under /export, and no other tree
+# of gate's. The log is what `vx log` already gives every listed key.
+mount /export/log log
+mount /export/boot bootfs
+# The boot disk's service: updates go to it. Not of the remote set, so a session
+# holds without it.
+use esp optional
+grant esp status update loader
+grant net listen 17019
+grant factotum proto=noise-ik role=server
+resource node-trust
+# To report service states in status, and for commit and reboot later.
+resource launcher

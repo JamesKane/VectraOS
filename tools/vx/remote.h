@@ -36,3 +36,5 @@ void remote_node_set(const char *name, const char *address, const uint8_t key[32
 void remote_key(uint8_t out[32]);
 void remote_random(uint8_t *out, size_t n);
 void remote_find(const char *name, char **address, uint8_t key[32]);
+// A TCP connection to `host[:port]`; ends the program if there is none.
+int remote_dial(const char *address);

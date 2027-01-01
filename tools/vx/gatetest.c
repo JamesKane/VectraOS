@@ -14,6 +14,7 @@
 #include <gateconn/gateconn.h>
 #include <slot/slot.h>
 
+#include "exporttest.h"
 #include "gatetest.h"
 #include "remote.h"
 
@@ -409,6 +410,15 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
     if (failure)
         return failure;
 
+    // Trees served over 9P, to any listed key.
+    failure = export_peer();
+    if (failure)
+        return failure;
+    RUN(host, 0, "seq=", "export", "test", "log", "cat", "log");
+    RUN(host, 0, "manifests", "export", "test", "boot", "ls");
+    RUN(host, 1, "no such export", "export", "test", "factotum", "ls");
+    RUN(other, 1, "closed with no reply", "export", "test", "log", "ls");
+
     // Roles and the list.
     RUN(host, 1, "stamp: the running build is", "commit", "test", "stamp=0000000000000000");
     RUN(host, 1, "that would leave no admin", "untrust", "test", own);
@@ -416,6 +426,7 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
     RUN(other, 0, "trust=2", "status", "test");
     RUN(other, 1, "role does not allow", "reboot", "test");
     RUN(other, 1, "role does not allow", "trust", "test", own, "terminal", "x");
+    RUN(other, 0, "slots=", "export", "test", "log", "cat", "status");
 
     // Untrusting a key closes what it has open: its log ends.
     static struct command watching;
