@@ -53,6 +53,21 @@ static const struct rule {
     {"lib/sys/*", TM_USERLAND},
     {"lib/urt/*", TM_USERLAND},
     {"lib/wire/*", TM_USERLAND},
+    {"lib/authik/*", TM_USERLAND},
+    {"lib/crypto/*", TM_USERLAND},
+    {"lib/dns/*", TM_USERLAND},
+    {"lib/espcore/*", TM_USERLAND},
+    {"lib/fat32/*", TM_USERLAND},
+    {"lib/gateconn/*", TM_USERLAND},
+    {"lib/gatepolicy/*", TM_USERLAND},
+    {"lib/gatewire/*", TM_USERLAND},
+    {"lib/inet/*", TM_USERLAND},
+    {"lib/ndbfile/*", TM_USERLAND},
+    {"lib/nineexport/*", TM_USERLAND},
+    {"lib/ninep/*", TM_USERLAND},
+    {"lib/noise/*", TM_USERLAND},
+    {"lib/pushcheck/*", TM_USERLAND},
+    {"lib/pushwire/*", TM_USERLAND},
 
     {"boot/*", TM_SHARED},
     {"lib/acpi/*", TM_SHARED},
@@ -72,6 +87,7 @@ static const struct rule {
     {"lib/ifhash/*", TM_VX},
     {"lib/image/*", TM_VX},
     {"lib/modfile/*", TM_VX},
+    {"lib/remoteset/*", TM_VX},
 };
 
 enum tm_group tm_classify(const char *path)
@@ -84,6 +100,10 @@ enum tm_group tm_classify(const char *path)
     static const char *const other[] = {".s", ".asm", ".cc", ".cpp", ".hpp", ".rs", ".py"};
     const char *dot = strrchr(path, '.');
     if (!dot)
+        return TM_NOT_SOURCE;
+    // The scripts that write a library's test vectors are run by hand: no part
+    // of what is built, like any shell script.
+    if (!fnmatch("lib/*/gen_vectors.py", path, 0))
         return TM_NOT_SOURCE;
     if (!strcmp(dot, ".inc"))
         return strstr(path, "/host/") ? TM_NOT_SOURCE : TM_UNKNOWN;
