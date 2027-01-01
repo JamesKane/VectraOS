@@ -19,7 +19,7 @@ bool manifest_decode(const uint8_t *b, size_t n, struct manifest *out)
     uint16_t arch = get16(b + 6);
     uint32_t size = get32(b + 8), count = get32(b + 12);
     if ((arch != MANIFEST_ARM64 && arch != MANIFEST_AMD64) || count > MANIFEST_FILES_MAX ||
-        size != HEADER + count * ENTRY + 4 || size != n)
+        size != HEADER + count * ENTRY + 4 || size > n)
         return false;
     if (get32(b + size - 4) != slot_crc32(b, size - 4))
         return false;

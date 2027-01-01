@@ -1,0 +1,8 @@
+# The map of M05-3 §2 against volumes that the host's disk maker writes, whole
+# and damaged. It is not lib/fat32's own test because lib/image builds only for
+# the host.
+name fat32-image
+kind lib
+targets host
+deps fat32 image slot rt
+test test_fat32.c
