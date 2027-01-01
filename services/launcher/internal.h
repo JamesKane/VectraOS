@@ -27,8 +27,12 @@ enum {
     SERVICE_BUDGET = 8192, // pages a service may use
     SERVICE_PRIORITY = 5,
     SERVICE_MAX_PRIORITY = 8,
-    COMMAND_MAX = GRANT_PATH_MAX + 64,
+    // A grant line: its words quoted, which at most doubles them and adds two.
+    COMMAND_MAX = GRANT_PATH_MAX + 64 + 3 * GRANT_WORDS_MAX,
 };
+
+static_assert(MANIFEST_GRANT_BYTES_MAX == GRANT_WORDS_MAX);
+static_assert(NODESERVE_WORDS >= GRANT_WORDS_MAX);
 
 // Grant records whose server is the launcher's own trees.
 #define SERVER_LAUNCHER UINT32_MAX

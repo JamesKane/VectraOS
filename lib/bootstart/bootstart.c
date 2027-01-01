@@ -10,7 +10,7 @@
 #define LAUNCHER_PAGES 98304
 
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
-                                  uint64_t *code, const char **why)
+                                  struct handle *node_files, uint64_t *code, const char **why)
 {
     *code = 1;
     *why = "the boot image";
@@ -29,19 +29,23 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
     const struct vx_grant_spec grants[] = {
         {VX_START_BOOT_IMAGE, boot_image, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
         {VX_START_LOG, log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
+        // Read only, and not to be passed on.
+        {VX_START_NODE_FILES, *node_files, VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
     };
-    const struct vx_program program = {.elf = e.data,
-                                       .elf_size = e.size,
-                                       .name = "launcher",
-                                       .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC |
-                                                      VX_AUTH_HEARTBEAT | VX_AUTH_HARDWARE,
-                                       .max_priority = 32,
-                                       .budget_pages = LAUNCHER_PAGES,
-                                       .grants = grants,
-                                       .grant_count = sizeof grants / sizeof *grants};
+    const struct vx_program program = {
+        .elf = e.data,
+        .elf_size = e.size,
+        .name = "launcher",
+        .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC | VX_AUTH_HEARTBEAT | VX_AUTH_HARDWARE,
+        .max_priority = 32,
+        .budget_pages = LAUNCHER_PAGES,
+        .grants = grants,
+        .grant_count = sizeof grants / sizeof *grants - !node_files->value};
     struct handle domain;
     status = vx_launch(self, &program, &domain, why);
     vx_unmap(self, at, info.a * PAGE);
+    if (node_files->value)
+        vx_close(node_files);
     if (status != VX_OK)
         return status;
     struct vx_domain_status s;

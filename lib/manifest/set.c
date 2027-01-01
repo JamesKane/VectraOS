@@ -76,6 +76,15 @@ static bool wires(struct set *s, const struct manifest *m)
             continue;
         if (at < 0 || !s->m[at]->per_client)
             return FAIL(s, m, g->line, "service '%s' is not per-client", g->service);
+        // All the words a service is granted travel in one record.
+        size_t bytes = 0;
+        for (unsigned k = 0; k <= i; k++) {
+            const struct manifest_grant *other = &m->grants[k];
+            for (unsigned w2 = 0; is(other->service, g->service) && w2 < other->count; w2++)
+                bytes += strlen(m->words[other->first + w2]) + 1;
+        }
+        if (bytes > MANIFEST_GRANT_BYTES_MAX)
+            return FAIL(s, m, g->line, "too many 'grant' words for '%s'", g->service);
     }
     return true;
 }
@@ -125,6 +134,7 @@ bool manifest_set_check(const struct manifest *const *m, size_t n,
     if (n > MANIFEST_SET_MAX)
         return FAIL(&s, m[MANIFEST_SET_MAX], 1, "more than %u manifests", MANIFEST_SET_MAX);
     const struct manifest *hardware = nullptr;
+    const struct manifest *node[MANIFEST_RES_COUNT] = {};
     for (size_t i = 0; i < n; i++) {
         const struct manifest *a = m[i];
         int first = manifest_set_find(m, i, a->service);
@@ -140,6 +150,17 @@ bool manifest_set_check(const struct manifest *const *m, size_t n,
                 return FAIL(&s, a, a->resource_line[MANIFEST_RES_MMIO],
                             "'resource mmio' is already '%s''s", hardware->service);
             hardware = a;
+        }
+        static const enum manifest_resource files[] = {
+            MANIFEST_RES_NODE_KEY, MANIFEST_RES_NODE_TRUST, MANIFEST_RES_NODE_NET};
+        for (unsigned f = 0; f < sizeof files / sizeof *files; f++) {
+            enum manifest_resource r = files[f];
+            if (!manifest_has(a, r))
+                continue;
+            if (node[r])
+                return FAIL(&s, a, a->resource_line[r], "'resource %s' is already '%s''s",
+                            manifest_resource_name(r), node[r]->service);
+            node[r] = a;
         }
     }
     // Names are all different from here on.

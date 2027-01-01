@@ -46,9 +46,10 @@ void _start(const struct vx_start *start)
     say("userboot: up on %llu cores", (unsigned long long)support->cores);
     uint64_t code;
     const char *why;
+    struct handle node_files = {start->node_files};
     enum vx_status status =
         bootstart_launcher((struct handle){start->self_domain}, (struct handle){start->boot_image},
-                           (struct handle){start->log}, &code, &why);
+                           (struct handle){start->log}, &node_files, &code, &why);
     if (status != VX_OK)
         say("userboot: the launcher: %s answered %u", why, status);
     vx_domain_exit(code);

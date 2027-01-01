@@ -129,6 +129,9 @@ bool userboot_start(const struct bootinfo *info, struct domain *first, bool pani
             give_copy(first, machine_phys(info->node_files.address), info->node_files.size),
         .boot_facts = give_copy(first, &facts, sizeof facts),
     };
+    // The copy is userboot's: the pack, which holds the node key, goes (M05-1
+    // §2).
+    memset(machine_phys(info->node_files.address), 0, info->node_files.size);
     if (!start.self_domain || !start.boot_image || !start.log)
         return false;
     if (panic_record) {

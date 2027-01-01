@@ -4,4 +4,4 @@ name nodeserve
 kind lib
 targets user
 src serve.c ring.c
-deps node dispatch session wire queue ring urt sys abi rt
+deps node dispatch session wire queue ring textrec urt sys abi rt

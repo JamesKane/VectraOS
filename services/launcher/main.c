@@ -223,16 +223,6 @@ static void add_units(void)
         stop(&error);
     if (count > UNITS_MAX)
         vx_exits(1, "launcher: more services than it can run");
-    // `Clients.open` is not built yet (M5 has the first such service): giving
-    // its users the whole tree instead would be a wider grant than was written.
-    for (size_t i = 0; i < count; i++) {
-        const struct manifest *m = manifests[i];
-        if (m->per_client) {
-            manifest_fail(&error, m->file, m->service_line, "'export per-client' is not built yet");
-            stop(&error);
-        }
-    }
-
     // Units in start order, so that lib/super's indices are too.
     for (size_t i = 0; i < count; i++) {
         struct unit *unit = &L.unit[i];

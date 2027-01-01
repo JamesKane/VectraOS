@@ -4,6 +4,7 @@
 // one that is down (§5.1).
 #include <bootimg/bootimg.h>
 #include <session/session.h>
+#include <textrec/textrec.h>
 #include "internal.h"
 
 #define PROBE_WAIT (UINT64_C(30) * SUPER_SECOND)
@@ -35,6 +36,13 @@ static void grant_line(char out[COMMAND_MAX], const struct grant *g)
     char rights[8];
     size_t n = vx_snprintf(out, COMMAND_MAX, "grant %llu %s %s", (unsigned long long)g->id,
                            rights_text(g->rights, rights), g->path);
+    size_t cursor = 0;
+    const char *word;
+    while (n < COMMAND_MAX - 1 && (word = grant_word(g, &cursor))) {
+        out[n++] = ' ';
+        // No newline comes from a manifest's line, and COMMAND_MAX holds them all.
+        n += textrec_quote(out + n, COMMAND_MAX - n, word, strlen(word));
+    }
     out[n < COMMAND_MAX ? n : COMMAND_MAX - 1] = '\0';
 }
 
@@ -119,11 +127,11 @@ struct want {
     char mount[MANIFEST_NAME_MAX + 8];
     const char *mount_long; // a mount line's path
     bool create;
-    unsigned order; // 0 before, 1, 2 after
-    const struct manifest_grant *words;
+    unsigned order;    // 0 before, 1, 2 after
+    const char *words; // the service whose `grant` lines are its words
 };
 
-enum { WANTS = MANIFEST_WIRES_MAX + 3 };
+enum { WANTS = MANIFEST_WIRES_MAX + 6 };
 
 static unsigned wants(int u, struct want *out)
 {
@@ -166,10 +174,7 @@ static unsigned wants(int u, struct want *out)
         } else {
             want->mount_long = w->path;
         }
-        for (unsigned g = 0; g < m->grant_count; g++) {
-            if (!strcmp(m->grants[g].service, w->service))
-                want->words = &m->grants[g];
-        }
+        want->words = w->service;
         n++;
     }
     // Its environment (system §7.1) and the trees its resources name.
@@ -196,6 +201,24 @@ static unsigned wants(int u, struct want *out)
                                  .tree = "/svc/machine",
                                  .mount = "/svc/machine"};
     }
+    // The node files: each resource's directory, all at /node (M05-1 §3.4).
+    static const struct {
+        enum manifest_resource resource;
+        uint32_t rights;
+        const char *tree;
+    } node[] = {
+        {MANIFEST_RES_NODE_KEY, NODE_RIGHTS_READ, "/node/key"},
+        {MANIFEST_RES_NODE_TRUST, NODE_RIGHTS_READ | NODE_RIGHTS_WRITE, "/node/trust"},
+        {MANIFEST_RES_NODE_NET, NODE_RIGHTS_READ, "/node/net"},
+    };
+    for (unsigned k = 0; k < sizeof node / sizeof *node; k++) {
+        if (!manifest_has(m, node[k].resource))
+            continue;
+        out[n] = (struct want){
+            .server = SERVER_LAUNCHER, .rights = node[k].rights, .order = 1, .mount = "/node"};
+        subtree(out[n].tree, node[k].tree, "");
+        n++;
+    }
     return n;
 }
 
@@ -208,8 +231,13 @@ static unsigned record(int u, struct job_write *write)
         const struct want *w = &want[i];
         const char *words[MANIFEST_GRANT_WORDS_MAX];
         unsigned count = 0;
-        for (; w->words && count < w->words->count; count++)
-            words[count] = L.unit[u].m->words[w->words->first + count];
+        const struct manifest *m = L.unit[u].m;
+        for (unsigned g = 0; w->words && g < m->grant_count; g++) {
+            if (strcmp(m->grants[g].service, w->words))
+                continue;
+            for (unsigned k = 0; k < m->grants[g].count; k++)
+                words[count++] = m->words[m->grants[g].first + k];
+        }
         uint64_t id =
             grant_add(&L.grants, w->server, client_of(u), w->tree, w->rights, words, count);
         if (!id) {

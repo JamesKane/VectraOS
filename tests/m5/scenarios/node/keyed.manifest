@@ -1,0 +1,9 @@
+service keyed
+program nodesvc
+arg keyed
+use clerk
+grant clerk proto=noise-ik role=server
+grant clerk 'two words' 'it''s #1'
+resource node-key
+resource launcher
+until

@@ -1,0 +1,5 @@
+# The services of the node-files boot test (M05-1 §3.4, S8): its first argument
+# says which of them it is.
+name nodesvc
+src nodesvc.c
+deps ns nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

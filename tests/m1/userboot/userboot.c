@@ -1239,11 +1239,12 @@ static void run_programs(struct handle boot_image, struct handle log)
 }
 
 // The system as a whole, after the checks. The image of a timed run has none.
-static uint64_t run_launcher(struct handle boot_image, struct handle log)
+static uint64_t run_launcher(struct handle boot_image, struct handle log, struct handle node_files)
 {
     uint64_t code;
     const char *why;
-    enum vx_status status = bootstart_launcher((struct handle){self}, boot_image, log, &code, &why);
+    enum vx_status status =
+        bootstart_launcher((struct handle){self}, boot_image, log, &node_files, &code, &why);
     if (status == VX_UNSUPPORTED)
         return 0;
     if (status != VX_OK)
@@ -1314,7 +1315,9 @@ void _start(const struct vx_start *start)
     run_programs((struct handle){start->boot_image}, (struct handle){start->log});
     bench_idle();
 
-    CALL(domain_exit, run_launcher((struct handle){start->boot_image}, (struct handle){start->log}),
+    CALL(domain_exit,
+         run_launcher((struct handle){start->boot_image}, (struct handle){start->log},
+                      (struct handle){start->node_files}),
          0, 0, 0, 0, 0);
     for (;;) {
     }

@@ -395,6 +395,13 @@ static struct boot_span pack_node(const struct handover *h)
         panic("boot: the node files cannot be packed");
     void *at = pages(size);
     bootimg_write(at, size, files, n);
+    // The loader's buffers hold the node key: packed, they are wiped (M05-1 §2).
+    for (uint32_t i = 0; i < h->files && i < HANDOVER_FILES; i++) {
+        if (memcmp(h->file[i].name, "node/", 5) != 0)
+            continue;
+        memset((void *)h->file[i].address, 0, h->file[i].size);
+        clean((const void *)h->file[i].address, h->file[i].size);
+    }
     return (struct boot_span){(uint64_t)at, size};
 }
 
