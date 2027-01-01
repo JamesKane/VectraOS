@@ -288,7 +288,7 @@ void machine_park_if_stopped(void)
 {
     if (!atomic_load(&stopping))
         return;
-    // An NMI can find a core already here: it goes back to where it was.
+    // An NMI can find a core already here (stop_nmi).
     unsigned core = machine_core();
     if (atomic_exchange(&down[core], true))
         return;
@@ -303,6 +303,14 @@ void machine_park_if_stopped(void)
         jump(j);
     }
     machine_halt();
+}
+
+// The NMI of a stop. A core that stopped by itself first, from a spin, is
+// halted already when it comes, and goes back to where it was.
+static bool stop_nmi(void)
+{
+    machine_park_if_stopped(); // returns if not stopping, or down already
+    return atomic_load(&stopping);
 }
 
 void machine_reset(void)
@@ -1055,6 +1063,7 @@ void trap_user(uint64_t vector, uint64_t error, uint64_t address)
     if (vector >= 32) {
         interrupt(vector);
     } else if (vector == 2 || vector == 8 || vector == 18) {
+        // A core in user mode has not stopped yet: this halts it.
         if (vector == 2)
             machine_park_if_stopped();
         panic("exception %" VX_PRIu64 " from user mode", vector);
@@ -1079,8 +1088,8 @@ void trap_kernel(uint64_t vector, uint64_t error, uint64_t address, uint64_t fau
         interrupt(vector);
         return;
     }
-    if (vector == 2)
-        machine_park_if_stopped();
+    if (vector == 2 && stop_nmi())
+        return;
     panic("exception %" VX_PRIu64 ", error %" VX_PRIx64 " at %" VX_PRIx64 ", address %" VX_PRIx64,
           vector, error, address, fault);
 }
