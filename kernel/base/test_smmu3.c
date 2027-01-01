@@ -41,7 +41,24 @@ static struct {
         uint64_t va, pte;
     } tlb[TLB];
     bool hold, fail_next; // no command is taken; the next one is refused
+    bool die_at_tlbi;     // from a TLBI of everything on, nothing is taken
+    bool mute;            // CR0 is not acknowledged
+    bool stick;           // mute once something in CR0 has been
 } model;
+
+// The reserved masters, which read their ranges after every register write and
+// every command; none while empty.
+static struct watch {
+    uint32_t sid;
+    uint64_t base;
+} watch[4];
+static unsigned watches;
+static uint32_t watch_faults; // reads that did not get there
+
+// While set, the unit may read its tables in these and nowhere else.
+static const struct boot_kept *fence;
+
+static uint64_t host_clock_step; // while the unit is silent, time passes
 
 static void model_reset(void)
 {
@@ -59,6 +76,21 @@ static uint64_t *at_pa(uint64_t pa)
 {
     return machine_phys(pa);
 }
+
+// A table, descriptor or entry the unit reads for itself.
+static uint64_t *at_table(uint64_t pa)
+{
+    if (fence) {
+        bool kept = false;
+        for (unsigned k = 0; k < KEPT_PARTS; k++)
+            kept = kept || (pa >= fence->span[k].address &&
+                            pa < fence->span[k].address + fence->span[k].size);
+        CHECK(kept);
+    }
+    return machine_phys(pa);
+}
+
+static void masters(void);
 
 static void model_command(uint64_t first_word, uint64_t second)
 {
@@ -100,8 +132,13 @@ static void model_run(void)
         }
         const uint64_t *c =
             at_pa((REG64(0x90) & UINT64_C(0x0000ffffffffffe0)) + (REG(0x9c) & 0xff) * 16);
+        if (model.die_at_tlbi && (c[0] & 0xff) == 0x30) {
+            model.hold = true;
+            break;
+        }
         model_command(c[0], c[1]);
         REG(0x9c) = (REG(0x9c) + 1) & 0x1ff;
+        masters();
     }
 }
 
@@ -116,6 +153,8 @@ static uint32_t model_read(void *, uint32_t at)
         return model.idr5;
     default:
         model_run();
+        if (model.hold || model.mute)
+            host_now += host_clock_step;
         return REG(at);
     }
 }
@@ -125,11 +164,14 @@ static void model_write(void *, uint32_t at, uint32_t value)
     if (at == 0x44)
         value &= ~(1u << 31); // the update is done
     REG(at) = value;
-    if (at == 0x20)
+    if (at == 0x20 && !model.mute)
         REG(0x24) = value;
+    if (at == 0x20 && value && model.stick)
+        model.mute = true;
     if (at == 0x50)
         REG(0x54) = value;
     model_run();
+    masters();
 }
 
 static void model_write64(void *, uint32_t at, uint64_t value)
@@ -155,9 +197,11 @@ static void event(uint32_t type, uint32_t sid, uint64_t address, bool write)
 // One access by the device with this stream id: true and *pa if it gets there.
 static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
 {
-    if (!(REG(0x20) & 1)) {
-        CHECK(REG(0x44) & 1u << 20); // off, and aborting
-        return false;
+    if (!(REG(0x20) & 1)) { // off: aborting, or letting everything by
+        if (REG(0x44) & 1u << 20)
+            return false;
+        *pa = va;
+        return true;
     }
     uint32_t cfg = REG(0x88), bits = cfg & 63;
     uint64_t base = REG64(0x80) & UINT64_C(0x0000ffffffffffc0);
@@ -170,7 +214,7 @@ static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
         uint64_t entry = base + (uint64_t)sid * 64;
         if (cfg >> 16 & 3) {
             if (!model.l1_kept[sid >> 8]) {
-                model.l1[sid >> 8] = at_pa(base)[sid >> 8];
+                model.l1[sid >> 8] = at_table(base)[sid >> 8];
                 model.l1_kept[sid >> 8] = true;
             }
             uint64_t first_level = model.l1[sid >> 8];
@@ -180,14 +224,14 @@ static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
             }
             entry = (first_level & UINT64_C(0x0000ffffffffffc0)) + (sid & 0xff) * 64;
         }
-        ste = at_pa(entry)[0];
+        ste = at_table(entry)[0];
         CHECK(ste & 1);
         model.ste[sid] = ste;
     }
     if ((ste >> 1 & 7) == 0)
         return false; // abort, and nothing recorded
     CHECK((ste >> 1 & 7) == 5);
-    const uint64_t *cd = at_pa(ste & UINT64_C(0x000fffffffffffc0));
+    const uint64_t *cd = at_table(ste & UINT64_C(0x000fffffffffffc0));
     CHECK(cd[0] >> 31 & 1 && cd[0] >> 41 & 1 && (cd[0] & 63) == 25);
     uint16_t asid = (uint16_t)(cd[0] >> 48);
     uint64_t page = va & ~UINT64_C(0xfff), pte = 0;
@@ -201,7 +245,7 @@ static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
     if (!pte) {
         uint64_t table = cd[1] & UINT64_C(0x0000fffffffff000);
         for (unsigned level = 1; level <= 3; level++) {
-            uint64_t d = va >> 39 ? 0 : at_pa(table)[va >> (39 - 9 * level) & 511];
+            uint64_t d = va >> 39 ? 0 : at_table(table)[va >> (39 - 9 * level) & 511];
             if (!(d & 1)) {
                 event(0x10, sid, va, write);
                 return false;
@@ -221,6 +265,27 @@ static bool translate(uint32_t sid, uint64_t va, bool write, uint64_t *pa)
     }
     *pa = (pte & UINT64_C(0x0000fffffffff000)) | (va & 0xfff);
     return true;
+}
+
+// With nothing kept by the unit, as if it had just evicted it all: a torn or
+// missing entry shows.
+static void masters(void)
+{
+    static typeof(model.tlb) kept_tlb;
+    for (unsigned i = 0; i < watches; i++) {
+        uint32_t sid = watch[i].sid;
+        uint64_t ste = model.ste[sid], pa = 0;
+        bool l1 = model.l1_kept[sid >> 8];
+        memcpy(kept_tlb, model.tlb, sizeof kept_tlb);
+        model.ste[sid] = 0;
+        model.l1_kept[sid >> 8] = false;
+        memset(model.tlb, 0, sizeof model.tlb);
+        if (!translate(sid, watch[i].base, true, &pa) || pa != watch[i].base)
+            watch_faults++;
+        model.ste[sid] = ste;
+        model.l1_kept[sid >> 8] = l1;
+        memcpy(model.tlb, kept_tlb, sizeof kept_tlb);
+    }
 }
 
 static struct domain *first;
@@ -315,11 +380,17 @@ static void boot(unsigned cores)
 static uint64_t top;
 static struct smmu3 *smmu;
 
+static uint32_t start_unit(uint32_t max_sid, struct smmu3 **out)
+{
+    const struct smmu3_config c = {.max_sid = max_sid, .top = 1};
+    return smmu3_start(&io, nullptr, &c, out);
+}
+
 static void start(void)
 {
     model_reset();
     boot(1);
-    CHECK(smmu3_start(&io, nullptr, 0x3ff, 1, &smmu) == VX_OK);
+    CHECK(start_unit(0x3ff, &smmu) == VX_OK);
     CHECK(iommu_route_pci(0, 0x400, smmu3_unit(smmu), 0) == VX_OK);
     CHECK(CALL(lease_root, 0) == VX_OK);
     top = RESULT;
@@ -503,7 +574,7 @@ static void test_backlog(void)
     model_reset();
     model.idr0 |= 1u << 10;
     struct smmu3 *other;
-    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_OK);
+    CHECK(start_unit(0xff, &other) == VX_OK);
     CHECK(model.regs[0x20 / 4] & 1u << 4);
 }
 
@@ -512,15 +583,15 @@ static void test_bring_up(void)
     start();
     struct smmu3 *other;
     model.regs[0x20 / 4] = 1; // found enabled: left alone
-    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_UNSUPPORTED);
+    CHECK(start_unit(0xff, &other) == VX_UNSUPPORTED);
     CHECK(model.regs[0x20 / 4] == 1);
     model_reset();
     model.idr0 &= ~(1u << 1); // no stage 1: left aborting
-    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_UNSUPPORTED);
+    CHECK(start_unit(0xff, &other) == VX_UNSUPPORTED);
     CHECK(model.regs[0x44 / 4] & 1u << 20);
     model_reset();
     model.idr0 &= ~(3u << 27); // a linear table
-    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_OK);
+    CHECK(start_unit(0xff, &other) == VX_OK);
     CHECK(model.regs[0x88 / 4] >> 16 == 0 && (model.regs[0x88 / 4] & 63) == 8);
     uint64_t pa;
     CHECK(!translate(5, 0x100000, false, &pa));
@@ -532,15 +603,301 @@ static void test_stop(void)
     start();
     struct smmu3 *other;
     model_reset();
-    CHECK(smmu3_start(&io, nullptr, 0xff, 1, &other) == VX_OK);
+    CHECK(start_unit(0xff, &other) == VX_OK);
     CHECK(model.regs[0x20 / 4] & 1);
     CHECK(smmu3_stop(other));
     CHECK(model.regs[0x20 / 4] == 0 && model.regs[0x50 / 4] == 0);
     CHECK(model.regs[0x44 / 4] & 1u << 20);
 }
 
+// ---- reserved streams, kept memory and adoption (M04-2 §4.1, §4.8) ----
+
+#define UNIT UINT64_C(0x9050000)
+#define LOW_SID 0x10
+#define HIGH_SID 0x11
+#define LOW_RANGE (1 * MIB) // in the reach, where an attach would go first
+#define HIGH_RANGE UINT64_C(0x90000000)
+
+static const struct smmu3_reserved ranges[] = {
+    {.base = LOW_RANGE, .length = MIB, .sid = LOW_SID},
+    {.base = HIGH_RANGE, .length = 2 * MIB, .sid = HIGH_SID, .flags = IOMMU_DEVICE},
+};
+
+static uint32_t start_kept(const struct boot_kept *kept, struct smmu3 **out)
+{
+    const struct smmu3_config c = {.base = UNIT,
+                                   .max_sid = 0x3ff,
+                                   .top = 1,
+                                   .reserved = ranges,
+                                   .reserved_count = 2,
+                                   .kept = kept};
+    return smmu3_start(&io, nullptr, &c, out);
+}
+
+static void watch_both(void)
+{
+    watch[0] = (struct watch){LOW_SID, LOW_RANGE};
+    watch[1] = (struct watch){HIGH_SID, HIGH_RANGE};
+    watches = 2;
+    watch_faults = 0;
+}
+
+// A unit firmware left letting everything by, brought up with the two ranges,
+// its masters reading throughout.
+static void start_reserved(struct boot_kept *kept)
+{
+    model_reset();
+    host_clock_step = 10 * MS;
+    fence = nullptr;
+    boot(1);
+    watch_both();
+    CHECK(start_kept(nullptr, &smmu) == VX_OK);
+    CHECK(watch_faults == 0 && !smmu3_adopted(smmu));
+    CHECK(smmu3_kept(smmu, kept) && kept->unit == UNIT);
+    CHECK(iommu_route_pci(0, 0x400, smmu3_unit(smmu), 0) == VX_OK);
+    CHECK(CALL(lease_root, 0) == VX_OK);
+    top = RESULT;
+    CHECK(space_copy_out(&first->space, OUT(1), &(struct vx_range){}, sizeof(struct vx_range)) ==
+          VX_OK);
+    CHECK(CALL(stream_exclude, top, 0, OUT(1), 0) == VX_OK);
+}
+
+// The next kernel: the Stream core and the backend start over, the memory and
+// the unit are as they were left.
+static uint32_t next_kernel(const struct boot_kept *kept, struct smmu3 **out)
+{
+    iommu_reset();
+    smmu3_reset();
+    return start_kept(kept, out);
+}
+
+static bool reaches(uint32_t sid, uint64_t va)
+{
+    uint64_t pa = 0;
+    return translate(sid, va, true, &pa) && pa == va;
+}
+
+// Nothing but the reserved ids' own ranges is reached, and no queue or
+// interrupt is on.
+static void check_parked(const struct boot_kept *kept, uint64_t attached)
+{
+    uint64_t pa;
+    CHECK(REG(0x20) == 1u && REG(0x50) == 0);
+    memset(model.ste, 0, sizeof model.ste);
+    memset(model.tlb, 0, sizeof model.tlb);
+    memset(model.l1_kept, 0, sizeof model.l1_kept);
+    fence = kept;
+    CHECK(reaches(LOW_SID, LOW_RANGE) && reaches(HIGH_SID, HIGH_RANGE + MIB));
+    CHECK(!translate(LOW_SID, attached, false, &pa));
+    CHECK(!reaches(LOW_SID, HIGH_RANGE) && !reaches(HIGH_SID, LOW_RANGE));
+    for (uint32_t sid = 0; sid < 0x400; sid++)
+        if (sid != LOW_SID && sid != HIGH_SID)
+            CHECK(!translate(sid, attached, false, &pa));
+    fence = nullptr;
+}
+
+static void test_reserved(void)
+{
+    struct boot_kept kept;
+    start_reserved(&kept);
+    uint64_t pa;
+    CHECK(reaches(LOW_SID, LOW_RANGE) && !reaches(LOW_SID, HIGH_RANGE));
+    CHECK(!translate(0x12, LOW_RANGE, false, &pa));
+    // A claimed stream keeps its ranges, and no attachment is put in one.
+    uint64_t s = stream(top, LOW_SID), m = memory(4, 0, 0);
+    CHECK(attach(s, m, 4, 3) == VX_OK);
+    struct vx_segment g = segment(0);
+    CHECK(g.address >= LOW_RANGE + MIB);
+    CHECK(translate(LOW_SID, g.address, true, &pa) && pa == frame_at(m, 0));
+    CHECK(reaches(LOW_SID, LOW_RANGE));
+    // Released to its ranges, not to abort; and again.
+    CHECK(CALL(destroy, s) == VX_OK);
+    settle();
+    CHECK(reaches(LOW_SID, LOW_RANGE) && !translate(LOW_SID, g.address, false, &pa));
+    CHECK(pins_of(m, 0) == 0);
+    s = stream(top, LOW_SID);
+    CHECK(attach(s, m, 4, 3) == VX_OK);
+    g = segment(0);
+    // Quenched to its ranges.
+    for (unsigned i = 0; i < 256; i++) {
+        CHECK(!translate(LOW_SID, HIGH_RANGE, false, &pa));
+        (void)smmu3_interrupt(smmu);
+    }
+    settle();
+    CHECK(reaches(LOW_SID, LOW_RANGE) && !translate(LOW_SID, g.address, false, &pa));
+    CHECK(watch_faults == 0);
+}
+
+static void test_adopt(void)
+{
+    struct boot_kept kept, again;
+    start_reserved(&kept);
+    uint64_t s = stream(top, LOW_SID), other = stream(top, 0x20), m = memory(4, 0, 0), pa;
+    CHECK(attach(s, m, 4, 3) == VX_OK);
+    struct vx_segment g = segment(0);
+    CHECK(attach(other, m, 4, 3) == VX_OK);
+    CHECK(translate(LOW_SID, g.address, true, &pa));
+    CHECK(smmu3_stop(smmu));
+    CHECK(watch_faults == 0);
+    check_parked(&kept, g.address);
+    // Two warm boots over: the banks take turns.
+    for (unsigned boots = 0; boots < 2; boots++) {
+        watches = 2;
+        CHECK(next_kernel(&kept, &smmu) == VX_OK);
+        CHECK(smmu3_adopted(smmu) && watch_faults == 0);
+        CHECK(smmu3_kept(smmu, &again) && !memcmp(&again, &kept, sizeof kept));
+        CHECK(REG(0x20) == (1u | 1u << 2 | 1u << 3));
+        CHECK(reaches(LOW_SID, LOW_RANGE) && reaches(HIGH_SID, HIGH_RANGE));
+        CHECK(!translate(LOW_SID, g.address, false, &pa));
+        CHECK(!translate(0x20, g.address, false, &pa));
+        const uint64_t *e =
+            at_pa(at_pa(kept.span[KEPT_TABLE].address)[0] & UINT64_C(0x0000ffffffffffc0)) +
+            LOW_SID * 8;
+        CHECK(at_pa(e[0] & UINT64_C(0x000fffffffffffc0))[0] >> 48 == (boots ? 1 : 33));
+        CHECK(smmu3_stop(smmu));
+        check_parked(&kept, g.address);
+    }
+}
+
+// The kernel adopting dies once it has started on the entries: the next finds
+// no record to trust, and the unit stays as it is, translating.
+static void test_adopt_dies(void)
+{
+    struct boot_kept kept;
+    start_reserved(&kept);
+    CHECK(smmu3_stop(smmu));
+    model.die_at_tlbi = true;
+    CHECK(next_kernel(&kept, &smmu) == VX_TIMED_OUT);
+    model.die_at_tlbi = model.hold = false;
+    CHECK(watch_faults == 0 && REG(0x20) == 1u); // on, and reading no queue
+    CHECK(next_kernel(&kept, &smmu) == VX_UNSUPPORTED);
+    CHECK(REG(0x20) == 1u && watch_faults == 0);
+    CHECK(reaches(LOW_SID, LOW_RANGE) && reaches(HIGH_SID, HIGH_RANGE));
+}
+
+// Each thing the dead kernel could have left wrong in what it kept.
+static void test_adopt_refused(void)
+{
+    for (unsigned broken = 0; broken < 7; broken++) {
+        struct boot_kept kept, named;
+        start_reserved(&kept);
+        CHECK(smmu3_stop(smmu));
+        named = kept;
+        uint64_t *header = at_pa(kept.span[KEPT_HEADER].address);
+        uint64_t *first_level = at_pa(kept.span[KEPT_TABLE].address);
+        switch (broken) {
+        case 0:                             // a header its CRC does not cover
+            header[3] ^= UINT64_C(1) << 32; // the bank
+            break;
+        case 1: // a first-level descriptor that points elsewhere
+            first_level[1] = first_level[0];
+            break;
+        case 2: // another unit's record
+            named.unit += 0x10000;
+            break;
+        case 3: // spans the header does not have
+            named.span[KEPT_BANKS].address += named.span[KEPT_BANKS].size;
+            break;
+        case 4: // the unit's table is not the one recorded
+            REG(0x80) += 0x10000;
+            break;
+        case 5: // no header at all
+            header[0] = 0;
+            break;
+        default:
+            break;
+        }
+        watches = broken == 4 ? 0 : 2;
+        uint32_t regs[4] = {REG(0x20), REG(0x44), REG(0x80), REG(0x90)};
+        CHECK(next_kernel(broken == 6 ? nullptr : &named, &smmu) == VX_UNSUPPORTED);
+        // Left as found.
+        CHECK(regs[0] == REG(0x20) && regs[1] == REG(0x44) && regs[2] == REG(0x80) &&
+              regs[3] == REG(0x90));
+        CHECK(watch_faults == 0);
+    }
+}
+
+// A good header over entries that are not: each is written again, and only the
+// corrupt reserved one aborts on the way.
+static void test_adopt_corrupt_entry(void)
+{
+    struct boot_kept kept;
+    start_reserved(&kept);
+    CHECK(smmu3_stop(smmu));
+    uint64_t *l2 = at_pa(kept.span[KEPT_TABLES].address);
+    l2[LOW_SID * 8 + 3] = 0xbad;
+    l2[0x20 * 8 + 0] = l2[LOW_SID * 8 + 0]; // an id nobody has, given a domain
+    watch[0] = watch[1];
+    watches = 1; // the sound one never aborts
+    CHECK(next_kernel(&kept, &smmu) == VX_OK && watch_faults == 0);
+    uint64_t pa;
+    CHECK(l2[LOW_SID * 8 + 3] == 0 && reaches(LOW_SID, LOW_RANGE));
+    CHECK(!translate(0x20, LOW_RANGE, false, &pa));
+}
+
+// A unit that does not take the stop's commands is cut off, with nothing left to
+// adopt; one that does not answer at all needs a reset.
+static void test_stop_silent(void)
+{
+    struct boot_kept kept;
+    start_reserved(&kept);
+    watches = 0;
+    model.hold = true;
+    CHECK(smmu3_stop(smmu));
+    model.hold = false;
+    CHECK(REG(0x20) == 0 && REG(0x44) & 1u << 20);
+    CHECK(at_pa(kept.span[KEPT_HEADER].address)[0] == 0);
+    // Off, so the next kernel brings it up, in the memory already kept.
+    struct boot_kept again;
+    CHECK(next_kernel(&kept, &smmu) == VX_OK && !smmu3_adopted(smmu));
+    CHECK(smmu3_kept(smmu, &again) && !memcmp(&again, &kept, sizeof kept));
+    model.mute = true;
+    CHECK(!smmu3_stop(smmu));
+}
+
+// A unit that answers neither its start nor the stop after it is one a warm
+// boot cannot leave behind; and no message address stays for it to write to.
+static void test_strayed(void)
+{
+    model_reset();
+    host_clock_step = 10 * MS;
+    boot(1);
+    CHECK(!smmu3_strayed());
+    model.idr0 |= 1u << 13;
+    REG(0x68) = REG(0xb0) = 0x1000;
+    CHECK(start_unit(0xff, &smmu) == VX_OK);
+    CHECK(!REG(0x68) && !REG(0xb0));
+    model_reset();
+    model.stick = true;
+    CHECK(start_unit(0xff, &smmu) == VX_TIMED_OUT);
+    CHECK(smmu3_strayed());
+}
+
+// A range may end where the input addresses do.
+static void test_top_range(void)
+{
+    model_reset();
+    boot(1);
+    const struct smmu3_reserved last = {
+        .base = (UINT64_C(1) << 39) - PAGE_SIZE, .length = PAGE_SIZE, .sid = LOW_SID};
+    const struct smmu3_config c = {
+        .base = UNIT, .max_sid = 0xff, .top = 1, .reserved = &last, .reserved_count = 1};
+    CHECK(smmu3_start(&io, nullptr, &c, &smmu) == VX_OK);
+    CHECK(reaches(LOW_SID, last.base));
+}
+
 int main(void)
 {
+    test_strayed();
+    test_top_range();
+    test_reserved();
+    test_adopt();
+    test_adopt_dies();
+    test_adopt_refused();
+    test_adopt_corrupt_entry();
+    test_stop_silent();
+    watches = 0;
+    host_clock_step = 0;
     test_translation();
     test_held();
     test_command_error();

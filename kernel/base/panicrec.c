@@ -3,8 +3,9 @@
 #include <rt/string.h>
 #include <stdatomic.h>
 
-static uint32_t crc32c(const uint8_t *p, size_t n)
+uint32_t kbase_crc32c(const void *data, size_t n)
 {
+    const uint8_t *p = data;
     uint32_t c = UINT32_MAX;
     while (n--) {
         c ^= *p++;
@@ -43,7 +44,7 @@ void panicrec_end(struct panic_writer *w, const struct panic_header *h)
     copy.state = PANIC_FRESH;
     copy.length = (uint32_t)w->used;
     *out = copy;
-    out->crc = crc32c(w->base + COVERED, w->used - COVERED);
+    out->crc = kbase_crc32c(w->base + COVERED, w->used - COVERED);
     atomic_thread_fence(memory_order_seq_cst);
     out->magic = PANIC_MAGIC;
 }
@@ -56,7 +57,8 @@ bool panicrec_valid(const void *base, size_t cap)
     memcpy(&h, base, sizeof h);
     return h.magic == PANIC_MAGIC && h.version == PANIC_VERSION &&
            (h.state == PANIC_FRESH || h.state == PANIC_SHOWN) && h.length >= sizeof h &&
-           h.length <= cap && h.crc == crc32c((const uint8_t *)base + COVERED, h.length - COVERED);
+           h.length <= cap &&
+           h.crc == kbase_crc32c((const uint8_t *)base + COVERED, h.length - COVERED);
 }
 
 const void *panicrec_next(const void *base, size_t *at, struct panic_section *out)

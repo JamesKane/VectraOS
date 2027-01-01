@@ -177,8 +177,11 @@ static uint32_t describe(struct staging *s)
         {s->line.pa, PAGE_SIZE},
         {s->node.pa, s->node.size},
     };
+    const struct boot_kept *kept = machine_iommu_kept(&info->kepts);
+    memset(info->kept, 0, sizeof info->kept);
+    memcpy(info->kept, kept, info->kepts * sizeof *kept);
     warm_map(&map, machine_phys(boot->ranges), boot->range_count, boot->kernel_region, images,
-             sizeof images / sizeof *images, nullptr, 0);
+             sizeof images / sizeof *images, info->kept, info->kepts);
     if (map.overflow)
         return VX_LIMIT;
     info->ranges = boot->kernel_region + KERNEL_REGION_RANGES;

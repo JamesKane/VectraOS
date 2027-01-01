@@ -134,6 +134,14 @@ uint32_t iommu_add_unit(const struct iommu_ops *ops, void *self, bool up, bool c
     return VX_OK;
 }
 
+uint32_t iommu_reserve_range(struct iommu_unit *u, uint64_t base, uint64_t length)
+{
+    if (u->reserved_count == IOMMU_RESERVED)
+        return VX_LIMIT;
+    u->reserved[u->reserved_count++] = (struct vx_range){base, length};
+    return VX_OK;
+}
+
 uint32_t iommu_route_pci(uint32_t first, uint32_t count, struct iommu_unit *u, uint32_t sid_base)
 {
     if (pci_route_count == ROUTES)
@@ -493,6 +501,8 @@ uint32_t stream_new(struct account *payer, struct lease *l, const struct vx_dma_
             if (status == VX_OK) {
                 LOCKED(&s->lock);
                 status = u->ops->domain_new(u->self, payer, &s->domain);
+                if (status == VX_OK && u->ops->claim)
+                    status = u->ops->claim(u->self, s->domain, s->sids, s->sid_count);
                 if (status == VX_OK && doorbell)
                     status = u->ops->map(u->self, s->domain, doorbell, &doorbell, 1,
                                          IOMMU_WRITE | IOMMU_DEVICE);
@@ -596,6 +606,11 @@ static uint64_t address_for(const struct stream *s, uint64_t bytes, struct list_
         uint64_t past = 0;
         if (doorbell && from < doorbell + PAGE_SIZE && doorbell < from + bytes)
             past = doorbell + PAGE_SIZE;
+        for (uint32_t i = 0; !past && s->unit && i < s->unit->reserved_count; i++) {
+            const struct vx_range *x = &s->unit->reserved[i];
+            if (from < x->base + x->length && x->base < from + bytes)
+                past = x->base + x->length;
+        }
         if (!past && s->pci) {
             LOCKED(&registry);
             const struct segment *g = segment_of(s->segment);

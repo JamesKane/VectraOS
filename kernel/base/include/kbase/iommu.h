@@ -17,6 +17,7 @@
 #define STREAM_FAULTS 16
 #define IOMMU_EXCLUDED 32 // windows a segment
 #define IOMMU_SEGMENTS 4
+#define IOMMU_RESERVED 32 // reserved ranges, and reserved stream ids, a unit
 
 // ---- the backend (M04-2 §3.1) ----
 
@@ -43,11 +44,16 @@ struct iommu_ops {
     // return. VX_OK, VX_BUDGET or VX_NO_MEMORY, having mapped none.
     uint32_t (*map)(void *self, void *domain, uint64_t iova, const uint64_t *pa, uint32_t n,
                     uint32_t flags);
+    // Under the stream's lock, before any id points at the domain: maps the
+    // reserved ranges of all n ids into it. VX_OK, VX_BUDGET or VX_NO_MEMORY.
+    // May be null.
+    uint32_t (*claim)(void *self, void *domain, const uint32_t *sids, uint32_t n);
     // Under the unit's lock. Holds n command slots, or says there are none yet.
     bool (*reserve)(void *self, uint32_t n);
     // Under the unit's lock, into reserved slots: unmap clears entries and
     // queues the invalidation (one slot a page, or one for all past 32), set
-    // points a stream id at a domain, or at nothing with null (one slot).
+    // points a stream id at a domain, or with null back to its reserved ranges,
+    // at nothing if it has none (one slot).
     void (*unmap)(void *self, void *domain, uint64_t iova, uint32_t n);
     void (*set)(void *self, uint32_t sid, void *domain);
     // Under the unit's lock, one slot: every translation the unit kept of the
@@ -68,6 +74,10 @@ struct iommu_unit {
     struct work_node job;
     bool job_queued; // under the lock
     uint64_t bits;   // of an output address
+    // Reserved ranges behind the unit: no attach is given an address in one.
+    // Set before the first stream.
+    struct vx_range reserved[IOMMU_RESERVED];
+    uint32_t reserved_count;
 };
 
 // ---- found at boot ----
@@ -75,6 +85,9 @@ struct iommu_unit {
 // VX_LIMIT past IOMMU_UNITS.
 uint32_t iommu_add_unit(const struct iommu_ops *ops, void *self, bool up, bool coherent,
                         unsigned bits, struct iommu_unit **out);
+// A range no stream of the unit is given as an attachment's address. VX_LIMIT
+// past IOMMU_RESERVED.
+uint32_t iommu_reserve_range(struct iommu_unit *u, uint64_t base, uint64_t length);
 // PCI requesters [first, first + count) of a segment (segment<<16 | bdf) reach
 // the unit as sid_base onwards.
 uint32_t iommu_route_pci(uint32_t first, uint32_t count, struct iommu_unit *u, uint32_t sid_base);

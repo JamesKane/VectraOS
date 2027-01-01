@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The IOMMU units firmware describes (M04-2 §4.1): found in the IORT, their
-// registers kept from everyone, brought up, and their interrupts taken by the
-// kernel.
+// registers kept from everyone, brought up or adopted, and their interrupts
+// taken by the kernel.
 #include <acpi/acpi.h>
+#include <handoff/warm.h>
 #include <kbase/frame.h>
 #include <kbase/iommu.h>
 #include <kbase/machine.h>
@@ -13,10 +14,12 @@
 #include <kernel/log.h>
 #include <kernel/machine.h>
 #include <rt/panic.h>
+#include <rt/string.h>
 
 #include "its.h"
 
 #define POLL_NS UINT64_C(10000000)
+#define INPUT_LIMIT (UINT64_C(1) << 39) // what a unit's translations take
 
 static struct found {
     struct smmu3 *unit; // null if it was not brought up
@@ -26,6 +29,10 @@ static struct found {
 static uint32_t n_found;
 static struct iort iort;
 static int message_test = -1;
+// What BootInfo named, then what this kernel made: the next one is given all of
+// it, adopted or not.
+static struct boot_kept kept[BOOTINFO_KEPT];
+static uint32_t kepts;
 
 static uint32_t reg_read(void *ctx, uint32_t at)
 {
@@ -64,7 +71,7 @@ static bool registers_at(const struct bootinfo *info, uint64_t base, uint64_t si
     for (uint32_t i = 0; i < info->range_count; i++) {
         bool ram = r[i].kind == MEMORY_FREE || r[i].kind == MEMORY_KERNEL ||
                    r[i].kind == MEMORY_BOOTFS || r[i].kind == MEMORY_ACPI_RECLAIM ||
-                   r[i].kind == MEMORY_ACPI_NVS;
+                   r[i].kind == MEMORY_ACPI_NVS || r[i].kind == MEMORY_KEPT;
         if (ram && base < r[i].base + r[i].size && r[i].base < base + size)
             return false;
     }
@@ -76,6 +83,88 @@ static void serve(uint32_t i)
     // Left over at the bound: the tick comes back for it.
     if (smmu3_interrupt(found[i].unit))
         machine_poll_every(POLL_NS);
+}
+
+static struct boot_kept *kept_for(uint64_t base)
+{
+    for (uint32_t i = 0; i < kepts; i++)
+        if (kept[i].unit == base)
+            return &kept[i];
+    return nullptr;
+}
+
+#if VX_DEBUG
+// Debug builds only: `test.rmr=<sid>,<sid>...` in hexadecimal gives each id a
+// reserved range, which QEMU's IORT never does. The range is where no memory
+// is: a release kernel takes reserved ranges from firmware alone.
+#define TEST_RMR_BASE UINT64_C(0x100000)
+#define TEST_RMR_LENGTH UINT64_C(0x10000)
+
+static void test_reserved(const struct bootinfo *info)
+{
+    static const char word[] = "test.rmr=";
+    const char *line = machine_phys(info->command_line.address);
+    size_t n = info->command_line.size, at = 0;
+    while (at + sizeof word - 1 <= n &&
+           (memcmp(line + at, word, sizeof word - 1) != 0 || (at && line[at - 1] != ' ')))
+        at++;
+    if (at + sizeof word - 1 > n)
+        return;
+    at += sizeof word - 1;
+    while (at < n && line[at] != ' ') {
+        uint32_t sid = 0;
+        for (; at < n && line[at] != ',' && line[at] != ' '; at++) {
+            unsigned c = (unsigned char)line[at];
+            unsigned digit = c - '0' <= 9 ? c - '0' : c - 'a' <= 5 ? c - 'a' + 10 : 16;
+            if (digit == 16 || sid >> 20)
+                return;
+            sid = sid << 4 | digit;
+        }
+        at += at < n && line[at] == ',';
+        for (uint32_t i = 0; i < iort.maps; i++) {
+            const struct iort_map *m = &iort.map[i];
+            if (sid < m->sid || sid - m->sid >= m->count || iort.reserveds == IORT_RESERVED)
+                continue;
+            iort.reserved[iort.reserveds++] = (struct iort_reserved){
+                .base = TEST_RMR_BASE, .length = TEST_RMR_LENGTH, .sid = sid, .smmu = m->smmu};
+            if (sid > iort.smmu[m->smmu].max_sid)
+                iort.smmu[m->smmu].max_sid = sid;
+            klog("vectra: test: stream %x is given a reserved range\n", sid);
+            break;
+        }
+    }
+}
+#endif
+
+// The unit's reserved ranges into out, IORT_RESERVED of them at most, and how
+// far they reach. False if one cannot be mapped.
+static bool reserved_for(const struct bootinfo *info, uint32_t unit, struct smmu3_reserved *out,
+                         uint32_t *n, uint64_t *top)
+{
+    *n = 0;
+    for (uint32_t i = 0; i < iort.reserveds; i++) {
+        const struct iort_reserved *r = &iort.reserved[i];
+        if (r->smmu != unit)
+            continue;
+        uint64_t base = r->base, length = r->length;
+        if (base >= INPUT_LIMIT || length > INPUT_LIMIT - base)
+            return false;
+        if (!reserved_sound(machine_phys(info->ranges), info->range_count, INPUT_LIMIT, &base,
+                            &length)) {
+            klog("vectra: smmu: the reserved range at %llx is ignored\n",
+                 (unsigned long long)r->base);
+            continue;
+        }
+        out[(*n)++] = (struct smmu3_reserved){.base = base,
+                                              .length = length,
+                                              .sid = r->sid,
+                                              .flags = r->attributes <= 3   ? IOMMU_DEVICE
+                                                       : r->attributes == 4 ? IOMMU_UNCACHED
+                                                                            : 0};
+        if (base + length > *top)
+            *top = base + length;
+    }
+    return true;
 }
 
 static struct iommu_unit *start(const struct bootinfo *info, uint32_t i, uint64_t top)
@@ -90,13 +179,22 @@ static struct iommu_unit *start(const struct bootinfo *info, uint32_t i, uint64_
         why = "is not where registers can be";
     } else if (s->older) {
         why = "is older than SMMUv3";
-    } else if (s->reserved) {
-        why = "has reserved ranges: left as firmware set it"; // M6
+    } else if (s->reserved_unread) {
+        why = "has reserved ranges that were not read: left as it is";
     } else if (!kmap_device(s->base, SMMU3_REGS_BYTES)) {
         why = "cannot be mapped";
     } else {
         f->regs = (volatile uint8_t *)machine_phys(s->base);
-        uint32_t status = smmu3_start(&io, f, s->max_sid, top, &f->unit);
+        static struct smmu3_reserved reserved[IORT_RESERVED];
+        struct smmu3_config config = {
+            .base = s->base, .max_sid = s->max_sid, .top = top, .reserved = reserved};
+        config.doorbell = its_doorbell();
+        const struct boot_kept *named = kept_for(s->base);
+        if (named && kept_sound(machine_phys(info->ranges), info->range_count, named))
+            config.kept = named;
+        uint32_t status = VX_UNSUPPORTED;
+        if (reserved_for(info, i, reserved, &config.reserved_count, &config.top))
+            status = smmu3_start(&io, f, &config, &f->unit);
         if (status != VX_OK)
             why = status == VX_TIMED_OUT ? "did not answer" : "was refused";
     }
@@ -111,15 +209,31 @@ static struct iommu_unit *start(const struct bootinfo *info, uint32_t i, uint64_
     if (!wired)
         machine_poll_every(POLL_NS);
     serve(i); // what arrived before its line was taken makes no edge
-    klog("vectra: smmu at %llx is up\n", (unsigned long long)s->base);
+    struct boot_kept made;
+    if (smmu3_kept(f->unit, &made)) {
+        struct boot_kept *at = kept_for(s->base);
+        if (!at && kepts < BOOTINFO_KEPT)
+            at = &kept[kepts++];
+        // There is room: a record for each unit an IORT can name.
+        if (at)
+            *at = made;
+    }
+    klog("vectra: smmu at %llx is %s\n", (unsigned long long)s->base,
+         smmu3_adopted(f->unit) ? "adopted" : "up");
     return smmu3_unit(f->unit);
+}
+
+const struct boot_kept *machine_iommu_kept(uint32_t *n)
+{
+    *n = kepts;
+    return kept;
 }
 
 bool machine_iommu_stop(void)
 {
     // A unit that is not driven is as firmware or its failed start left it: it
-    // keeps to memory no kernel is given.
-    bool all = true;
+    // keeps to memory no kernel is given, but for one that would not stop.
+    bool all = !smmu3_strayed();
     for (uint32_t i = 0; i < n_found; i++) {
         if (found[i].unit)
             all = smmu3_stop(found[i].unit) && all;
@@ -142,6 +256,8 @@ int machine_msi_test(void)
 
 bool machine_iommu(const struct bootinfo *info, uint64_t top)
 {
+    kepts = info->kepts <= BOOTINFO_KEPT ? info->kepts : 0;
+    memcpy(kept, info->kept, kepts * sizeof *kept);
     if (!info->iort.address)
         return true;
     struct iommu_unit *unit[IORT_SMMUS];
@@ -153,6 +269,10 @@ bool machine_iommu(const struct bootinfo *info, uint64_t top)
         message_test = its_self_test();
         iommu_set_doorbell(its_doorbell());
     }
+#if VX_DEBUG
+    if (parsed)
+        test_reserved(info);
+#endif
     bool all = parsed && !iort.incomplete;
     for (uint32_t i = 0; i < n_found; i++) {
         unit[i] = start(info, i, top);

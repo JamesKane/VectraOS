@@ -36,6 +36,9 @@ struct panic_section {
     uint32_t tag, length; // then `length` bytes, padded to 8
 };
 
+// CRC-32C (Castagnoli): the record's, and a kept unit header's.
+uint32_t kbase_crc32c(const void *data, size_t n);
+
 struct panic_writer {
     uint8_t *base;
     size_t cap, used;

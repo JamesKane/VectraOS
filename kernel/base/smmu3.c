@@ -3,6 +3,7 @@
 #include <kbase/account.h>
 #include <kbase/frame.h>
 #include <kbase/machine.h>
+#include <kbase/panicrec.h>
 #include <kbase/smmu3.h>
 #include <rt/string.h>
 
@@ -19,12 +20,14 @@ enum : uint32_t {
     R_IRQ_CTRLACK = 0x54,
     R_GERROR = 0x60,
     R_GERRORN = 0x64,
+    R_GERROR_IRQ_CFG0 = 0x68,
     R_STRTAB_BASE = 0x80,
     R_STRTAB_BASE_CFG = 0x88,
     R_CMDQ_BASE = 0x90,
     R_CMDQ_PROD = 0x98,
     R_CMDQ_CONS = 0x9c,
     R_EVENTQ_BASE = 0xa0,
+    R_EVENTQ_IRQ_CFG0 = 0xb0,
     R_EVENTQ_PROD = 0x100a8,
     R_EVENTQ_CONS = 0x100ac,
 };
@@ -34,6 +37,7 @@ enum : uint32_t {
 #define CR0_CMDQEN (1u << 3)
 #define CR0_ATSCHK (1u << 4) // translated requests are checked too
 #define IDR0_ATS (1u << 10)
+#define IDR0_MSI (1u << 13)
 #define GBPA_ABORT (1u << 20)
 #define GBPA_UPDATE (1u << 31)
 #define GERROR_CMDQ (1u << 0)
@@ -57,7 +61,10 @@ enum : uint32_t {
 #define VA_BITS 39
 #define UNITS IOMMU_UNITS
 #define DOMAINS 128
-#define ASID_FIRST 65 // below are the reserved domains' (M04-2 §4.2)
+#define ASID_FIRST 65                         // below are the reserved domains' (M04-2 §4.2)
+#define BANK_ASIDS IOMMU_RESERVED             // bank 0 from 1, bank 1 after it
+#define KEPT_SID_BITS 16                      // what a kept table's second level fits in
+#define KEPT_MAGIC UINT64_C(0x315450454B5856) // "VXKEPT1"
 
 // Stream table entry, word 0: valid, and abort or stage 1 alone.
 #define STE_VALID UINT64_C(1)
@@ -90,6 +97,17 @@ struct smmu_domain {
     uint64_t cd;   // the context descriptor's frame
     struct account *payer;
     uint64_t charged;
+    // A reserved domain's: its pages come out of a bank, from *bump to limit.
+    uint64_t *bump, limit;
+};
+
+// A kept unit's header, in memory the next kernel does not trust: the CRC
+// covers this and nothing it points at.
+struct kept_header {
+    uint64_t magic, unit, strtab_base;
+    uint32_t strtab_cfg, bank;
+    struct boot_span span[KEPT_PARTS];
+    uint32_t crc, zero;
 };
 
 struct smmu3 {
@@ -104,10 +122,26 @@ struct smmu3 {
     uint64_t prod, floor, seen, stamp; // commands ever queued, under the unit's lock
     uint32_t event_cons;
     struct smmu_domain domain[DOMAINS];
-    bool used;
+    bool used, adopted;
+
+    // Reserved streams, fixed at start. With any, the unit's tables are kept.
+    struct smmu3_reserved range[IOMMU_RESERVED];
+    uint32_t ranges, reserved_sids;
+    struct reserved_entry {
+        uint32_t sid;
+        uint64_t cd;
+    } reserved[IOMMU_RESERVED];
+    uint64_t base, doorbell;
+    struct boot_kept kept;
+    uint32_t bank;
+    // The ids a stream has, which a warm boot gives back.
+    uint64_t claimed[(1u << KEPT_SID_BITS) / 64];
 };
 
 static struct smmu3 smmus[UNITS];
+// A unit whose start failed and that would not be stopped: it may still use
+// memory that no record names.
+static bool strayed;
 
 static uint32_t rd(struct smmu3 *u, uint32_t at)
 {
@@ -224,17 +258,31 @@ static enum iommu_sync flushed(void *self, uint64_t seq)
 
 // ---- stream table ----
 
-static void fill(struct smmu3 *u, uint64_t pa, uint32_t entries)
+// Word 1 of every entry. Context fetches go as the unit walks: cached only if it
+// is coherent.
+static uint64_t second_word(const struct smmu3 *u)
 {
-    // Context fetches go as the unit walks: cached only if it is coherent.
     uint64_t second = (u->coherent ? STE1_CACHED : STE1_UNCACHED) | STE1_MEV | STE1_SHCFG_INCOMING;
     if (!u->no_stall_disable)
         second |= STE1_S1STALLD;
     if (u->override_permissions)
         second |= STE1_PRIVCFG_UNPRIVILEGED | STE1_INSTCFG_DATA;
+    return second;
+}
+
+// Everything but word 0, which is the same whatever the entry does.
+static void rest_of(const struct smmu3 *u, uint64_t *e)
+{
+    e[1] = second_word(u);
+    for (unsigned w = 2; w < STE_WORDS; w++)
+        e[w] = 0;
+}
+
+static void fill(struct smmu3 *u, uint64_t pa, uint32_t entries)
+{
     for (uint32_t i = 0; i < entries; i++) {
         uint64_t *e = words(pa + i * STE_WORDS * 8);
-        e[1] = second;
+        rest_of(u, e);
         e[0] = STE_VALID; // abort
     }
     publish(u, pa, (size_t)entries * STE_WORDS * 8);
@@ -282,6 +330,21 @@ static uint32_t prepare(void *self, uint32_t sid)
     return status;
 }
 
+static const struct reserved_entry *reserved_of(const struct smmu3 *u, uint32_t sid)
+{
+    for (uint32_t i = 0; i < u->reserved_sids; i++)
+        if (u->reserved[i].sid == sid)
+            return &u->reserved[i];
+    return nullptr;
+}
+
+// Word 0 of an id nobody has: its reserved domain, else abort.
+static uint64_t unclaimed(const struct smmu3 *u, uint32_t sid)
+{
+    const struct reserved_entry *r = reserved_of(u, sid);
+    return r ? STE_VALID | STE_S1 | r->cd : STE_VALID;
+}
+
 static void set(void *self, uint32_t sid, void *domain)
 {
     struct smmu3 *u = self;
@@ -289,9 +352,16 @@ static void set(void *self, uint32_t sid, void *domain)
     uint64_t at = entry_at(u, sid);
     if (!at)
         return;
+    // Marked before the entry is a stream's and until it no longer is, so that
+    // a stop in between gives it back.
+    bool marked = u->reserved_sids && sid >> KEPT_SID_BITS == 0;
+    if (marked && d)
+        u->claimed[sid / 64] |= UINT64_C(1) << sid % 64;
     // One store: the rest of the entry is the same either way.
-    words(at)[0] = d ? STE_VALID | STE_S1 | d->cd : STE_VALID;
+    words(at)[0] = d ? STE_VALID | STE_S1 | d->cd : unclaimed(u, sid);
     publish(u, at, 8);
+    if (marked && !d)
+        u->claimed[sid / 64] &= ~(UINT64_C(1) << sid % 64);
     command(u, CMD_CFGI_STE | (uint64_t)sid << 32, 1);
     command(u, CMD_CFGI_CD_ALL | (uint64_t)sid << 32, 0);
 }
@@ -300,6 +370,13 @@ static void set(void *self, uint32_t sid, void *domain)
 
 static uint32_t table_page(struct smmu_domain *d, const struct smmu3 *u, uint64_t *pa)
 {
+    if (d->bump) { // cleared when the bank was
+        if (*d->bump >= d->limit)
+            return VX_NO_MEMORY;
+        *pa = *d->bump;
+        *d->bump += PAGE_SIZE;
+        return VX_OK;
+    }
     uint32_t status = account_charge(d->payer, PAGE_SIZE);
     if (status != VX_OK)
         return status;
@@ -310,6 +387,21 @@ static uint32_t table_page(struct smmu_domain *d, const struct smmu3 *u, uint64_
     d->charged += PAGE_SIZE;
     publish(u, *pa, PAGE_SIZE); // zeroed: nothing mapped
     return VX_OK;
+}
+
+// The context descriptor: T0SZ, 4 KiB, walks cached if the unit is coherent, no
+// TTB1, valid, the output size, AArch64, faults recorded or not, abort, ASET.
+static void describe(const struct smmu3 *u, const struct smmu_domain *d, bool record)
+{
+    uint64_t *cd = words(d->cd);
+    uint64_t walks = u->coherent ? (UINT64_C(1) << 8 | UINT64_C(1) << 10 | UINT64_C(3) << 12)
+                                 : (UINT64_C(2) << 12);
+    cd[1] = d->root;
+    cd[3] = MAIR;
+    cd[0] = (64 - VA_BITS) | walks | UINT64_C(1) << 30 | UINT64_C(1) << 31 |
+            (uint64_t)u->ias_code << 32 | UINT64_C(1) << 41 | (uint64_t)record << 45 |
+            UINT64_C(1) << 46 | UINT64_C(1) << 47 | (uint64_t)d->asid << 48;
+    publish(u, d->cd, 64);
 }
 
 static uint32_t domain_new(void *self, struct account *payer, void **out)
@@ -339,17 +431,7 @@ static uint32_t domain_new(void *self, struct account *payer, void **out)
         d->used = false;
         return status;
     }
-    uint64_t *cd = words(d->cd);
-    // T0SZ, 4 KiB, walks cached if the unit is coherent, no TTB1, valid, the
-    // output size, AArch64, record faults, abort, ASET.
-    uint64_t walks = u->coherent ? (UINT64_C(1) << 8 | UINT64_C(1) << 10 | UINT64_C(3) << 12)
-                                 : (UINT64_C(2) << 12);
-    cd[1] = d->root;
-    cd[3] = MAIR;
-    cd[0] = (64 - VA_BITS) | walks | UINT64_C(1) << 30 | UINT64_C(1) << 31 |
-            (uint64_t)u->ias_code << 32 | UINT64_C(1) << 41 | UINT64_C(1) << 45 |
-            UINT64_C(1) << 46 | UINT64_C(1) << 47 | (uint64_t)d->asid << 48;
-    publish(u, d->cd, 64);
+    describe(u, d, true);
     *out = d;
     return VX_OK;
 }
@@ -400,7 +482,7 @@ static uint32_t map(void *self, void *domain, uint64_t iova, const uint64_t *pa,
 {
     struct smmu3 *u = self;
     struct smmu_domain *d = domain;
-    if ((iova + (uint64_t)n * PAGE_SIZE) >> VA_BITS)
+    if (iova + (uint64_t)n * PAGE_SIZE > UINT64_C(1) << VA_BITS)
         return VX_NO_MEMORY;
     // Every table first: a failure leaves no page the device could have seen.
     uint32_t status = VX_OK;
@@ -444,6 +526,83 @@ static void unmap(void *self, void *domain, uint64_t iova, uint32_t n)
                 (iova + (uint64_t)i * PAGE_SIZE) | 1); // the leaf only
 }
 
+// ---- reserved ranges ----
+
+static uint32_t map_identity(struct smmu3 *u, struct smmu_domain *d, uint64_t base, uint64_t length,
+                             uint32_t flags)
+{
+    uint64_t pa[STREAM_STEP];
+    uint32_t status = VX_OK;
+    for (uint64_t done = 0; status == VX_OK && done < length;) {
+        uint32_t n = 0;
+        for (; n < STREAM_STEP && done + n * (uint64_t)PAGE_SIZE < length; n++)
+            pa[n] = base + done + n * (uint64_t)PAGE_SIZE;
+        status = map(u, d, base + done, pa, n, flags);
+        done += n * (uint64_t)PAGE_SIZE;
+    }
+    return status;
+}
+
+static uint32_t claim(void *self, void *domain, const uint32_t *sids, uint32_t n)
+{
+    struct smmu3 *u = self;
+    uint32_t status = VX_OK;
+    for (uint32_t i = 0; status == VX_OK && i < u->ranges; i++) {
+        const struct smmu3_reserved *r = &u->range[i];
+        bool ours = false;
+        for (uint32_t k = 0; k < n; k++)
+            ours = ours || sids[k] == r->sid;
+        if (ours)
+            status = map_identity(u, domain, r->base, r->length, IOMMU_WRITE | r->flags);
+    }
+    return status;
+}
+
+// The table pages below the root that an identity map of the range takes.
+static uint64_t tables_for(uint64_t base, uint64_t length)
+{
+    uint64_t last = base + length - 1;
+    return (last >> 30) - (base >> 30) + 1 + (last >> 21) - (base >> 21) + 1;
+}
+
+// A bank's bytes: a descriptor, a root and the tables of each reserved id.
+static uint64_t bank_bytes(const struct smmu3 *u)
+{
+    uint64_t pages = (uint64_t)u->reserved_sids * (2 + (u->doorbell ? 2 : 0));
+    for (uint32_t i = 0; i < u->ranges; i++)
+        pages += tables_for(u->range[i].base, u->range[i].length);
+    return pages * PAGE_SIZE;
+}
+
+// Fresh reserved domains and descriptors, from this boot's ranges, in a bank no
+// entry the unit may use points into.
+static uint32_t build_bank(struct smmu3 *u, uint32_t bank)
+{
+    uint64_t half = u->kept.span[KEPT_BANKS].size / 2;
+    uint64_t at = u->kept.span[KEPT_BANKS].address + bank * half, limit = at + half;
+    for (uint64_t p = at; p < limit; p += PAGE_SIZE) {
+        memset(words(p), 0, PAGE_SIZE);
+        publish(u, p, PAGE_SIZE);
+    }
+    u->bank = bank;
+    for (uint32_t i = 0; i < u->reserved_sids; i++) {
+        struct smmu_domain d = {
+            .asid = (uint16_t)(1 + bank * BANK_ASIDS + i), .bump = &at, .limit = limit};
+        uint32_t status = table_page(&d, u, &d.cd);
+        if (status == VX_OK)
+            status = table_page(&d, u, &d.root);
+        if (status == VX_OK)
+            status = claim(u, &d, &u->reserved[i].sid, 1);
+        if (status == VX_OK && u->doorbell)
+            status = map_identity(u, &d, u->doorbell, PAGE_SIZE, IOMMU_WRITE | IOMMU_DEVICE);
+        if (status != VX_OK)
+            return status;
+        describe(u, &d, false); // nothing can quench it, so it records nothing
+        u->reserved[i].cd = d.cd;
+    }
+    return VX_OK;
+}
+
 static void invalidate(void *self, void *domain)
 {
     command(self, CMD_TLBI_NH_ASID | (uint64_t)((struct smmu_domain *)domain)->asid << 48, 0);
@@ -454,6 +613,7 @@ static const struct iommu_ops ops = {
     .domain_new = domain_new,
     .domain_free = domain_free,
     .map = map,
+    .claim = claim,
     .reserve = reserve,
     .unmap = unmap,
     .set = set,
@@ -554,7 +714,23 @@ static bool abort_all(struct smmu3 *u)
     return poll_for(u, R_GBPA, GBPA_UPDATE, 0);
 }
 
-static uint32_t bring_up(struct smmu3 *u, uint32_t max_sid, uint64_t top)
+static uint64_t rd64(struct smmu3 *u, uint32_t at)
+{
+    uint64_t low = rd(u, at);
+    return low | (uint64_t)rd(u, at + 4) << 32;
+}
+
+static unsigned order_of(uint64_t bytes)
+{
+    unsigned order = 0;
+    while (((uint64_t)PAGE_SIZE << order) < bytes && order <= FRAME_ORDER_MAX)
+        order++;
+    return order;
+}
+
+// What the unit can do, and what its table is to look like. False if it cannot
+// be driven.
+static bool features(struct smmu3 *u, uint32_t max_sid, uint64_t top)
 {
     uint32_t idr0 = rd(u, R_IDR0), idr1 = rd(u, R_IDR1), idr5 = rd(u, R_IDR5);
     u->coherent = idr0 & 1u << 4;
@@ -572,10 +748,8 @@ static uint32_t bring_up(struct smmu3 *u, uint32_t max_sid, uint64_t top)
     uint32_t endian = idr0 >> 21 & 3;
     if (!(idr0 & 2) || !(idr0 & 8) || !(idr5 & 1u << 4) || (endian != 0 && endian != 2) ||
         (idr0 >> 24 & 3) == 2 || idr1 & (3u << 29) || (uint64_t)max_sid >> u->sid_bits ||
-        (idr1 >> 21 & 31) < CMDQ_LOG2 || (idr1 >> 16 & 31) < EVENTQ_LOG2 || top >> u->oas_bits) {
-        (void)abort_all(u);
-        return VX_UNSUPPORTED;
-    }
+        (idr1 >> 21 & 31) < CMDQ_LOG2 || (idr1 >> 16 & 31) < EVENTQ_LOG2 || top >> u->oas_bits)
+        return false;
     uint32_t bits = 0;
     while (bits < 32 && max_sid >> bits)
         bits++;
@@ -584,73 +758,375 @@ static uint32_t bring_up(struct smmu3 *u, uint32_t max_sid, uint64_t top)
     if (u->two_level && u->sid_bits <= SPLIT)
         u->two_level = false;
     u->sid_bits = bits ? bits : 1;
-    size_t table_bytes =
-        u->two_level ? (size_t)8 << (u->sid_bits - SPLIT) : (size_t)(STE_WORDS * 8) << u->sid_bits;
-    while (((size_t)PAGE_SIZE << u->strtab_order) < table_bytes)
-        u->strtab_order++;
-    if (u->strtab_order > FRAME_ORDER_MAX)
+    return true;
+}
+
+static size_t table_bytes(const struct smmu3 *u)
+{
+    return u->two_level ? (size_t)8 << (u->sid_bits - SPLIT)
+                        : (size_t)(STE_WORDS * 8) << u->sid_bits;
+}
+
+static uint32_t table_config(const struct smmu3 *u)
+{
+    return u->sid_bits | (u->two_level ? (uint32_t)SPLIT << 6 | 1u << 16 : 0);
+}
+
+static uint64_t table_base(uint64_t table)
+{
+    return table | UINT64_C(1) << 62;
+}
+
+// The kept parts' sizes, each a power of two of pages and aligned to it; false
+// if one is past what is allocated in one piece.
+static bool layout(const struct smmu3 *u, uint64_t size[KEPT_PARTS])
+{
+    if (u->sid_bits > KEPT_SID_BITS)
+        return false;
+    size[KEPT_HEADER] = PAGE_SIZE;
+    size[KEPT_TABLE] = (uint64_t)PAGE_SIZE << order_of(table_bytes(u));
+    size[KEPT_TABLES] = u->two_level ? (uint64_t)PAGE_SIZE << L2_ORDER << (u->sid_bits - SPLIT) : 0;
+    size[KEPT_BANKS] = (uint64_t)PAGE_SIZE << order_of(2 * bank_bytes(u));
+    for (unsigned k = 0; k < KEPT_PARTS; k++)
+        if (size[k] && order_of(size[k]) > FRAME_ORDER_MAX)
+            return false;
+    return true;
+}
+
+static bool laid_out(const struct boot_kept *k, const uint64_t size[KEPT_PARTS])
+{
+    for (unsigned i = 0; i < KEPT_PARTS; i++)
+        if (k->span[i].size != size[i] || (size[i] && k->span[i].address % size[i]))
+            return false;
+    return true;
+}
+
+static void kept_free(struct smmu3 *u)
+{
+    for (unsigned k = 0; k < KEPT_PARTS; k++)
+        if (u->kept.span[k].size)
+            frame_free(u->kept.span[k].address, order_of(u->kept.span[k].size));
+    u->kept = (struct boot_kept){};
+}
+
+// Kept memory for a unit found off: what BootInfo names, if it is the right
+// shape, else new.
+static uint32_t kept_take(struct smmu3 *u, const struct boot_kept *named, bool *made)
+{
+    uint64_t size[KEPT_PARTS];
+    if (!layout(u, size))
         return VX_UNSUPPORTED;
-    u->strtab = frame_alloc(u->strtab_order);
+    *made = !(named && laid_out(named, size));
+    if (!*made) {
+        u->kept = *named;
+        return VX_OK;
+    }
+    u->kept = (struct boot_kept){.unit = u->base};
+    for (unsigned k = 0; k < KEPT_PARTS; k++) {
+        if (!size[k])
+            continue;
+        uint64_t pa = frame_alloc(order_of(size[k]));
+        if (!pa) {
+            kept_free(u);
+            return VX_NO_MEMORY;
+        }
+        u->kept.span[k] = (struct boot_span){pa, size[k]};
+    }
+    return VX_OK;
+}
+
+static struct kept_header *header_of(const struct smmu3 *u)
+{
+    return (struct kept_header *)words(u->kept.span[KEPT_HEADER].address);
+}
+
+// Nothing will adopt the unit. By anyone, at any time.
+static void header_destroy(struct smmu3 *u)
+{
+    header_of(u)->magic = 0;
+    publish(u, u->kept.span[KEPT_HEADER].address, sizeof(struct kept_header));
+}
+
+static void header_write(struct smmu3 *u)
+{
+    struct kept_header h = {.magic = KEPT_MAGIC,
+                            .unit = u->base,
+                            .strtab_base = table_base(u->strtab),
+                            .strtab_cfg = table_config(u),
+                            .bank = u->bank};
+    memcpy(h.span, u->kept.span, sizeof h.span);
+    h.crc = kbase_crc32c(&h, offsetof(struct kept_header, crc));
+    // The magic last, so that half a header is none.
+    h.magic = 0;
+    *header_of(u) = h;
+    publish(u, u->kept.span[KEPT_HEADER].address, sizeof h);
+    header_of(u)->magic = KEPT_MAGIC;
+    publish(u, u->kept.span[KEPT_HEADER].address, sizeof h);
+}
+
+static bool synced(struct smmu3 *u)
+{
+    uint64_t end = machine_now() + POLL_NS;
+    while (consumed(u) != u->prod) {
+        command_error(u);
+        if (machine_now() > end)
+            return false;
+        machine_spin();
+    }
+    return true;
+}
+
+static bool queues_new(struct smmu3 *u)
+{
     u->cmdq = frame_alloc(0);
     u->eventq = frame_alloc(0);
-    if (!u->strtab || !u->cmdq || !u->eventq) {
-        if (u->strtab)
-            frame_free(u->strtab, u->strtab_order);
-        if (u->cmdq)
-            frame_free(u->cmdq, 0);
-        if (u->eventq)
-            frame_free(u->eventq, 0);
-        return VX_NO_MEMORY;
-    }
+    if (!u->cmdq || !u->eventq)
+        return false;
     // Nothing of the queue's is left dirty in a cache to be written over an
     // event.
     publish(u, u->eventq, PAGE_SIZE);
-    if (!set_cr0(u, 0))
-        return VX_TIMED_OUT;
-    wr(u, R_IRQ_CTRL, 0);
-    if (!poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 0) || !abort_all(u))
-        return VX_TIMED_OUT;
-    wr(u, R_GERRORN, rd(u, R_GERROR)); // no old error stays active
-    if (u->two_level)
-        publish(u, u->strtab, table_bytes);
-    else
-        fill(u, u->strtab, 1u << u->sid_bits);
-    // Tables and queues write-back inner shareable where the unit is coherent.
-    uint32_t cached = u->coherent ? 1u | 1u << 2 | 3u << 4 : 2u << 4;
-    wr(u, R_CR1, cached | cached << 6);
-    // Private TLB maintenance. Unclaimed ids are not recorded: nothing could
-    // quench one.
-    wr(u, R_CR2, 1u << 2);
-    u->io->write64(u->ctx, R_STRTAB_BASE, u->strtab | UINT64_C(1) << 62);
-    wr(u, R_STRTAB_BASE_CFG, u->sid_bits | (u->two_level ? (uint32_t)SPLIT << 6 | 1u << 16 : 0));
+    return true;
+}
+
+static void queues_free(struct smmu3 *u)
+{
+    if (u->cmdq)
+        frame_free(u->cmdq, 0);
+    if (u->eventq)
+        frame_free(u->eventq, 0);
+}
+
+// With both queues disabled: their bases and indices.
+static void queues_point(struct smmu3 *u)
+{
     u->io->write64(u->ctx, R_CMDQ_BASE, u->cmdq | UINT64_C(1) << 62 | CMDQ_LOG2);
     wr(u, R_CMDQ_PROD, 0);
     wr(u, R_CMDQ_CONS, 0);
     u->io->write64(u->ctx, R_EVENTQ_BASE, u->eventq | UINT64_C(1) << 62 | EVENTQ_LOG2);
     wr(u, R_EVENTQ_PROD, 0);
     wr(u, R_EVENTQ_CONS, 0);
+}
+
+// With IRQ_CTRL clear. No message address is left from reset, firmware or a
+// kernel before: the unit would write there.
+static bool interrupts_on(struct smmu3 *u)
+{
+    if (rd(u, R_IDR0) & IDR0_MSI) {
+        u->io->write64(u->ctx, R_GERROR_IRQ_CFG0, 0);
+        u->io->write64(u->ctx, R_EVENTQ_IRQ_CFG0, 0);
+    }
+    wr(u, R_IRQ_CTRL, 1u | 1u << 2);
+    return poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 1u | 1u << 2);
+}
+
+static uint32_t bring_up(struct smmu3 *u, const struct boot_kept *named, bool *made)
+{
+    size_t bytes = table_bytes(u);
+    if (u->ranges) {
+        uint32_t status = kept_take(u, named, made);
+        if (status != VX_OK)
+            return status;
+        u->strtab = u->kept.span[KEPT_TABLE].address;
+    } else {
+        u->strtab_order = order_of(bytes);
+        if (u->strtab_order > FRAME_ORDER_MAX)
+            return VX_UNSUPPORTED;
+        u->strtab = frame_alloc(u->strtab_order);
+        if (!u->strtab)
+            return VX_NO_MEMORY;
+    }
+    if (!queues_new(u))
+        return VX_NO_MEMORY;
+    if (!set_cr0(u, 0))
+        return VX_TIMED_OUT;
+    wr(u, R_IRQ_CTRL, 0);
+    if (!poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 0))
+        return VX_TIMED_OUT;
+    // With a reserved range, what firmware left a bypassing unit doing goes on
+    // until the entries say otherwise: no reserved stream ever aborts.
+    if (!u->ranges && !abort_all(u))
+        return VX_TIMED_OUT;
+    wr(u, R_GERRORN, rd(u, R_GERROR)); // no old error stays active
+    if (u->ranges) {
+        header_destroy(u); // the memory may be a kernel's before
+        uint32_t status = build_bank(u, 0);
+        if (status != VX_OK)
+            return status;
+        if (u->two_level) {
+            for (uint32_t i = 0; i < 1u << (u->sid_bits - SPLIT); i++) {
+                uint64_t table =
+                    u->kept.span[KEPT_TABLES].address + (uint64_t)i * (PAGE_SIZE << L2_ORDER);
+                fill(u, table, L2_ENTRIES);
+                words(u->strtab)[i] = table | (SPLIT + 1);
+            }
+            publish(u, u->strtab, bytes);
+        } else {
+            fill(u, u->strtab, 1u << u->sid_bits);
+        }
+        for (uint32_t i = 0; i < u->reserved_sids; i++) {
+            uint64_t at = entry_at(u, u->reserved[i].sid);
+            words(at)[0] = STE_VALID | STE_S1 | u->reserved[i].cd;
+            publish(u, at, 8);
+        }
+    } else if (u->two_level) {
+        memset(words(u->strtab), 0, bytes);
+        publish(u, u->strtab, bytes);
+    } else {
+        fill(u, u->strtab, 1u << u->sid_bits);
+    }
+    // Tables and queues write-back inner shareable where the unit is coherent.
+    uint32_t cached = u->coherent ? 1u | 1u << 2 | 3u << 4 : 2u << 4;
+    wr(u, R_CR1, cached | cached << 6);
+    // Private TLB maintenance. Unclaimed ids are not recorded: nothing could
+    // quench one.
+    wr(u, R_CR2, 1u << 2);
+    u->io->write64(u->ctx, R_STRTAB_BASE, table_base(u->strtab));
+    wr(u, R_STRTAB_BASE_CFG, table_config(u));
+    queues_point(u);
     if (!set_cr0(u, CR0_CMDQEN))
         return VX_TIMED_OUT;
     command(u, CMD_CFGI_ALL, 31);
     command(u, CMD_TLBI_NSNH_ALL, 0);
     sync_command(u);
-    uint64_t end = machine_now() + POLL_NS;
-    while (consumed(u) != u->prod) {
-        if (machine_now() > end)
-            return VX_TIMED_OUT;
-        machine_spin();
-    }
+    if (!synced(u))
+        return VX_TIMED_OUT;
     if (!set_cr0(u, CR0_CMDQEN | CR0_EVENTQEN))
         return VX_TIMED_OUT;
-    wr(u, R_IRQ_CTRL, 1u | 1u << 2);
-    uint32_t checked = idr0 & IDR0_ATS ? CR0_ATSCHK : 0;
-    if (!poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 1u | 1u << 2) ||
-        !set_cr0(u, CR0_CMDQEN | CR0_EVENTQEN | CR0_SMMUEN | checked))
+    uint32_t checked = rd(u, R_IDR0) & IDR0_ATS ? CR0_ATSCHK : 0;
+    if (!interrupts_on(u) || !set_cr0(u, CR0_CMDQEN | CR0_EVENTQEN | CR0_SMMUEN | checked))
         return VX_TIMED_OUT;
+    if (u->ranges)
+        header_write(u); // last: a death before it leaves nothing to adopt
     return VX_OK;
 }
 
-uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, uint32_t max_sid, uint64_t top,
+// Whether the dead kernel's header and first level are what this kernel would
+// have written for this unit.
+static bool adoptable(struct smmu3 *u, const struct boot_kept *k, uint32_t *bank)
+{
+    uint64_t size[KEPT_PARTS];
+    if (!u->ranges || !k || k->unit != u->base || !layout(u, size) || !laid_out(k, size))
+        return false;
+    u->kept = *k;
+    struct kept_header h = *header_of(u);
+    if (h.magic != KEPT_MAGIC || h.crc != kbase_crc32c(&h, offsetof(struct kept_header, crc)) ||
+        h.unit != u->base || h.bank > 1 || memcmp(h.span, k->span, sizeof h.span) != 0)
+        return false;
+    u->strtab = k->span[KEPT_TABLE].address;
+    if (h.strtab_base != table_base(u->strtab) || h.strtab_cfg != table_config(u) ||
+        rd64(u, R_STRTAB_BASE) != h.strtab_base || rd(u, R_STRTAB_BASE_CFG) != h.strtab_cfg)
+        return false;
+    for (uint32_t i = 0; u->two_level && i < 1u << (u->sid_bits - SPLIT); i++) {
+        uint64_t table = k->span[KEPT_TABLES].address + (uint64_t)i * (PAGE_SIZE << L2_ORDER);
+        if (words(u->strtab)[i] != (table | (SPLIT + 1)))
+            return false;
+    }
+    *bank = h.bank;
+    return true;
+}
+
+// One reserved id's entry, over whatever the dead kernel left: by one store if
+// the rest of it is right, else through abort.
+static bool adopt_reserved(struct smmu3 *u, uint32_t sid, uint64_t cd)
+{
+    uint64_t at = entry_at(u, sid);
+    uint64_t *e = words(at);
+    uint64_t want[STE_WORDS] = {};
+    rest_of(u, want);
+    bool right = (e[0] & STE_VALID) && !memcmp(e + 1, want + 1, sizeof want - sizeof want[0]);
+    if (!right) {
+        e[0] = STE_VALID;
+        publish(u, at, 8);
+        command(u, CMD_CFGI_STE | (uint64_t)sid << 32, 1);
+        sync_command(u);
+        if (!synced(u))
+            return false;
+        rest_of(u, e);
+        publish(u, at, STE_WORDS * 8);
+        command(u, CMD_CFGI_STE | (uint64_t)sid << 32, 1);
+        sync_command(u);
+        if (!synced(u))
+            return false;
+    }
+    e[0] = STE_VALID | STE_S1 | cd;
+    publish(u, at, 8);
+    return true;
+}
+
+// Every other entry of [first, first + count) of one table: abort, whole.
+static void adopt_aborts(struct smmu3 *u, uint64_t table, uint32_t first, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++)
+        if (!reserved_of(u, first + i))
+            words(table + i * STE_WORDS * 8)[0] = STE_VALID;
+    publish(u, table, (size_t)count * STE_WORDS * 8);
+    for (uint32_t i = 0; i < count; i++)
+        if (!reserved_of(u, first + i))
+            rest_of(u, words(table + i * STE_WORDS * 8));
+    publish(u, table, (size_t)count * STE_WORDS * 8);
+}
+
+// D3: the unit goes on translating for its reserved streams throughout.
+static uint32_t adopt(struct smmu3 *u, const struct boot_kept *named)
+{
+    uint32_t bank;
+    if (!adoptable(u, named, &bank))
+        return VX_UNSUPPORTED; // left as found
+    if (!queues_new(u))
+        return VX_NO_MEMORY;
+    uint32_t on = rd(u, R_CR0) & (CR0_SMMUEN | CR0_ATSCHK);
+    if (!set_cr0(u, on))
+        return VX_TIMED_OUT;
+    wr(u, R_IRQ_CTRL, 0);
+    if (!poll_for(u, R_IRQ_CTRLACK, UINT32_MAX, 0))
+        return VX_TIMED_OUT;
+    wr(u, R_GERRORN, rd(u, R_GERROR));
+    queues_point(u);
+    if (!set_cr0(u, on | CR0_CMDQEN))
+        return VX_TIMED_OUT;
+    // The live bank is not written until nothing points into it, so a death up
+    // to here leaves the unit as adoptable as it was.
+    uint32_t status = build_bank(u, bank ^ 1);
+    if (status != VX_OK)
+        return status;
+    header_destroy(u);
+    for (uint32_t i = 0; i < u->reserved_sids; i++)
+        if (!adopt_reserved(u, u->reserved[i].sid, u->reserved[i].cd))
+            return VX_TIMED_OUT;
+    if (u->two_level) {
+        for (uint32_t i = 0; i < 1u << (u->sid_bits - SPLIT); i++)
+            adopt_aborts(u,
+                         u->kept.span[KEPT_TABLES].address + (uint64_t)i * (PAGE_SIZE << L2_ORDER),
+                         i << SPLIT, L2_ENTRIES);
+    } else {
+        adopt_aborts(u, u->strtab, 0, 1u << u->sid_bits);
+    }
+    command(u, CMD_CFGI_ALL, 31);
+    command(u, CMD_TLBI_NSNH_ALL, 0);
+    sync_command(u);
+    if (!synced(u))
+        return VX_TIMED_OUT;
+    header_write(u);
+    if (!set_cr0(u, on | CR0_CMDQEN | CR0_EVENTQEN) || !interrupts_on(u))
+        return VX_TIMED_OUT;
+    u->adopted = true;
+    return VX_OK;
+}
+
+// The ranges and the ids they name. False past what is held.
+static bool take_ranges(struct smmu3 *u, const struct smmu3_config *c)
+{
+    if (c->reserved_count > IOMMU_RESERVED)
+        return false;
+    for (uint32_t i = 0; i < c->reserved_count; i++) {
+        u->range[u->ranges++] = c->reserved[i];
+        if (!reserved_of(u, c->reserved[i].sid))
+            u->reserved[u->reserved_sids++].sid = c->reserved[i].sid;
+    }
+    return true;
+}
+
+uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, const struct smmu3_config *c,
                      struct smmu3 **out)
 {
     struct smmu3 *u = nullptr;
@@ -659,24 +1135,55 @@ uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, uint32_t max_sid, uin
             u = &smmus[i];
     if (!u)
         return VX_LIMIT;
-    *u = (struct smmu3){.io = io, .ctx = ctx, .used = true};
-    if (rd(u, R_CR0) & CR0_SMMUEN) {
-        u->used = false;
-        return VX_UNSUPPORTED; // left as found: take-over is the board's (M6)
+    memset(u, 0, sizeof *u);
+    u->io = io;
+    u->ctx = ctx;
+    u->used = true;
+    u->base = c->base;
+    u->doorbell = c->doorbell;
+    bool enabled = rd(u, R_CR0) & CR0_SMMUEN;
+    bool made = false;
+    uint32_t status;
+    if (!take_ranges(u, c)) {
+        status = VX_LIMIT;
+    } else if (!features(u, c->max_sid, c->top)) {
+        status = VX_UNSUPPORTED;
+        if (!enabled && !c->reserved_count)
+            (void)abort_all(u);
+    } else if (enabled) {
+        // Take-over is the board's (M6): only a kept unit is taken up again.
+        status = adopt(u, c->kept);
+    } else {
+        status = bring_up(u, c->kept, &made);
     }
-    uint32_t status = bring_up(u, max_sid, top);
+    if (status == VX_OK)
+        status = iommu_add_unit(&ops, u, true, u->coherent, u->oas_bits, &u->unit);
     if (status != VX_OK) {
-        (void)set_cr0(u, 0);
-        (void)abort_all(u);
+        if (!enabled) {
+            bool off = set_cr0(u, 0);
+            if (!u->ranges)
+                (void)abort_all(u);
+            if (off) {
+                if (made)
+                    kept_free(u);
+                if (!u->ranges && u->strtab)
+                    frame_free(u->strtab, u->strtab_order);
+                queues_free(u);
+            }
+            strayed = strayed || !off;
+        } else if (u->cmdq) {
+            // Adoption gave up part way: the unit stays enabled over its kept
+            // memory, and reads no queue of this kernel's.
+            if (set_cr0(u, rd(u, R_CR0) & (CR0_SMMUEN | CR0_ATSCHK)))
+                queues_free(u);
+            else
+                strayed = true;
+        }
         u->used = false;
         return status;
     }
-    status = iommu_add_unit(&ops, u, true, u->coherent, u->oas_bits, &u->unit);
-    if (status != VX_OK) {
-        (void)set_cr0(u, 0);
-        u->used = false;
-        return status;
-    }
+    for (uint32_t i = 0; i < u->ranges; i++)
+        (void)iommu_reserve_range(u->unit, u->range[i].base, u->range[i].length);
     *out = u;
     return VX_OK;
 }
@@ -686,8 +1193,78 @@ struct iommu_unit *smmu3_unit(struct smmu3 *u)
     return u->unit;
 }
 
+bool smmu3_strayed(void)
+{
+    return strayed;
+}
+
+bool smmu3_adopted(const struct smmu3 *u)
+{
+    return u->adopted;
+}
+
+bool smmu3_kept(const struct smmu3 *u, struct boot_kept *out)
+{
+    if (!u->ranges)
+        return false;
+    *out = u->kept;
+    return true;
+}
+
+// ---- the stop (M04-2 §4.8): no locks, no memory allocated, bounded polls ----
+
+// What is queued has been taken. No machine_spin, as for poll_alone.
+static bool drained_alone(struct smmu3 *u)
+{
+    uint64_t end = machine_now() + POLL_NS;
+    while (consumed(u) != u->prod) {
+        command_error(u);
+        if (machine_now() > end)
+            return false;
+    }
+    return true;
+}
+
+// Leaves a unit with reserved ids translating for them alone. 0 not done in
+// time (the unit is to be cut off), 1 done, -1 it would not stop a queue.
+static int park(struct smmu3 *u)
+{
+    // The indices are the registers': the core that kept them may have been
+    // stopped between the two.
+    u->prod = (UINT64_C(4) << CMDQ_LOG2) + rd(u, R_CMDQ_PROD);
+    u->floor = 0;
+    command_error(u);
+    if (!drained_alone(u))
+        return 0;
+    for (uint32_t i = 0; i < sizeof u->claimed / sizeof *u->claimed; i++) {
+        for (uint64_t bits = u->claimed[i]; bits; bits &= bits - 1) {
+            uint32_t sid = i * 64 + (uint32_t)__builtin_ctzll(bits);
+            uint64_t at = entry_at(u, sid);
+            words(at)[0] = unclaimed(u, sid);
+            publish(u, at, 8);
+        }
+    }
+    command(u, CMD_CFGI_ALL, 31);
+    command(u, CMD_TLBI_NSNH_ALL, 0);
+    sync_command(u);
+    if (!drained_alone(u))
+        return 0;
+    uint32_t on = rd(u, R_CR0) & (CR0_SMMUEN | CR0_ATSCHK);
+    wr(u, R_CR0, on);
+    if (!poll_alone(u, R_CR0ACK, UINT32_MAX, on))
+        return -1;
+    wr(u, R_IRQ_CTRL, 0);
+    return poll_alone(u, R_IRQ_CTRLACK, UINT32_MAX, 0) ? 1 : -1;
+}
+
 bool smmu3_stop(struct smmu3 *u)
 {
+    if (u->ranges) {
+        int parked = u->unit->wedged ? 0 : park(u);
+        if (parked)
+            return parked > 0;
+        header_destroy(u);
+    }
     wr(u, R_GBPA, GBPA_ABORT | GBPA_UPDATE);
     if (!poll_alone(u, R_GBPA, GBPA_UPDATE, 0))
         return false;
@@ -701,4 +1278,5 @@ bool smmu3_stop(struct smmu3 *u)
 void smmu3_reset(void)
 {
     memset(smmus, 0, sizeof smmus);
+    strayed = false;
 }

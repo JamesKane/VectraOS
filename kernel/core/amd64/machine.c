@@ -628,6 +628,13 @@ bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *)
     return ok;
 }
 
+const struct boot_kept *machine_iommu_kept(uint32_t *n)
+{
+    static const struct boot_kept none;
+    *n = 0;
+    return &none;
+}
+
 bool machine_iommu_stop(void)
 {
     return true; // none is driven here

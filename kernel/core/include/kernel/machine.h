@@ -64,6 +64,8 @@ void machine_warm_release(struct warm_jump *j);
 void machine_warm_stop(void);
 // With them stopped: every IOMMU unit off. False if one would not.
 bool machine_iommu_stop(void);
+// What the next kernel is to be told is kept, *n records (M04-2 §4.8).
+const struct boot_kept *machine_iommu_kept(uint32_t *n);
 // From the core that stopped the others: the interrupt controller down, the
 // other cores off, and the jump. Resets the machine if a core does not answer.
 [[noreturn]] void machine_warm_jump(const struct warm_jump *j);
