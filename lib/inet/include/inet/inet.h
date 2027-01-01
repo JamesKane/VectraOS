@@ -78,6 +78,8 @@ struct inet {
     uint8_t mac[INET_MAC];
     uint32_t address, mask, gateway; // address 0: none
     uint16_t id;
+    uint32_t probing; // an address being looked for before it is taken, or 0
+    bool probe_answered;
     struct inet_neighbour neighbour[INET_NEIGHBOURS];
     struct inet_counters count;
 };
@@ -89,6 +91,9 @@ void inet_input(struct inet *s, const uint8_t *frame, size_t length, uint64_t no
 // Sends one datagram, with DF set. Held, not lost, while its neighbour is asked.
 enum inet_error inet_send(struct inet *s, uint8_t protocol, uint32_t destination,
                           const uint8_t *payload, size_t length, uint64_t now);
+// Asks whether anyone has `address` (RFC 5227), with no sender address.
+// s->probe_answered says if anyone did, or asks for it too. address 0 ends it.
+void inet_probe(struct inet *s, uint32_t address);
 void inet_tick(struct inet *s, uint64_t now);
 uint64_t inet_deadline(const struct inet *s); // INET_NEVER: nothing to do
 

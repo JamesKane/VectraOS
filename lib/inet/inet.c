@@ -145,6 +145,10 @@ static void arp_input(struct inet *s, const uint8_t *a, size_t length, uint64_t 
         s->count.malformed++;
         return;
     }
+    // Another who has, or is probing for, the address we are probing for.
+    if (s->probing && memcmp(mac, s->mac, INET_MAC) != 0 &&
+        (sender == s->probing || (!sender && target == s->probing)))
+        s->probe_answered = true;
     if (s->address && sender == s->address) {
         s->count.conflicts++; // another has our address: never learned
         return;
@@ -172,6 +176,19 @@ static void arp_input(struct inet *s, const uint8_t *a, size_t length, uint64_t 
     }
     if (operation == ARP_REQUEST && ours)
         arp(s, ARP_REPLY, mac, mac, sender);
+}
+
+void inet_probe(struct inet *s, uint32_t address)
+{
+    s->probing = address;
+    s->probe_answered = false;
+    if (address) {
+        // The sender address is 0 until the address is ours (s->address is).
+        uint32_t held = s->address;
+        s->address = 0;
+        arp(s, ARP_REQUEST, everyone, nullptr, address);
+        s->address = held;
+    }
 }
 
 // The frame of one datagram, built in `frame`. Returns its length.
