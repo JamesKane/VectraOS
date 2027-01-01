@@ -113,8 +113,7 @@ bool kmap_init(const struct bootinfo *info, const struct memory_range *ranges)
     for (uint32_t i = 0; i < info->range_count; i++) {
         const struct memory_range *r = &ranges[i];
         if (r->kind != MEMORY_FREE && r->kind != MEMORY_KERNEL && r->kind != MEMORY_BOOTFS &&
-            r->kind != MEMORY_ACPI_RECLAIM && r->kind != MEMORY_ACPI_NVS &&
-            r->kind != MEMORY_KEPT)
+            r->kind != MEMORY_ACPI_RECLAIM && r->kind != MEMORY_ACPI_NVS && r->kind != MEMORY_KEPT)
             continue;
         uint64_t from = (r->base + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
         uint64_t to = (r->base + r->size) & ~(uint64_t)(PAGE_SIZE - 1);

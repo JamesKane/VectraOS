@@ -39,11 +39,9 @@ static void test_map(void)
     struct memory_range r[32];
     struct memmap m = {.range = r, .capacity = 32};
     const struct boot_span images[] = {{32 * MIB, 5000}, {100 * MIB, 2 * MIB}, {0, 0}};
-    const struct boot_kept kept[] = {{.unit = 0x9050000,
-                                      .span = {{40 * MIB + 4096, 4096},
-                                               {40 * MIB + 8192, 4096},
-                                               {},
-                                               {48 * MIB, 2 * MIB}}}};
+    const struct boot_kept kept[] = {
+        {.unit = 0x9050000,
+         .span = {{40 * MIB + 4096, 4096}, {40 * MIB + 8192, 4096}, {}, {48 * MIB, 2 * MIB}}}};
     warm_map(&m, old, 6, 16 * MIB, images, 3, kept, 1);
     CHECK(!m.overflow);
     CHECK(kind_at(&m, 0) == MEMORY_RESERVED);
