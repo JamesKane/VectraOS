@@ -390,6 +390,27 @@ static void iort_through(const struct iort_walk *w, uint32_t at, uint32_t first,
     }
 }
 
+// An RMR node's ranges, for stream id sid of unit n. False if one cannot be
+// read or kept.
+static bool iort_ranges(const struct table *node, uint32_t n, uint32_t sid, struct iort *out)
+{
+    if (node->length < 28)
+        return false;
+    uint32_t attributes = (uint32_t)field(node, 16, 4) >> 2 & 0xff;
+    uint32_t count = (uint32_t)field(node, 20, 4), at = (uint32_t)field(node, 24, 4);
+    for (uint32_t i = 0; i < count; i++, at += 20) {
+        if (at < 28 || at > node->length || node->length - at < 20 ||
+            out->reserveds == IORT_RESERVED)
+            return false;
+        out->reserved[out->reserveds++] = (struct iort_reserved){.base = field(node, at, 8),
+                                                                 .length = field(node, at + 8, 8),
+                                                                 .sid = sid,
+                                                                 .smmu = n,
+                                                                 .attributes = attributes};
+    }
+    return true;
+}
+
 // The mappings of a root complex, a named component or a reserved range.
 static void iort_mappings(const struct iort_walk *w, const struct table *node, struct iort *out)
 {
@@ -403,6 +424,8 @@ static void iort_mappings(const struct iort_walk *w, const struct table *node, s
     for (uint32_t i = 0; i < count; i++, at += 20) {
         if (at < 16 || at > node->length || node->length - at < 20) {
             out->incomplete = true;
+            for (uint32_t k = 0; type == NODE_RMR && k < out->smmus; k++)
+                out->smmu[k].reserved = out->smmu[k].reserved_unread = true;
             return;
         }
         uint32_t input = (uint32_t)field(node, at, 4), more = (uint32_t)field(node, at + 4, 4);
@@ -425,10 +448,19 @@ static void iort_mappings(const struct iort_walk *w, const struct table *node, s
         uint32_t last, ids = single ? 0 : more;
         if (ckd_add(&last, output, ids)) {
             out->incomplete = true;
+            if (type == NODE_RMR)
+                u->reserved = u->reserved_unread = true;
             continue;
         }
         if (type == NODE_RMR) {
             u->reserved = true;
+            // More ids than could be kept are not walked.
+            for (uint32_t k = 0; k <= ids && k <= IORT_RESERVED; k++) {
+                if (k == IORT_RESERVED || !iort_ranges(node, (uint32_t)n, output + k, out)) {
+                    u->reserved_unread = true;
+                    break;
+                }
+            }
         } else if (type == NODE_ROOT_COMPLEX) {
             if (single || out->maps == IORT_MAPS || segment > 0xffff || input > 0xffff ||
                 more > 0xffff - input) {

@@ -233,7 +233,7 @@ static void test_iort(void)
     reset();
     // A header, the root complex, the unit it maps to, a named component and a
     // reserved range.
-    uint32_t rc = 48, smmu = rc + 56, named = smmu + 88, rmr = named + 52, its = rmr + 48,
+    uint32_t rc = 48, smmu = rc + 56, named = smmu + 88, rmr = named + 52, its = rmr + 68,
              length = its + 24;
     uint8_t *t = table("IORT", length, false);
     set(t + 36, 5, 4);
@@ -263,10 +263,15 @@ static void test_iort(void)
     mapping(n + 32, 0, 0, 0x3000, smmu, 1);
     n = t + rmr;
     n[0] = 6;
-    set(n + 1, 48, 2);
+    set(n + 1, 68, 2);
     set(n + 8, 1, 4);
     set(n + 12, 28, 4);
+    set(n + 16, 5 << 2, 4); // cached
+    set(n + 20, 1, 4);
+    set(n + 24, 48, 4);
     mapping(n + 28, 0, 0, 7, smmu, 1);
+    set(n + 48, 0x88000000, 8);
+    set(n + 56, 0x200000, 8);
     n = t + its;
     set(n + 1, 24, 2);
     seal(t, length, 9);
@@ -283,7 +288,16 @@ static void test_iort(void)
     CHECK(out.map[0].sid == 0x2000 && out.map[0].smmu == 0);
     CHECK(out.nameds == 1 && strcmp(out.named[0].name, "\\D0") == 0);
     CHECK(out.named[0].sids == 1 && out.named[0].sid[0] == 0x3000);
+    CHECK(!out.smmu[0].reserved_unread && out.reserveds == 1);
+    CHECK(out.reserved[0].base == 0x88000000 && out.reserved[0].length == 0x200000);
+    CHECK(out.reserved[0].sid == 7 && out.reserved[0].smmu == 0 && out.reserved[0].attributes == 5);
     CHECK(!acpi_parse_iort(t, length - 1, &out));
+
+    // A range that cannot be read: nothing behind the unit may be changed.
+    set(t + rmr + 24, 60, 4);
+    seal(t, length, 9);
+    CHECK(acpi_parse_iort(t, length, &out) && out.smmu[0].reserved && out.smmu[0].reserved_unread);
+    set(t + rmr + 24, 48, 4);
 
     // An older unit is one still: what is behind it is not unconfined.
     t[smmu] = 3;

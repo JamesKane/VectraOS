@@ -83,6 +83,7 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
 #define IORT_MAPS 32
 #define IORT_NAMED 8
 #define IORT_SIDS 8
+#define IORT_RESERVED 32 // a range and a stream id each
 
 struct iort_smmu {
     uint64_t base, span;              // of its registers
@@ -90,6 +91,17 @@ struct iort_smmu {
     uint32_t event_gsiv, gerror_gsiv; // 0: none wired
     uint32_t max_sid;                 // the highest routed here
     bool reserved;                    // an RMR node names a range behind it
+    // Not every such range is in `reserved`: nothing may change what firmware
+    // set up behind this unit.
+    bool reserved_unread;
+};
+
+// One stream id behind smmu must stay able to reach [base, base + length)
+// (an RMR node). attributes: the node's memory type, 0 to 3 a device's, 4 not
+// cached, else cached.
+struct iort_reserved {
+    uint64_t base, length;
+    uint32_t sid, smmu, attributes;
 };
 
 // PCI requesters [first, first + count) (segment<<16 | bdf) reach smmu as
@@ -116,7 +128,8 @@ struct iort {
     struct iort_smmu smmu[IORT_SMMUS];
     struct iort_map map[IORT_MAPS];
     struct iort_named named[IORT_NAMED];
-    uint32_t smmus, maps, nameds;
+    struct iort_reserved reserved[IORT_RESERVED];
+    uint32_t smmus, maps, nameds, reserveds;
     // Something did not fit or did not parse: what is missing here may be
     // behind a unit, so no device can be called unconfined.
     bool incomplete;
