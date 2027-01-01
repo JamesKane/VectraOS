@@ -101,7 +101,9 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 ## Exit: show
 
 - QEMU, arm64 and amd64: the every-prefix crash test with write-behind and replay; a fuzzed volume never traps; delete succeeds on a full volume.
-- A locked volume boots to a remote session with `/data` waiting; unlock releases the waiters.
+- A locked volume boots to a remote session with `/data` waiting; unlock releases
+  the waiters. This is also the locked-volume fault of
+  [remote-loop §8](../architecture/remote-loop.md), moved here from M5.
 - Restarting `fs` needs no second passphrase and open programs continue by re-walking.
 - A volume app cannot raise its own grants by writing anything on `/data`.
 - A live query reports add, rename and remove.

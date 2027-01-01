@@ -112,7 +112,8 @@ configuration listing and copies them over (read-only, one host boot, recorded).
   driver or service (`warmboot`), the kernel (`warmboot`).
 - An `update` that commits on reconnect; one that does not, and falls back.
 - Every fault in [remote-loop §8](../architecture/remote-loop.md) with its
-  expected outcome, on arm64 behind the SMMU and on amd64.
+  expected outcome, on arm64 behind the SMMU and on amd64; a locked volume is
+  shown at M9, where there first is one (owner, 2027-01-01).
 - A bootfs without `gate` refused at build; forced in, it falls back.
 - Warm boot to session time and push MB/s, reported, not judged.
 
@@ -143,7 +144,7 @@ are those of `vx boot --slots`.
 | a power cut at each step of update | fault: power cut at each step of update (QEMU reset); `tests/m5/esp` host model | steps 1-5: the running slot; 6: the trial |
 | an expired deadline | launcher: warm boot, deadline; fault: a boot image without gate | reset to the committed slot |
 | another BootInfo stamp | launcher: warm boot | refused before anything is stopped |
-| a locked volume | none: no volume exists until M9. fault: no disk service shows a session with no ESP service | |
+| a locked volume | M9's exit (owner, 2027-01-01). Here, fault: no disk service shows a session with no ESP service and no volume | |
 
 What QEMU does not show: a reset does not lose writes that were not flushed
 (the host model does that); arm64's unit takes a refusing driver's mapping away,
