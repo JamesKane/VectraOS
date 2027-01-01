@@ -728,6 +728,12 @@ void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_
             challenge(t, c, now);
         return;
     }
+    // The peer is there, whatever it says: one answering a probe of ours may be
+    // past what our shut window takes.
+    if (c->keepalive_ns) {
+        c->probes = 0;
+        c->keepalive_at = now + c->keepalive_ns;
+    }
     if (!acceptable) {
         // An old or early segment, or a probe of a shut window: say where we are.
         if (window || seq != c->rcv_nxt) {
@@ -785,12 +791,6 @@ void tcp_input(struct tcp *t, const struct inet_addr *source, const struct inet_
             c->snd_wl1 = seq;
             c->snd_wl2 = ack;
         }
-    }
-
-    // The peer is there.
-    if (c->keepalive_ns) {
-        c->probes = 0;
-        c->keepalive_at = now + c->keepalive_ns;
     }
 
     // Our FIN is acknowledged when everything we sent is.
@@ -919,10 +919,16 @@ void tcp_keepalive(struct tcp *t, struct tcp_conn *c, uint64_t interval, uint64_
 static void keepalive(struct tcp *t, struct tcp_conn *c, uint64_t now)
 {
     c->keepalive_at = now + c->keepalive_ns;
-    // With something of ours unacknowledged, or waiting for a window, the other
-    // timer asks. The states that send a FIN are all of that kind.
-    if ((c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT && c->state != TCP_FIN_WAIT_2) ||
-        c->tx_len || c->snd_una != c->snd_max) {
+    // A window the peer shut is probed for as long as it answers, which by
+    // backoff is about an hour of silence: asked here too.
+    bool shut =
+        c->tx_len && !c->snd_wnd && c->state != TCP_SYN_SENT && c->state != TCP_SYN_RECEIVED;
+    // Otherwise with something of ours unacknowledged the retransmission timer
+    // asks. The states that send a FIN are all of that kind.
+    bool idle =
+        (c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT || c->state == TCP_FIN_WAIT_2) &&
+        !c->tx_len && c->snd_una == c->snd_max;
+    if (!shut && !idle) {
         c->probes = 0;
         return;
     }

@@ -364,6 +364,22 @@ bool inet_is_ours(const struct inet *s, const struct inet_addr *address)
     return s->set ? owner(s, address) != nullptr : inet_owns(s, address);
 }
 
+bool inet_is_shared(const struct inet *s, const struct inet_addr *address)
+{
+    if (inet_addr_multicast(address))
+        return true;
+    if (!inet_addr_is_v4(address))
+        return false;
+    uint32_t a = inet_addr_v4(address);
+    if (!s->set)
+        return broadcast(s, a);
+    for (unsigned i = 0; i < s->set->count; i++) {
+        if (broadcast(s->set->at[i], a))
+            return true;
+    }
+    return a == INET_BROADCAST;
+}
+
 // As inet6_reach, for IPv4: a network the destination is on, the longest
 // first, then a gateway, then any address.
 static unsigned reach4(const struct inet *s, uint32_t destination)
@@ -373,6 +389,12 @@ static unsigned reach4(const struct inet *s, uint32_t destination)
     if (s->mask && (destination & s->mask) == (s->address & s->mask))
         return 3 + (unsigned)__builtin_popcount(s->mask);
     return s->gateway ? 2 : 1;
+}
+
+// A reach, with every interface whose link is up before any whose is down.
+static unsigned rank(const struct inet *s, unsigned reach)
+{
+    return reach && !s->down ? reach + 256 : reach;
 }
 
 // The interface something for `destination` leaves by, when no source says.
@@ -388,10 +410,10 @@ static struct inet *route(const struct inet *s, const struct inet_addr *destinat
     uint32_t to = four ? inet_addr_v4(destination) : 0;
     if (four && (to == INET_BROADCAST || multicast(to)))
         return best;
-    unsigned most = four ? reach4(s, to) : inet6_reach(s, destination);
+    unsigned most = rank(s, four ? reach4(s, to) : inet6_reach(s, destination));
     for (unsigned i = 0; i < s->set->count; i++) {
         struct inet *k = s->set->at[i];
-        unsigned r = four ? reach4(k, to) : inet6_reach(k, destination);
+        unsigned r = rank(k, four ? reach4(k, to) : inet6_reach(k, destination));
         if (r > most)
             best = k, most = r;
     }
@@ -657,7 +679,12 @@ static void ipv4_input(struct inet *s, const uint8_t *ip, size_t length, uint64_
             s->count.not_ours++;
             return;
         }
-        const struct inet_addr sender = inet_v4(source);
+        const struct inet_addr sender = inet_v4(source), us = inet_v4(destination);
+        // With no address, still not what is another interface's.
+        if (!s->address && s->set && owner(s, &us)) {
+            s->count.not_ours++;
+            return;
+        }
         if (broadcast(s, source) || multicast(source) || inet_is_ours(s, &sender)) {
             s->count.malformed++;
             return;

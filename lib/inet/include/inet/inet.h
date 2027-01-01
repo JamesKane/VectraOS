@@ -164,6 +164,11 @@ struct inet {
     struct inet_ops ops;
     uint8_t mac[INET_MAC];
     uint32_t address, mask, gateway; // address 0: none
+    // The caller's to set: the link is down. Another interface that leads
+    // there is taken first.
+    bool down;
+    // An IPv6 address in use was taken away or ran out. The caller's to clear.
+    bool lost;
     uint16_t id;
     uint32_t probing; // an address being looked for before it is taken, or 0
     bool probe_answered;
@@ -190,9 +195,15 @@ void inet6_up(struct inet *s, uint64_t now);
 bool inet6_add(struct inet *s, const struct inet_addr *address, unsigned prefix, uint64_t now);
 // Takes the addresses set by hand away.
 void inet6_clear_static(struct inet *s);
+// Makes `address` the one set by hand (prefix 0: none). Others set by hand go;
+// one that is the same stays as it is, in use. False: as inet6_add.
+bool inet6_static(struct inet *s, const struct inet_addr *address, unsigned prefix, uint64_t now);
 // A gateway set by hand; all zero is none.
 void inet6_gateway(struct inet *s, const struct inet_addr *gateway);
 
+// Whether the address is one many share, and so never one interface's own: a
+// group, everyone, or a member's subnet broadcast.
+bool inet_is_shared(const struct inet *s, const struct inet_addr *address);
 // Whether the address is one of the host's, in use: loopback ones are.
 bool inet_is_ours(const struct inet *s, const struct inet_addr *address);
 // The source address a datagram to `destination` would have.
