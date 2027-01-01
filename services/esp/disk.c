@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The boot disk by a port session (drivers §3.9). One request at a time, waited
+// for, so a flush is sent only when every write before it is answered (M05-3
+// §5). A disk that goes away ends this instance: the next one reads it again.
+#include <drvclass/block.h>
+#include <rt/format.h>
+#include <rt/string.h>
+#include "esp.h"
+
+#define UNITS 16
+#define PAGES PORT_PAGES
+#define WAIT (UINT64_C(60) * 1000000000)
+
+struct unit {
+    struct port port;
+    struct handle service;
+    unsigned buffer;
+    uint8_t *at;
+    uint32_t block_size;
+    uint64_t blocks, tag;
+};
+
+static struct unit found, trying;
+static bool have;
+
+static bool request(struct unit *u, uint32_t op, uint64_t block, uint32_t bytes)
+{
+    struct queue_cqe done = {};
+    uint64_t tag = ++u->tag;
+    // The port counts in sectors, which are this disk's blocks.
+    if (!port_submit(&u->port, op, block, u->buffer, 0, bytes, tag) ||
+        !port_wait(&u->port, &done, esp_now() + WAIT) || done.tag != tag ||
+        done.status == PORT_ERROR_GONE) {
+        if (u != &found)
+            return false;
+        // What the device has or has not done is not known.
+        vx_exits(1, "esp: the disk does not answer");
+    }
+    return !done.status && done.count == bytes;
+}
+
+static bool disk_read(void *ctx, uint64_t block, uint32_t count, void *out)
+{
+    struct unit *u = ctx;
+    uint32_t most = PAGES * VX_PAGE_SIZE / u->block_size;
+    while (count) {
+        uint32_t n = count < most ? count : most;
+        if (block > u->blocks || n > u->blocks - block ||
+            !request(u, BLOCK_OP_READ, block, n * u->block_size))
+            return false;
+        memcpy(out, u->at, (size_t)n * u->block_size);
+        out = (uint8_t *)out + (size_t)n * u->block_size;
+        block += n;
+        count -= n;
+    }
+    return true;
+}
+
+static bool disk_write(void *ctx, uint64_t block, uint32_t count, const void *data)
+{
+    struct unit *u = ctx;
+    uint32_t most = PAGES * VX_PAGE_SIZE / u->block_size;
+    while (count) {
+        uint32_t n = count < most ? count : most;
+        if (block > u->blocks || n > u->blocks - block)
+            return false;
+        memcpy(u->at, data, (size_t)n * u->block_size);
+        if (!request(u, BLOCK_OP_WRITE, block, n * u->block_size))
+            return false;
+        data = (const uint8_t *)data + (size_t)n * u->block_size;
+        block += n;
+        count -= n;
+    }
+    return true;
+}
+
+static bool disk_flush(void *ctx)
+{
+    return request(ctx, BLOCK_OP_FLUSH, 0, 0);
+}
+
+static void shut(struct unit *u)
+{
+    port_close(&u->port);
+    if (u->service.value)
+        vx_close(&u->service);
+    *u = (struct unit){};
+}
+
+static bool open_unit(struct ns *ns, const char *name, struct unit *u)
+{
+    char path[64];
+    size_t n = vx_snprintf(path, sizeof path, "/dev/block/%s", name);
+    path[n < sizeof path ? n : sizeof path - 1] = '\0';
+    *u = (struct unit){};
+    if (ns_connect(ns, path, &u->service))
+        return false;
+    uint64_t sectors = 0, size = 0, flags = 0;
+    if (port_open(&u->port, vx_self(), u->service)) {
+        vx_close(&u->service);
+        return false;
+    }
+    if (port_info(&u->port, &sectors, &size, &flags) || size < 512 || size > FAT32_BLOCK_MAX ||
+        (size & (size - 1)) || port_buffer(&u->port, PAGES, &u->buffer, &u->at)) {
+        shut(u);
+        return false;
+    }
+    u->block_size = (uint32_t)size;
+    u->blocks = sectors;
+    return true;
+}
+
+struct names {
+    unsigned count;
+    char name[UNITS][32];
+};
+
+static void see(void *ctx, const char *name, enum node_kind kind)
+{
+    (void)kind;
+    struct names *names = ctx;
+    size_t n = strlen(name);
+    if (names->count < UNITS && n < sizeof names->name[0])
+        memcpy(names->name[names->count++], name, n + 1);
+}
+
+bool disk_find(struct ns *ns, const uint8_t partition[16], struct esp_disk *disk,
+               struct esp_place *place, const char **why)
+{
+    static struct names names;
+    static uint8_t buffer[ESP_PROBE_BYTES];
+    names.count = 0;
+    *why = "no boot disk found";
+    if (ns_list(ns, "/dev/block", see, &names))
+        return false;
+    unsigned matches = 0;
+    for (unsigned i = 0; i < names.count; i++) {
+        struct unit *u = have ? &trying : &found;
+        if (!open_unit(ns, names.name[i], u))
+            continue;
+        struct esp_disk d = {disk_read, disk_write, disk_flush, u, u->block_size, u->blocks};
+        struct esp_place at;
+        // Not `found` yet as far as a failed request goes: it is asked, no more.
+        if (!esp_probe(&d, partition, buffer, &at)) {
+            shut(u);
+            continue;
+        }
+        matches++;
+        if (have) {
+            shut(u);
+            continue;
+        }
+        have = true;
+        *disk = d;
+        *place = at;
+    }
+    if (matches > 1) {
+        shut(&found);
+        have = false;
+        *why = "two disks have the boot partition";
+        return false;
+    }
+    return have;
+}

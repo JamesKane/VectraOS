@@ -1,0 +1,7 @@
+# esp (M05-3): lib/espcore over a port session on the boot disk, as a Node tree.
+# Statically linked, from bootfs.
+name esp
+kind static
+targets user
+src main.c disk.c
+deps espcore slot fat32 sha256 port drvclass nodeserve node ns dispatch session wire queue ring textrec urt sys abi elf rt

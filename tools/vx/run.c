@@ -817,8 +817,6 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-drive");
     push(&a, fmt("file=%s,format=raw,if=none,id=d", image));
     push(&a, "-device");
-    push(&a, "virtio-blk-pci,drive=d");
-    push(&a, "-device");
     push(&a, "virtio-rng-pci");
     // A disk for the system's own driver, behind a root port: it has a
     // function-level reset there, and its DMA goes through the unit.
@@ -845,6 +843,13 @@ static const char *run(struct config *c, const char *arch, const struct scenario
                        : "user,id=net0");
     push(&a, "-device");
     push(&a, "virtio-net-pci,netdev=net0,bus=rp1,disable-legacy=on,iommu_platform=on");
+    // The boot disk, which firmware boots from and the system's driver then has
+    // for the ESP service: confined like the others. Last, so that it is the
+    // third disk function devmgr meets.
+    push(&a, "-device");
+    push(&a, "pcie-root-port,id=rp2,chassis=3");
+    push(&a, "-device");
+    push(&a, "virtio-blk-pci,drive=d,bus=rp2,disable-legacy=on,iommu_platform=on,bootindex=0");
     if (sc && sc->masked_limit_ns) {
         push(&a, "-icount");
         push(&a, "shift=0,sleep=off");
