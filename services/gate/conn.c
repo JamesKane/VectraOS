@@ -38,6 +38,7 @@ static struct {
     struct rpc rpc;
     bool busy; // from the first call to the failure that ends it
     uint32_t fid_owner, fid_call, fid_data, fid_remote;
+    uint32_t fid_ctl; // the new call's, for as long as keepalive takes
     unsigned number;
 } listener;
 
@@ -583,7 +584,9 @@ static void listener_failed(void)
     fid_clunk(net, listener.fid_data);
     fid_clunk(net, listener.fid_remote);
     fid_clunk(net, listener.fid_owner);
+    fid_clunk(net, listener.fid_ctl);
     listener.fid_owner = listener.fid_call = listener.fid_data = listener.fid_remote = 0;
+    listener.fid_ctl = 0;
     listener.busy = false;
     gate.listening = false;
 }
@@ -592,6 +595,7 @@ void listener_drop(void)
 {
     rpc_cancel(&listener.rpc);
     listener.fid_owner = listener.fid_call = listener.fid_data = listener.fid_remote = 0;
+    listener.fid_ctl = 0;
     listener.busy = false;
     gate.listening = false;
 }
@@ -626,7 +630,8 @@ static void met(struct rpc *r, int32_t result, const struct node_batch_reply *re
     uint64_t source = 0;
     const uint8_t *remote = result ? nullptr : read_result(reply, 2, &n);
     fid_clunk(net, listener.fid_remote);
-    listener.fid_remote = 0;
+    fid_clunk(net, listener.fid_ctl);
+    listener.fid_remote = listener.fid_ctl = 0;
     if (result || !gp_source((const char *)remote, n, &source)) {
         // It was reset before it was looked at.
         fid_clunk(net, listener.fid_data);
@@ -677,10 +682,12 @@ static void called(struct rpc *r, int32_t result, const struct node_batch_reply 
     struct link *net = &links[LINK_NET];
     listener.fid_data = fid_new(net);
     listener.fid_remote = fid_new(net);
-    char data[32], remote[32];
+    listener.fid_ctl = fid_new(net);
+    char data[32], remote[32], ctl[32];
+    path(ctl, m, "ctl");
     path(data, m, "data");
     path(remote, m, "remote");
-    if (!listener.fid_data || !listener.fid_remote) { // 0 is the root's
+    if (!listener.fid_data || !listener.fid_remote || !listener.fid_ctl) { // 0 is the root's
         listener_failed();
         return;
     }
@@ -688,6 +695,9 @@ static void called(struct rpc *r, int32_t result, const struct node_batch_reply 
     node_build_walk(b, 0, listener.fid_data, data);
     node_build_walk(b, 0, listener.fid_remote, remote);
     node_build_read(b, listener.fid_remote, 0, 64, 0);
+    // A peer that has gone is noticed (services §2.4).
+    node_build_walk(b, 0, listener.fid_ctl, ctl);
+    node_build_write(b, listener.fid_ctl, 0, "keepalive", 9, 0);
     if (!rpc_send(&listener.rpc, LINK_NET, gate_now() + CALL_WAIT, met, nullptr))
         listener_failed();
 }
