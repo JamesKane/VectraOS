@@ -126,6 +126,45 @@ static bool holds(const struct fat32_map *m, int file, const char *path)
     return true;
 }
 
+// The ESP that vx makes: every file the running system writes is in the map at
+// its capacity, and the loader's three can be rotated.
+static void test_vx_image(bool arm64)
+{
+    static uint8_t contents[5 << 20];
+    static const size_t sizes[IMAGE_SLOT_FILES] = {20000, 400000, 5 << 20, 8, 388};
+    struct image_esp esp = {.arm64 = arm64, .loader = {contents, 60000}};
+    for (int s = 0; s < 2; s++) {
+        for (size_t i = 0; i < IMAGE_SLOT_FILES; i++)
+            esp.slot[s][i] = (struct image_bytes){contents, sizes[i]};
+    }
+    static struct image_file files[IMAGE_ESP_FILES];
+    size_t n = image_esp(&esp, files);
+    CHECK(n == IMAGE_ESP_FILES);
+    const uint8_t *const record[2] = {nullptr, nullptr};
+    CHECK(!image_write(v.image, files, n, record));
+
+    // All but the fallback path, which nothing writes.
+    static struct fat32_want want[IMAGE_ESP_FILES - 1];
+    uint32_t boot = 0, old = 0, new_ = 0;
+    for (uint32_t i = 0; i + 1 < n; i++) {
+        const char *path = files[i + 1].path;
+        want[i].path = path;
+        if (!strncmp(path, "EFI/vectra/BOOT", 15))
+            boot = i;
+        else if (!strcmp(path, "EFI/vectra/LOADER.OLD"))
+            old = i;
+        else if (!strcmp(path, "EFI/vectra/LOADER.NEW"))
+            new_ = i;
+    }
+    const struct fat32_disk disk = {volume_read, &v, BLOCK, PART_FIRST, v.part_blocks};
+    CHECK(fat32_map_build(&disk, want, (uint32_t)n - 1, v.scratch, &map) == FAT32_OK);
+    CHECK(map_sound(&v, &map));
+    for (uint32_t i = 0; i + 1 < n; i++)
+        CHECK(map.file[i].present && map.file[i].capacity == files[i + 1].capacity);
+    CHECK(fat32_rotatable(&map.file[boot], &map.file[old], &map.file[new_]));
+    CHECK(map.file[boot].capacity == 256 << 10);
+}
+
 static void test_whole(void)
 {
     CHECK(volume_map(&v, &good) == FAT32_OK);
@@ -524,6 +563,10 @@ int main(void)
     test_names_and_limits();
     test_rotate();
     test_random();
+    v.patches = 0;
+    v.fail_at = 0;
+    test_vx_image(true);
+    test_vx_image(false);
     free(v.image);
     free(v.scratch);
     return TEST_RESULT();
