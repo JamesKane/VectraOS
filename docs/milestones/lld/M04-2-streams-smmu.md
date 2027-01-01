@@ -17,18 +17,22 @@ Register and structure encodings are those of Arm IHI 0070 (SMMUv3) and are
 checked against it when coded. No GPL source is read.
 
 **Built later** (owner, 2026-12-31): each with the milestone that can run it.
-M4 brings a unit up only from off; one found enabled is refused as §4.1 says
-of a refused unit.
+M4 brought a unit up only from off. M5 adds adoption, and with it the part of
+reserved streams that adoption and §4.8 need. A unit found enabled that is not
+adopted is still refused as §4.1 says.
 
 | Part | Milestone |
 |---|---|
-| adopt, kept memory, BootInfo's kept ranges, the warm-boot rows of §4.8 (D2, D3, D8) | M5, with warm boot |
-| take over (§4.1) | M6, with the board |
+| adopt, kept memory, BootInfo's kept ranges, the warm-boot rows of §4.8 (D2, D3, D8) | M5, built |
+| reserved streams and ranges: IORT RMR, reserved domains, claim and release, quench to reserved, `R` = 0 | M5, built: adoption has nothing to do without them |
+| take over (§4.1), with a pending command error | M6, with the board |
 | masking an event interrupt that storms with an empty queue (§4.7) | M6: only the board is reported to |
-| reserved streams and ranges: IORT RMR, reserved domains, claim and release, quench to reserved, `R` = 0 | M6, with the board: QEMU has no such range |
+| of reserved streams, on hardware: firmware's own RMR nodes and their memory types; a unit that is not coherent; a display scanning through bring-up, warm boot and adoption | M6, with the board: QEMU's IORT has no reserved range |
+| a deferred unit, its supply off (§4.1) | M10, with the display unit |
 
-Until then a unit the IORT gives a reserved range is not touched: its devices
-keep what firmware set up, and streams behind it are Unsupported.
+A unit the IORT gives a reserved range that cannot be read or mapped (more
+than 32 ranges or ids, or past 2^39) is not touched: its devices keep what
+firmware set up, and streams behind it are Unsupported.
 
 ### 1.1 Changes to the design pages
 
@@ -227,6 +231,18 @@ through abort: the one exception to reserved streams never aborting, and only
 for a corrupt entry. A first bring-up writes the header last.
 
 Units not deferred are started before `userboot`.
+
+**As built (M5):**
+
+- Overlapping ranges are not merged. Identity maps of the same page agree, and
+  the address search steps over each range. A range's memory type is the RMR's;
+  RMR flags say nothing of direction, so the device reads and writes it.
+- Adoption does not write `CR1` or `CR2`, which are guarded while the unit is
+  enabled and hold what the same code wrote. It gives up, before writing
+  anything, on a header, record, register or first level that fails a check.
+- A debug kernel takes `test.rmr=<sid>,...` on its command line and gives each
+  id a 64 KiB range at 1 MiB, where QEMU has no memory. It is held to the same
+  rules as firmware's ranges, and a release kernel does not have it.
 
 ### 4.2 Stream table entries
 
@@ -451,6 +467,18 @@ allocates them, so warm boot staging and relocation cannot write them. A unit
 that is **refused but still enabled** may be walking them: its kept ranges are
 never allocated either, and every later warm boot passes them on.
 
+**As built (M5):** kept memory is four spans a unit: a header page, the first
+level (or a linear table), the second level, and the two banks. Each is one
+allocation of at most 4 MiB, so a unit with more than 16 bits of stream id is
+refused. BootInfo carries every record it was given or that was made, whether
+or not the unit was adopted, and the map's `KEPT` ranges stay KEPT with or
+without a record. A wedged unit's header is destroyed, as a late one's is. A
+unit found off whose record has the right shape is brought up in the same
+memory. A unit whose start failed and that would not be stopped makes a warm
+boot a full reset: what it uses is in no record. The message address registers
+are zeroed before any interrupt is enabled. An IORT in which an RMR node may
+have been missed leaves every unit as it is.
+
 M04-1 must treat the GIC's LPI pending and property tables the same way:
 `GICR_CTLR.EnableLPIs` may not be clearable, so the redistributors go on using
 them after a warm boot.
@@ -537,6 +565,13 @@ QEMU arm64 `iommu=smmuv3`: a virtio-blk request aimed at an unattached address
 reported, with the other device still working. amd64: the same drivers,
 `unconfined`. The host model is also run under the existing model checker for
 the end, detach and in-flight-call interleavings.
+
+**As built (M5):** the model has masters that read their reserved ranges after
+every register write and command, and a fence that fails any table read outside
+kept memory after a stop (`kernel/base/test_smmu3.c`). QEMU arm64 runs a warm
+boot and the remote loop with reserved ranges given by `test.rmr` to the scratch
+disk and the network card: the unit is adopted once and twice, and both drivers
+claim their streams again.
 
 Needs the board and a person (M6): take-over of the firmware-enabled PCIe unit,
 non-coherent behaviour, whether the storm occurs. The display unit is M10's.

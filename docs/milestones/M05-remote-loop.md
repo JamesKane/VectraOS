@@ -129,6 +129,7 @@ are those of `vx boot --slots`.
 | a bootfs without `gate` refused; forced, it falls back | `lib/remoteset` host test; fault: a boot image without gate, forced in |
 | warm boot time and push MB/s | printed by launcher: remote loop |
 | `import`: read, a dropped peer, redial, `unimport` (item 7) | launcher: import |
+| the IOMMU unit adopted across a warm boot (arm64, ranges given by `test.rmr`) | launcher: warm boot, reserved streams; remote loop, reserved streams |
 
 | Fault (remote-loop §8) | Scenario | Outcome |
 |---|---|---|
@@ -179,8 +180,13 @@ Differences from the design, to settle or to fold into its pages:
   rollback; it would otherwise overwrite the only good slot.
 - `status` has `build=`, which `commit stamp=` names, and `abi=`, which a push
   is checked against.
-- The SMMU's adoption with reserved streams is not built; nothing brings one up
-  before M6.
+- The SMMU's adoption and kept memory are built, with the reserved streams they
+  are for ([M04-2](lld/M04-2-streams-smmu.md) §1). No firmware seen gives a
+  reserved range: the host model covers it, and a debug kernel on QEMU arm64 is
+  given one by `test.rmr` (launcher: warm boot, reserved streams; remote loop,
+  reserved streams). Still M6's: firmware's own RMR nodes, a unit that is not
+  coherent, a display scanning across a warm boot, and take-over. A deferred
+  unit is M10's.
 - Of drivers §4.5's order: no bus-mastering sweep of functions with no driver,
   no platform reset or power cut, no provider step.
 - On a unit with no IOMMU a driver's report that it reset its device releases
