@@ -235,18 +235,18 @@ static void end(struct conv *c, const char *why)
     wake(c);
 }
 
-// Whether a conversation is on the interface's IPv4 address.
-static bool on_v4(const struct conv *c)
+// Whether a conversation's own address is one we have no longer.
+static bool stranded(const struct conv *c)
 {
     const struct inet_addr *local = c->udp ? &c->local : &c->conn.local;
-    return inet_addr_is_v4(local) && !inet_addr_loopback(local);
+    return !inet_addr_any(local) && !inet_is_ours(net_stack(), local);
 }
 
-void conv_drop(const char *why, bool v4_only)
+void conv_drop(const char *why)
 {
     for (unsigned i = 0; i < CONVS; i++) {
         struct conv *c = &convs[i];
-        if (v4_only && !on_v4(c))
+        if (!stranded(c))
             continue;
         if (c->kind == DIALED || c->kind == ACCEPTED)
             end(c, why);
@@ -484,7 +484,7 @@ static bool udp_port_used(uint16_t port)
 static enum node_error udp_connect(struct conv *c, const struct inet_addr *address, uint16_t port)
 {
     struct inet_addr local;
-    enum inet_error e = inet_source(&net.inet, address, &local);
+    enum inet_error e = inet_source(net_stack(), address, &local);
     if (e) {
         c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
         return NODE_ERROR_IO;
@@ -544,7 +544,7 @@ static enum node_error connect_to(struct conv *c, const char *s, const char *end
     if (c->udp)
         return udp_connect(c, &address, port);
     struct inet_addr local;
-    enum inet_error e = inet_source(&net.inet, &address, &local);
+    enum inet_error e = inet_source(net_stack(), &address, &local);
     if (e) {
         c->err = e == INET_NO_ADDRESS ? "no address" : "unreachable";
         return NODE_ERROR_IO;
@@ -584,7 +584,7 @@ static enum node_error announce(struct conv *c, const char *s, const char *end_o
     }
     if (!one_address(&address)) {
         address = (struct inet_addr){};
-    } else if (!inet_is_ours(&net.inet, &address)) {
+    } else if (!inet_is_ours(net_stack(), &address)) {
         c->err = "not our address";
         return NODE_ERROR_INVALID;
     }
@@ -762,7 +762,7 @@ static enum node_error data_write(void *ctx, void *open, uint64_t offset, const 
             c->refused = false;
             return NODE_ERROR_IO;
         }
-        enum inet_error e = inet_udp_send(&net.inet, c->local_port, &c->local, &c->remote,
+        enum inet_error e = inet_udp_send(net_stack(), c->local_port, &c->local, &c->remote,
                                           c->remote_port, data, size, net_now());
         if (e == INET_TOO_BIG) {
             c->err = "too long";
