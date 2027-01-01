@@ -570,6 +570,9 @@ static void test_backlog(void)
     CHECK(smmu3_interrupt(smmu));
     CHECK(!smmu3_interrupt(smmu));
     CHECK(faults(s, &f) == 16 && f.address == 0x200000 + 99 * PAGE_SIZE);
+    // With the interrupt not yet taken, what asks for the faults has them.
+    CHECK(!translate(1, 0x300000, false, &pa));
+    CHECK(CALL(stream_faults, s, FAULTS, 16) == VX_OK && RESULT == 1);
     CHECK(!(model.regs[0x20 / 4] & 1u << 4)); // no ATS, nothing to check
     model_reset();
     model.idr0 |= 1u << 10;

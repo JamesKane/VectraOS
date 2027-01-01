@@ -120,6 +120,7 @@ struct smmu3 {
     unsigned strtab_order;
     uint64_t cmdq, eventq;
     uint64_t prod, floor, seen, stamp; // commands ever queued, under the unit's lock
+    struct lock events;                // the event queue's reader: an interrupt, or stream_faults
     uint32_t event_cons;
     struct smmu_domain domain[DOMAINS];
     bool used, adopted;
@@ -608,6 +609,12 @@ static void invalidate(void *self, void *domain)
     command(self, CMD_TLBI_NH_ASID | (uint64_t)((struct smmu_domain *)domain)->asid << 48, 0);
 }
 
+static void drain(void *self)
+{
+    // What is left past the bound is the interrupt's.
+    (void)smmu3_interrupt(self);
+}
+
 static const struct iommu_ops ops = {
     .prepare = prepare,
     .domain_new = domain_new,
@@ -620,6 +627,7 @@ static const struct iommu_ops ops = {
     .invalidate = invalidate,
     .flush = flush,
     .flushed = flushed,
+    .drain = drain,
 };
 
 // ---- events ----
@@ -644,6 +652,7 @@ static uint32_t kind_of(uint32_t type)
 // The queue was not empty after `more` were taken.
 bool smmu3_interrupt(struct smmu3 *u)
 {
+    LOCKED(&u->events);
     uint32_t mask = (2u << EVENTQ_LOG2) - 1;
     uint32_t prod = rd(u, R_EVENTQ_PROD);
     // The interrupt is an edge on empty to not empty: the queue is read until
@@ -1136,6 +1145,7 @@ uint32_t smmu3_start(const struct smmu3_io *io, void *ctx, const struct smmu3_co
     if (!u)
         return VX_LIMIT;
     memset(u, 0, sizeof *u);
+    u->events.rank = RANK_EVENTS;
     u->io = io;
     u->ctx = ctx;
     u->used = true;

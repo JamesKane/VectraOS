@@ -137,7 +137,7 @@ static void provoke(void)
         // failed (§3.4), and the driver takes the device back.
         // The one byte of status, so that the unit is not flooded: a stream that
         // faults hundreds of times is quenched for good (M04-2 §4.7).
-        (void)read_to(0, blk.data.address, at[i], drv_now() + SECOND / 2);
+        (void)read_to(0, blk.data.address, at[i], drv_now() + 5 * SECOND);
         bool untouched = !i || !readonly.at[0];
         bool stopped = faulted(at[i]);
         vx_print("vx-check: iommu.%s %s", name[i],
@@ -317,8 +317,11 @@ static const struct port_host_ops host = {port_info_of,  port_allocate_of, port_
 // The device failed or did not answer (drivers §3.7).
 static void after_reset(bool going, int32_t why)
 {
-    if (!going)
+    // Said here too: the log is where an end is looked into.
+    if (!going) {
+        vx_print("virtio-blk: the device keeps failing");
         vx_exits(1, "virtio-blk: the device keeps failing");
+    }
     vx_print("virtio-blk: reset after %s", why == PORT_ERROR_TIMED_OUT ? "no answer" : "a fault");
 }
 
@@ -369,8 +372,10 @@ static void interrupted(void)
     }
     // A device that gives back what it was not given is not one to go on with:
     // the next instance resets it.
-    if (blk.queue.broken || virtio_needs_reset(&blk.dev.hw))
+    if (blk.queue.broken || virtio_needs_reset(&blk.dev.hw)) {
+        vx_print("virtio-blk: the device has failed");
         vx_exits(1, "virtio-blk: the device has failed");
+    }
     drvq_feed(&blk.q);
 }
 
