@@ -891,29 +891,34 @@ static int spent(void)
     EXPECT(in.token.value);
     EXPECT_STATUS(VX_BUDGET, vx_call_result(pending, f));
     EXPECT_STATUS(VX_BUDGET, vx_waitset_wait(set, f, 1, 1, 0, nullptr));
-    // A registration is smaller than any object: what is left goes to them,
-    // and then one more is refused. A refused fill's memory can come back after
-    // exhaust() has stopped looking (its queue is one core's, behind whatever
-    // else is on it, and no wait here can see it), so a round that finds room
-    // spends it and goes again.
-    enum vx_status watch = VX_OK, other = VX_OK;
-    for (unsigned round = 0;; round++) {
-        for (unsigned i = 0; i < SOURCES_PER_SET && watch == VX_OK; i++)
-            watch = vx_waitset_watch(filled, watched[i], 1, i, 0);
-        if (watch != VX_OK) {
-            other = vx_waitset_watch(set, signal, 1, 1, 0);
-            if (other == VX_OK)
-                EXPECT_STATUS(VX_OK, vx_waitset_watch(set, signal, 0, 1, 0));
+    // A registration is smaller than any object: what is left goes to them.
+    // A refused fill's memory can still come back after exhaust() has stopped
+    // looking (its queue is one core's, behind whatever else is on it), so this
+    // too goes on until rounds a pause apart find no room.
+    unsigned filling = 0;
+    for (unsigned quiet = 0; quiet < 4;) {
+        for (uint64_t end = now() + 25 * MS; now() < end;)
+            vx_yield();
+        bool made = false;
+        while (filling < SOURCES_PER_SET &&
+               vx_waitset_watch(filled, watched[filling], 1, filling, 0) == VX_OK) {
+            filling++;
+            made = true;
         }
-        if ((watch != VX_OK && other != VX_OK) || round == 16)
-            break;
-        for (unsigned i = 0; i < SOURCES_PER_SET; i++)
-            EXPECT_STATUS(VX_OK, vx_waitset_watch(filled, watched[i], 0, i, 0));
-        watch = VX_OK;
-        exhaust(e, signal);
+        while (make(MAKE_DOORBELL, e, signal) == VX_OK)
+            made = true;
+        quiet = made ? 0 : quiet + 1;
+        if (filling == SOURCES_PER_SET) {
+            // They all fit: free them and spend it all again.
+            for (unsigned i = 0; i < SOURCES_PER_SET; i++)
+                EXPECT_STATUS(VX_OK, vx_waitset_watch(filled, watched[i], 0, i, 0));
+            filling = 0;
+            quiet = 0;
+            exhaust(e, signal);
+        }
     }
-    EXPECT_STATUS(VX_BUDGET, watch);
-    EXPECT_STATUS(VX_BUDGET, other);
+    EXPECT_STATUS(VX_BUDGET, vx_waitset_watch(filled, watched[filling], 1, filling, 0));
+    EXPECT_STATUS(VX_BUDGET, vx_waitset_watch(set, signal, 1, 1, 0));
     EXPECT_STATUS(VX_BUDGET, vx_domain_watch(domain, e, 1));
     EXPECT_STATUS(VX_BUDGET, vx_pressure_bind((struct handle){}, signal, 1, 0));
     EXPECT_STATUS(VX_BUDGET, vx_addr_wait(f, 0, 1, 0, 0));
