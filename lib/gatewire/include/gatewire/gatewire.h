@@ -102,9 +102,12 @@ void gw_put_status(uint8_t out[GW_STATUS], uint32_t status);
 uint32_t gw_status(const uint8_t *body);
 
 // The trust list: lines `key=<64 hex> role=<roles> name=<name>`, where roles is
-// "terminal", "admin" or both with a comma. admin includes terminal.
+// any of "terminal", "admin" and "server" with commas. admin includes terminal.
+// "server" is a node this one may import from, by that name: it lets the key do
+// nothing here (services §3.3).
 #define GW_ROLE_TERMINAL 1u
 #define GW_ROLE_ADMIN 2u
+#define GW_ROLE_SERVER 4u
 #define GW_TRUST_MAX 32
 #define GW_NAME_MAX 32
 #define GW_TRUST_TEXT_MAX 8192 // the longest text read; 32 entries take under 5 KiB
@@ -131,7 +134,7 @@ void gw_trust_parse(struct gw_trust *t, const char *text, size_t n);
 [[nodiscard]] bool gw_trust_format(const struct gw_trust *t, char *out, size_t capacity,
                                    size_t *length);
 const struct gw_trust_entry *gw_trust_find(const struct gw_trust *t, const uint8_t key[NOISE_KEY]);
-// Whether these roles may do what needs `role`, one of the two.
+// Whether these roles may do what needs `role`, terminal or admin.
 bool gw_role_allows(unsigned roles, unsigned role);
 
 enum gw_trust_result {

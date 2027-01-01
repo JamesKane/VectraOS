@@ -62,6 +62,39 @@ static void test_whole(void)
     CHECK(send(&a, node_key, both, call, n) == AUTHIK_INVALID && !a.length);
 }
 
+// The initiator's side, against a responder made here.
+static void test_client(void)
+{
+    struct noise node;
+    uint8_t node_public[32], host_public[32], call[AUTHIK_WRITE_MAX], m2[NOISE_MESSAGE2];
+    crypto_x25519_public(node_public, node_key);
+    crypto_x25519_public(host_public, host_key);
+    struct authik a = {};
+    // A grant for the other role does not allow this one.
+    size_t n = authik_build_dial(call, node_public, PROLOGUE, sizeof PROLOGUE - 1);
+    CHECK(send(&a, host_key, both, call, n) == AUTHIK_DENIED);
+    a = (struct authik){};
+    CHECK(send(&a, host_key, client_only, call, n) == AUTHIK_OK && !a.length);
+    n = authik_build_first(call);
+    CHECK(authik_wants_ephemeral(&a, call, n));
+    CHECK(send(&a, host_key, client_only, call, n) == AUTHIK_OK && a.length == NOISE_MESSAGE1);
+    noise_responder(&node, PROLOGUE, sizeof PROLOGUE - 1, node_key);
+    size_t payload = 0;
+    CHECK(noise_read1(&node, a.out, a.length, nullptr, 0, &payload));
+    CHECK(!memcmp(noise_remote_static(&node), host_public, 32));
+    struct noise_transport theirs, mine;
+    CHECK(noise_write2(&node, e1, nullptr, 0, m2) && noise_split(&node, &theirs));
+    struct authik spoiled = a;
+    n = authik_build_answer(call, m2);
+    CHECK(send(&a, host_key, client_only, call, n) == AUTHIK_OK && a.length == AUTHIK_KEYS);
+    authik_take_keys(a.out, &mine);
+    CHECK(!memcmp(mine.send.key, theirs.receive.key, 32));
+    CHECK(!memcmp(mine.receive.key, theirs.send.key, 32));
+    // A peer without the named key is not believed.
+    call[10] ^= 1;
+    CHECK(send(&spoiled, host_key, client_only, call, n) == AUTHIK_FAILED && !spoiled.length);
+}
+
 static void test_refusals(void)
 {
     struct noise host;
@@ -96,6 +129,7 @@ static void test_refusals(void)
 int main(void)
 {
     test_whole();
+    test_client();
     test_refusals();
     return TEST_RESULT();
 }

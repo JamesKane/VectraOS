@@ -16,6 +16,7 @@
 enum gc_event : uint8_t {
     GC_MORE,     // all of the input is used
     GC_MESSAGE1, // node: item.data is it; answer with gc_accept or close
+    GC_MESSAGE2, // gc_dial: item.data is it; answer with gc_keys or close
     GC_OPEN,     // host: the handshake is done; send the request
     GC_REQUEST,  // node
     GC_REPLY,    // host: item.status and item.data, the text
@@ -36,6 +37,7 @@ enum gc_state : uint8_t {
     GC_WANT_MESSAGE1,
     GC_WANT_ACCEPT, // factotum has message 1
     GC_WANT_MESSAGE2,
+    GC_WANT_KEYS, // factotum has message 2
     GC_WANT_REQUEST,
     GC_WANT_REPLY,
     GC_RUNNING,
@@ -52,6 +54,7 @@ struct gc {
     uint64_t sent;     // when anything was last sent
     unsigned pings;    // since anything was last received
     bool pong_due;
+    bool dialled; // a host whose key is elsewhere
     bool their_end, our_end;
 };
 
@@ -63,6 +66,12 @@ void gc_node(struct gc *c, uint8_t *buffer, size_t capacity, uint64_t now);
 void gc_host(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t key[NOISE_KEY],
              const uint8_t node_public[NOISE_KEY], const uint8_t ephemeral[NOISE_KEY],
              uint8_t out[GW_PREFIX + NOISE_MESSAGE1], uint64_t now);
+// A host's side whose private key is elsewhere (an import, with factotum):
+// message 1 was made there. Writes it, framed, to `out`.
+void gc_dial(struct gc *c, uint8_t *buffer, size_t capacity, const uint8_t message1[NOISE_MESSAGE1],
+             uint8_t out[GW_PREFIX + NOISE_MESSAGE1], uint64_t now);
+// After GC_MESSAGE2: the keys made of it. The request may then be sent.
+void gc_keys(struct gc *c, const struct noise_transport *keys);
 // To a larger one. What has come of a record moves with it.
 void gc_buffer(struct gc *c, uint8_t *buffer, size_t capacity);
 

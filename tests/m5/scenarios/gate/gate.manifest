@@ -3,7 +3,7 @@
 service gate
 program gate
 describe the remote loop front door
-export
+export per-client
 restart always
 mount /net net
 use factotum
@@ -17,7 +17,8 @@ mount /export/boot bootfs
 use esp optional
 grant esp status update loader
 grant net listen 17019
-grant factotum proto=noise-ik role=server
+grant factotum proto=noise-ik role=server role=client
+grant net dial tcp!*!*
 resource node-trust
 # To report service states in status, and for commit and reboot later.
 resource launcher
