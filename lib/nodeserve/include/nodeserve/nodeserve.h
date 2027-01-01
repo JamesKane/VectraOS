@@ -42,6 +42,9 @@ struct nodeserve {
     struct session_server carriage;
     struct nodeserve_config config;
     struct session *session;
+    // The carriage's source in the dispatcher: a service that must stop
+    // answering (M05-1 §4.2) removes it, and adds it again.
+    int source;
     struct nodeserve_grant *grant;
     uint32_t grants, grant_capacity;
     struct dispatch_timer flush; // watch events waiting to be posted

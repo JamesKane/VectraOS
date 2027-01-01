@@ -1,0 +1,16 @@
+# The front door of the remote loop (M05-1; services §3.3): it listens on TCP 17019,
+# has factotum answer each handshake, and judges the key by /node/trust. Of net
+# it may only listen on that port. One of the remote set.
+service gate
+program gate
+describe the remote loop front door
+export
+restart always
+mount /net net
+use factotum
+use log
+grant net listen 17019
+grant factotum proto=noise-ik role=server
+resource node-trust
+# To report service states in status, and for commit and reboot later.
+resource launcher

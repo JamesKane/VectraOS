@@ -187,6 +187,7 @@ enum vx_status nodeserve_start(struct nodeserve *n, const struct nodeserve_confi
         n->session = nullptr;
         return (enum vx_status) - id;
     }
+    n->source = id;
     return VX_OK;
 }
 

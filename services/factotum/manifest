@@ -1,0 +1,9 @@
+# The key holder (M05-1; services §3.5). M5 builds noise-ik alone: it reads the
+# node key once and answers handshakes for those whose grant words allow it. One
+# of the remote set.
+service factotum
+program factotum
+describe keys and authentication
+export per-client
+restart always
+resource node-key
