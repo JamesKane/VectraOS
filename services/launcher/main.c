@@ -4,6 +4,7 @@
 // image and the log (VX_START_BOOT_IMAGE, VX_START_LOG) and the authority to
 // make executable memory.
 #include <bootimg/bootimg.h>
+#include <remoteset/remoteset.h>
 #include "heartbeat.h"
 #include "internal.h"
 #include "update.h"
@@ -210,7 +211,9 @@ static void add_dep(struct unit *unit, int on, bool optional)
 static void add_units(void)
 {
     static const char *const builtins[] = {"env", "proc", "srv"};
-    static const char *const remote[] = {"log", "devmgr", "net", "factotum", "gate"};
+#define NAME_OF(name) #name,
+    static const char *const remote[] = {REMOTE_SET_SERVICES(NAME_OF)};
+#undef NAME_OF
     const unsigned remotes = sizeof remote / sizeof *remote;
     unsigned program_count = 0;
     size_t count = read_manifests(&program_count);

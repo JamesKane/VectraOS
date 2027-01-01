@@ -1,0 +1,4 @@
+# Keeps the launch going while factotum is tried and given up.
+service check
+program seedless
+until

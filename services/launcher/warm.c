@@ -201,6 +201,10 @@ void launcher_boot_confirmed(void)
     if (warm.deadline)
         vx_print("launcher: this boot is confirmed");
     warm.confirmed = true;
+    // The kernel too: a panic now is a confirmed boot's (kernel §4.5).
+    enum vx_status status = vx_boot_confirm();
+    if (status != VX_OK)
+        vx_print("launcher: the kernel was not told of the commit: %u", status);
     warm.deadline = 0;
     dispatch_timer_cancel(&L.loop, &warm.timer);
 }

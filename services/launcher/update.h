@@ -3,7 +3,8 @@
 // gate asks of the launcher, and the launcher of `esp`. Files of
 // /svc/launcher:
 //
-//     boot    slot, trial, warm, confirmed, deadline, mode, build
+//     boot    slot, trial, warm, confirmed, deadline, mode, build, abi,
+//             watchdog (hardware or none: platform §4.2)
 //     panic   the record of the boot before, decoded, if it panicked
 //     op      write "commit stamp=S", "rollback", "reboot", "reboot other N" or
 //             "listening"; read (with the wait flag) for what an operation came to

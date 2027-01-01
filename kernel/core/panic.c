@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+#include <kbase/heartbeat.h>
 #include <kbase/klogring.h>
 #include <kbase/panicrec.h>
 #include <kbase/quiesce.h>
@@ -19,7 +20,8 @@ extern const char __image_start[];
 
 static struct panic_header *record; // the reserved range, or null
 static uint64_t image;
-static bool reset;
+// `reset`: always. `reset_unconfirmed`: until the boot is committed.
+static bool reset, reset_unconfirmed;
 static char message[512];
 static size_t length;
 static _Atomic unsigned owner; // the panicking core + 1
@@ -111,7 +113,7 @@ void panic_halt(void)
         // After the record, which a device that hangs the bus must not lose.
         replay();
     }
-    if (reset)
+    if (reset || (reset_unconfirmed && !boot_confirmed()))
         machine_reset();
     machine_halt();
 }
@@ -139,7 +141,7 @@ void machine_power_down(bool off)
 
 void panic_resets(void)
 {
-    reset = true;
+    reset_unconfirmed = true;
 }
 
 void panic_warm(const struct warm_jump *j)

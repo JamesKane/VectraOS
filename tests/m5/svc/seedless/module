@@ -1,0 +1,8 @@
+# The boot with no entropy source (M05-1 §7): a static program that keeps the
+# launch going while factotum is tried and given up. Without a seed the dynamic
+# loader can place no library, so this cannot be a dynamic one.
+name seedless
+kind static
+targets user
+src seedless.c
+deps urt sys abi elf rt

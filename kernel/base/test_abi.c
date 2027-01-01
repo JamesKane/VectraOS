@@ -375,6 +375,15 @@ static void test_statuses(void)
     first->authorities |= VX_AUTH_HEARTBEAT;
     EXPECT_STATUS(VX_OK, heartbeat, 0);
     CHECK(heartbeat_gate(host_now) == HEARTBEAT_OPEN);
+    // Committing takes the same authority.
+    first->authorities &= ~VX_AUTH_HEARTBEAT;
+    EXPECT_STATUS(VX_NO_RIGHTS, heartbeat, VX_HEARTBEAT_CONFIRM);
+    CHECK(!boot_confirmed());
+    first->authorities |= VX_AUTH_HEARTBEAT;
+    EXPECT_STATUS(VX_INVALID, heartbeat, 2);
+    CHECK(!boot_confirmed());
+    EXPECT_STATUS(VX_OK, heartbeat, VX_HEARTBEAT_CONFIRM);
+    CHECK(boot_confirmed());
     uint64_t weak = install(first, thing[VX_KIND_MEMORY], 0);
     EXPECT_STATUS(VX_NO_RIGHTS, info, weak);
     // Before the pool has been seeded.

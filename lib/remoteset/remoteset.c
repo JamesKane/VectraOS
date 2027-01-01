@@ -3,20 +3,17 @@
 #include <remoteset/remoteset.h>
 #include <rt/string.h>
 
-// The list (platform §7.1). The kernel is the slot's own file, and /proc is the
-// launcher's. The NIC driver is the one QEMU has; a board adds its own here.
-static const char *const files[] = {
-    "userboot",      "bin/launcher",       "bin/bootfs",
-    "bin/devmgr",    "bin/virtio-net",     "drivers/virtio-net",
-    "bin/net",       "bin/factotum",       "bin/gate",
-    "bin/log",       "manifests/bootfs",   "manifests/devmgr",
-    "manifests/net", "manifests/factotum", "manifests/gate",
-    "manifests/log",
-};
+// The list (platform §7.1): the services, and what else a boot image must hold
+// for them. The kernel is the slot's own file, and /proc is the launcher's. The
+// NIC driver is the one QEMU has; a board adds its own here.
+#define FILES_OF(name) "bin/" #name, "manifests/" #name,
+static const char *const files[] = {"userboot", "bin/launcher", "bin/virtio-net",
+                                    "drivers/virtio-net", REMOTE_SET_SERVICES(FILES_OF)};
 enum { FILES = sizeof files / sizeof *files };
 
-// The services of the list, by the name a manifest uses them by.
-static const char *const services[] = {"bootfs", "devmgr", "net", "factotum", "gate", "log"};
+// By the name a manifest uses them by.
+#define NAME_OF(name) #name,
+static const char *const services[] = {REMOTE_SET_SERVICES(NAME_OF)};
 // What the launcher serves itself.
 static const char *const launchers[] = {"proc", "srv", "env"};
 

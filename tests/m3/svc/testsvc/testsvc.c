@@ -948,6 +948,27 @@ static int checker(void)
     return failures ? 1 : 0;
 }
 
+// gate stops answering when a service it needs does (M05-1 §4.2): its status is
+// read until it answers no longer. The call that finds out takes ns's 30 s.
+static int gate_silent(void)
+{
+    struct ns *ns = ns_from_startup();
+    static char text[256];
+    if (!ns)
+        return 2;
+    bool answered = false;
+    for (unsigned i = 0; i < 100; i++, nap(200)) {
+        size_t got = 0;
+        if (ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got))
+            break;
+        answered = true;
+    }
+    size_t got = 0;
+    bool silent = answered && ns_read_file(ns, "/svc/gate/status", text, sizeof text, &got);
+    vx_print("vx-check: m5.gate.silent %s", silent ? "pass" : "fail");
+    return silent ? 0 : 1;
+}
+
 int vx_main(void)
 {
     const char *part = vx_arg(1);
@@ -970,6 +991,8 @@ int vx_main(void)
         vx_print("vx-check: m3.launcher.hung-remote-member pass");
         return 0;
     }
+    if (is(part, "gate-silent"))
+        return gate_silent();
     if (is(part, "mute") || is(part, "idle"))
         nap(0);
     if (is(part, "crash")) {

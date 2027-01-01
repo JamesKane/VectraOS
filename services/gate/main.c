@@ -51,6 +51,7 @@ static struct probe {
     enum link_name link;
     const char *path;
     uint32_t max, fid;
+    bool late; // its last call did not come back in time
 } probes[] = {
     {.link = LINK_NET, .path = "ipifc/0/status", .max = 200},
     {.link = LINK_FACTOTUM, .path = "status", .max = 64},
@@ -69,14 +70,17 @@ static void probed(struct rpc *r, int32_t result, const struct node_batch_reply 
 {
     struct probe *p = r->ctx;
     fid_clunk(&links[p->link], p->fid);
-    if (p->link != LINK_LAUNCHER && result == -(int32_t)VX_TIMED_OUT) {
-        healthy(false);
-        return;
+    // Healthy only while neither is late: an answer from one says nothing of the
+    // other (§4.2).
+    if (p->link != LINK_LAUNCHER) {
+        p->late = result == -(int32_t)VX_TIMED_OUT;
+        bool ok = true;
+        for (unsigned i = 0; i < PROBES; i++)
+            ok &= !probes[i].late;
+        healthy(ok);
     }
     if (result)
         return;
-    if (p->link != LINK_LAUNCHER)
-        healthy(true);
     size_t n = 0;
     const uint8_t *text = read_result(reply, 1, &n);
     if (p->link == LINK_NET)

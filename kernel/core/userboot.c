@@ -7,6 +7,7 @@
 #include <kbase/machine.h>
 #include <kbase/sched.h>
 #include <kernel/log.h>
+#include <kernel/machine.h>
 #include <kernel/panic.h>
 #include <kernel/userboot.h>
 #include <rt/string.h>
@@ -110,7 +111,8 @@ bool userboot_start(const struct bootinfo *info, struct domain *first, bool pani
                                   .trial = info->trial,
                                   .warm_boots = info->warm_boots,
                                   .console_kind = info->console.kind == CONSOLE_PL011 ? 1 : 2,
-                                  .console_base = info->console.base};
+                                  .console_base = info->console.base,
+                                  .watchdog = machine_watchdog_present()};
     memcpy(facts.boot_partition, info->boot_partition, 16);
 
     if (!object_hold(&first->object))

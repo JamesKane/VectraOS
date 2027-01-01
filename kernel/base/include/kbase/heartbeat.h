@@ -22,5 +22,9 @@ enum heartbeat_gate {
 void heartbeat_init(bool unconfirmed, uint64_t now);
 // The operation: from any core.
 void heartbeat_beat(uint64_t now);
+// The boot is committed: the gate is open for good, and boot_confirmed says so.
+// From any core; nothing undoes it but the next boot.
+void heartbeat_confirm(void);
+bool boot_confirmed(void);
 // What the one caller that refreshes does now.
 enum heartbeat_gate heartbeat_gate(uint64_t now);

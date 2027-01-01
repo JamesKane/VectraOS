@@ -5,4 +5,4 @@ name launcher
 kind static
 targets user
 src main.c start.c worker.c fault.c tree.c heartbeat.c children.c nodefiles.c warm.c push.c update.c panictext.c
-deps pushwire pushcheck manifest textrec super grants crashlog launch ns nodeserve node dispatch session wire queue ring urt sys abi bootimg elf slot rt sha256
+deps remoteset pushwire pushcheck manifest textrec super grants crashlog launch ns nodeserve node dispatch session wire queue ring urt sys abi bootimg elf slot rt sha256

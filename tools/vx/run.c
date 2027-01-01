@@ -159,6 +159,8 @@ struct scenario {
     bool six;             // gate is reached over IPv6 too (tools/vx/v6peer.c)
     bool fails;           // the system is to stop with an error: expect says which
     bool resets;          // it is to reset the machine, which ends the run
+    bool halts;           // it is to panic and stay halted, and not reset
+    bool no_rng;          // the machine has no virtio-rng
     // The user network forwards to it and from it (M5), and vx is its peer.
     bool network;
     // A node with a key that trusts the host, which vx talks to (M05-1).
@@ -384,6 +386,7 @@ static const struct scenario launcher_scenarios[] = {
      .expect = {"vx-check: m5.warm.stamp-refused pass", "vx-check: m5.warm.accepted pass",
                 "vectra: warm boot 1", "vx-check: m5.warm.node-files pass",
                 "vx-check: m5.warm.drivers pass", "vx-check: m5.warm.confirmed pass",
+                "vx-check: m5.warm.no-watchdog pass", "devmgr: bus mastering off on",
                 "vx-check: m5.warm.devmgr-refused pass"}},
     {.name = "launcher: warm boot, deadline",
      .faults = true,
@@ -404,6 +407,49 @@ static const struct scenario launcher_scenarios[] = {
      .panics = true,
      .resets = true,
      .expect = {"vectra: warm boot 1", "panic: test.panic: provoked"}},
+    // Committed, the warm boot is a confirmed one: its panic halts (kernel §4.5),
+    // where "warm boot, panic" resets.
+    {.name = "launcher: warm boot, committed, panic",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "warm-commit-panic",
+     .node_files = true,
+     .panics = true,
+     .halts = true,
+     .expect = {"vectra: warm boot 1", "vx-check: m5.warm.committed pass",
+                "panic: test.panic: driven"}},
+    // gate stops answering when what it needs does (M05-1 §4.2): a program that
+    // hangs stands in for factotum, then for net.
+    {.name = "launcher: gate, factotum hung",
+     .record = {ON_A},
+     .cmdline = {"test.unconfirmed\n"},
+     .slot = 'a',
+     .system = "factotum-hung",
+     .node_files = true,
+     .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
+                "vx-check: m5.gate.silent pass",
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
+    {.name = "launcher: gate, net hung",
+     .record = {ON_A},
+     .cmdline = {"test.unconfirmed\n"},
+     .slot = 'a',
+     .system = "net-hung",
+     .node_files = true,
+     .expect = {"testsvc: stops answering", "gate: a service it needs does not answer",
+                "vx-check: m5.gate.silent pass",
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor"}},
+    // No entropy source (M05-1 §7): factotum is never ready, and says why. arm64
+    // alone: amd64's boot stage refuses a processor without RDRAND.
+    {.name = "launcher: no seed",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "seedless",
+     .node_files = true,
+     .no_rng = true,
+     .arch = "arm64",
+     .expect = {"factotum: no randomness", "launcher: factotum failed: restarted too often"}},
     // The remote loop's front door (M05-1): vx on the host, through hostfwd,
     // against gate and factotum (tools/vx/gatetest.c).
     // Update, trial, commit and fallback (M05-3), over gate, esp and the real
@@ -1161,15 +1207,17 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, qemu);
     // A reset ends the run, except where the next boot is what is looked at.
     if (!(sc && (sc->update || sc->fault)) &&
-        (!sc || sc->resets || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
+        (!sc || sc->resets || sc->halts || !(sc->panics || sc->damage[0] == STAGE_HANGS)))
         push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
     push(&a, fmt("if=pflash,format=raw,readonly=on,file=%s", firmware));
     push(&a, "-drive");
     push(&a, fmt("file=%s,format=raw,if=none,id=d", image));
-    push(&a, "-device");
-    push(&a, "virtio-rng-pci");
+    if (!(sc && sc->no_rng)) {
+        push(&a, "-device");
+        push(&a, "virtio-rng-pci");
+    }
     // A disk for the system's own driver, behind a root port: it has a
     // function-level reset there, and its DMA goes through the unit.
     const char *scratch = fmt("%s/%s/%s-scratch.img", c->build_dir, c->variant, arch);
@@ -1271,8 +1319,16 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     size_t cut_seen = 0;
     if (monitor && pipe(cut))
         die("cannot make a pipe");
+    time_t panicked = 0; // when a run that is to halt was first seen to panic
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
+        if (sc && sc->halts && !panicked && strstr(log, "panic:"))
+            panicked = now.tv_sec;
+        // A reset ends QEMU (-no-reboot): still there after this long, it halted.
+        if (panicked && now.tv_sec - panicked >= 5) {
+            why = "halted";
+            break;
+        }
         if (now.tv_sec - start.tv_sec >= limit) {
             why = fmt("timeout after %u s", limit);
             break;
@@ -1659,6 +1715,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     if (sc->resets && last && (sc->panics || !strstr(log, "panic:")) &&
         !strstr(last, "vx-check: end"))
         failure = nullptr;
+    if (sc->halts && last)
+        failure = strcmp(why, "halted") ? "it did not halt" : nullptr;
     if (!failure && !sc->masked_limit_ns && !sc->system)
         failure = missing_test(c, arch, last);
     if (!failure && last[strlen("vectra: slot ")] != sc->slot)
@@ -1699,7 +1757,7 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         printf("vx: %s %s: passed\n", arch, sc->name);
         return 0;
     }
-    if (strcmp(why, "QEMU exited") != 0)
+    if (strcmp(why, "QEMU exited") != 0 && strcmp(why, "halted") != 0)
         failure = fmt("%s (%s)", failure, why);
     fprintf(stderr, "vx: %s %s: failed: %s\n", arch, sc->name, failure);
     print_tail(log, n);

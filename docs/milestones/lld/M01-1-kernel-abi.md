@@ -277,7 +277,7 @@ Breakpoints and an interposed fault endpoint are not in RC1 (decision 55).
 
 | # | Operation | Arguments → results | Needs | M |
 |---|---|---|---|---|
-| 91 | `heartbeat` | | the HEARTBEAT authority | 3 |
+| 91 | `heartbeat` | flags: 0, or `VX_HEARTBEAT_CONFIRM` to commit the boot (M5) | the HEARTBEAT authority | 3 |
 
 The supervisor's proof that the remote set answers ([kernel
 §4.5](../../design/kernel.md), [platform §4.5](../../design/platform.md)). It

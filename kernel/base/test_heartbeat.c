@@ -43,10 +43,24 @@ static void test_episodes(void)
     CHECK(heartbeat_gate(89 * S) == HEARTBEAT_RESTORED);
 }
 
+// Committed: open for good, however old the last beat.
+static void test_committed(void)
+{
+    heartbeat_init(true, 0);
+    CHECK(!boot_confirmed());
+    CHECK(heartbeat_gate(HEARTBEAT_FIRST_NS) == HEARTBEAT_REFUSED);
+    heartbeat_confirm();
+    CHECK(boot_confirmed());
+    CHECK(heartbeat_gate(1000 * S) == HEARTBEAT_OPEN);
+    heartbeat_init(true, 0);
+    CHECK(!boot_confirmed());
+}
+
 int main(void)
 {
     test_confirmed();
     test_first();
     test_episodes();
+    test_committed();
     return TEST_RESULT();
 }
