@@ -298,6 +298,11 @@ static void test_iort(void)
     seal(t, length, 9);
     CHECK(acpi_parse_iort(t, length, &out) && out.smmu[0].reserved && out.smmu[0].reserved_unread);
     set(t + rmr + 24, 48, 4);
+    // Nor behind any unit, when a node was not reached that may have named one.
+    set(t + 36, 6, 4);
+    seal(t, length, 9);
+    CHECK(acpi_parse_iort(t, length, &out) && out.incomplete && out.smmu[0].reserved_unread);
+    set(t + 36, 5, 4);
 
     // An older unit is one still: what is behind it is not unconfined.
     t[smmu] = 3;

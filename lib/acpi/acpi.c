@@ -310,6 +310,7 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
 struct iort_walk {
     struct table t;
     uint32_t smmu_at[IORT_SMMUS]; // node offsets, as mappings name them
+    bool ranges_lost;             // some RMR node may not have been read
 };
 
 // The node at offset `at`, if it lies inside the table.
@@ -412,20 +413,20 @@ static bool iort_ranges(const struct table *node, uint32_t n, uint32_t sid, stru
 }
 
 // The mappings of a root complex, a named component or a reserved range.
-static void iort_mappings(const struct iort_walk *w, const struct table *node, struct iort *out)
+static void iort_mappings(struct iort_walk *w, const struct table *node, struct iort *out)
 {
     uint8_t type = node->data[0];
     uint32_t count = (uint32_t)field(node, 8, 4), at = (uint32_t)field(node, 12, 4);
     if (count > IORT_MAPPINGS_MAX) {
         out->incomplete = true;
+        w->ranges_lost = w->ranges_lost || type == NODE_RMR;
         count = IORT_MAPPINGS_MAX;
     }
     struct iort_named *named = nullptr;
     for (uint32_t i = 0; i < count; i++, at += 20) {
         if (at < 16 || at > node->length || node->length - at < 20) {
             out->incomplete = true;
-            for (uint32_t k = 0; type == NODE_RMR && k < out->smmus; k++)
-                out->smmu[k].reserved = out->smmu[k].reserved_unread = true;
+            w->ranges_lost = w->ranges_lost || type == NODE_RMR;
             return;
         }
         uint32_t input = (uint32_t)field(node, at, 4), more = (uint32_t)field(node, at + 4, 4);
@@ -497,6 +498,7 @@ bool acpi_parse_iort(const void *table, size_t length, struct iort *out)
     uint32_t nodes = (uint32_t)field(&w.t, 36, 4), first = (uint32_t)field(&w.t, 40, 4);
     if (nodes > IORT_NODES_MAX) {
         out->incomplete = true;
+        w.ranges_lost = true;
         nodes = IORT_NODES_MAX;
     }
     // The units first: mappings point at them from anywhere in the table.
@@ -506,6 +508,7 @@ bool acpi_parse_iort(const void *table, size_t length, struct iort *out)
             struct table node;
             if (!iort_node(&w.t, at, &node)) {
                 out->incomplete = true;
+                w.ranges_lost = true;
                 break;
             }
             uint8_t type = node.data[0];
@@ -530,5 +533,7 @@ bool acpi_parse_iort(const void *table, size_t length, struct iort *out)
             at += node.length;
         }
     }
+    for (uint32_t k = 0; w.ranges_lost && k < out->smmus; k++)
+        out->smmu[k].reserved = out->smmu[k].reserved_unread = true;
     return true;
 }
