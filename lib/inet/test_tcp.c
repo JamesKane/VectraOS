@@ -356,6 +356,58 @@ static void test_keepalive(void)
     CHECK(client.keepalive_at == INET_NEVER);
 }
 
+// A probed peer's answer may lie past what we expect: it holds a byte of its
+// own against our shut window. It is heard all the same.
+static void test_keepalive_own_window_shut(void)
+{
+    start();
+    open_pair();
+    static uint8_t data[CAP];
+    for (int i = 0; i < 20; i++) { // b writes, a does not read
+        (void)tcp_write(&b.tcp, &b.accepted[0], data, sizeof data, now);
+        drain();
+        advance();
+    }
+    CHECK(client.rx_len == CAP);
+    tcp_keepalive(&a.tcp, &client, 2 * S, now);
+    uint64_t began = now;
+    while (client.state == TCP_ESTABLISHED && now < began + 600 * S) {
+        advance();
+        drain();
+    }
+    CHECK(client.state == TCP_ESTABLISHED && b.accepted[0].state == TCP_ESTABLISHED);
+}
+
+// A shut window does not put off keepalive: a live peer stays, a silent one
+// ends in about the keepalive time.
+static void test_keepalive_peer_window_shut(void)
+{
+    start();
+    open_pair();
+    static uint8_t data[CAP];
+    for (int i = 0; i < 20; i++) { // a writes, b does not read
+        (void)tcp_write(&a.tcp, &client, data, sizeof data, now);
+        drain();
+        advance();
+    }
+    CHECK(client.tx_len && !client.snd_wnd);
+    tcp_keepalive(&a.tcp, &client, TCP_KEEPALIVE_NS, now);
+    uint64_t began = now;
+    while (client.state == TCP_ESTABLISHED && now < began + 1200 * S) {
+        advance();
+        drain();
+    }
+    CHECK(client.state == TCP_ESTABLISHED);
+    began = now;
+    while (client.state != TCP_CLOSED && now < began + 7200 * S) {
+        b.deaf = true;
+        advance();
+        drain();
+    }
+    CHECK(client.state == TCP_CLOSED && client.error == TCP_TIMED_OUT);
+    CHECK(now - began <= (TCP_KEEPALIVE_PROBES + 2) * TCP_KEEPALIVE_NS);
+}
+
 // Segments made up by one who does not know where the connection stands.
 static void test_forged(void)
 {
@@ -486,6 +538,8 @@ int main(void)
         test_shut_window();
         test_forged();
         test_keepalive();
+        test_keepalive_own_window_shut();
+        test_keepalive_peer_window_shut();
         test_half_open();
         test_challenge_apart();
         test_damage();

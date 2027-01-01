@@ -365,12 +365,35 @@ bool inet6_add(struct inet *s, const struct inet_addr *address, unsigned prefix,
     return false;
 }
 
-void inet6_clear_static(struct inet *s)
+static void take_away(struct inet *s, struct inet6_address *a)
+{
+    s->lost = s->lost || usable(a);
+    *a = (struct inet6_address){};
+}
+
+// The addresses set by hand go, but for `keep`.
+static void clear_static(struct inet *s, const struct inet6_address *keep)
 {
     for (unsigned i = 1; i < INET6_ADDRESSES; i++) {
-        if (!s->six.address[i].autoconf)
-            s->six.address[i] = (struct inet6_address){};
+        struct inet6_address *a = &s->six.address[i];
+        if (a != keep && a->state != INET6_NONE && !a->autoconf)
+            take_away(s, a);
     }
+}
+
+void inet6_clear_static(struct inet *s)
+{
+    clear_static(s, nullptr);
+}
+
+bool inet6_static(struct inet *s, const struct inet_addr *address, unsigned prefix, uint64_t now)
+{
+    struct inet6_address *a = prefix ? address_of(s, address) : nullptr;
+    // One found to be another's is checked again.
+    if (a && (a->autoconf || a->prefix != prefix || a->state == INET6_DUPLICATE))
+        a = nullptr;
+    clear_static(s, a);
+    return !prefix || a || inet6_add(s, address, prefix, now);
 }
 
 void inet6_gateway(struct inet *s, const struct inet_addr *gateway)
@@ -851,7 +874,7 @@ void inet6_tick(struct inet *s, uint64_t now)
         if (a->state == INET6_NONE)
             continue;
         if (now >= a->valid_until) {
-            *a = (struct inet6_address){};
+            take_away(s, a);
             continue;
         }
         if (a->state == INET6_TENTATIVE && now >= a->probe_at)

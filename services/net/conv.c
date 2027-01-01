@@ -71,6 +71,7 @@ static struct conv {
     struct nodetree_source source; // outlives every node: never cleared
     // UDP: the addresses and ports, and what came and has not been read.
     struct inet_addr local, remote;
+    bool shared; // local is a group's or a broadcast: never ours to lose
     uint16_t local_port, remote_port;
     struct datagram *queue; // DATAGRAMS of them, from first
     unsigned first, queued;
@@ -173,7 +174,7 @@ static struct conv *take(bool udp)
     c->dialed = c->local = c->remote = (struct inet_addr){};
     c->dialed_port = c->local_port = c->remote_port = 0;
     c->first = c->queued = 0;
-    c->refused = false;
+    c->shared = c->refused = false;
     return c;
 }
 
@@ -239,9 +240,9 @@ static void end(struct conv *c, const char *why)
 static bool stranded(const struct conv *c)
 {
     const struct inet_addr *local = c->udp ? &c->local : &c->conn.local;
-    // A datagram to a group made its call: that address was never ours.
-    return !inet_addr_any(local) && !inet_addr_multicast(local) &&
-           !inet_is_ours(net_stack(), local);
+    // A datagram to a group or to everyone made its call: that address was
+    // never ours.
+    return !inet_addr_any(local) && !(c->udp && c->shared) && !inet_is_ours(net_stack(), local);
 }
 
 void conv_drop(const char *why)
@@ -326,6 +327,8 @@ void conv_udp_input(const struct inet_addr *source, const struct inet_addr *dest
     c->grant = listener->grant;
     c->order = ++arrivals;
     c->local = *destination;
+    // Judged now: after a change the old network's broadcast is not known.
+    c->shared = inet_is_shared(net_stack(), destination);
     c->local_port = udp->destination_port;
     c->remote = *source;
     c->remote_port = udp->source_port;

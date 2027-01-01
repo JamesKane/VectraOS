@@ -148,10 +148,8 @@ static void apply_v4(struct iface *f)
 
 static void apply_v6(struct iface *f)
 {
-    inet6_clear_static(&f->inet);
     inet6_gateway(&f->inet, &f->config.gateway6);
-    if (f->config.prefix6)
-        (void)inet6_add(&f->inet, &f->config.address6, f->config.prefix6, net_now());
+    (void)inet6_static(&f->inet, &f->config.address6, f->config.prefix6, net_now());
 }
 
 // The interface's stack, with this address on the wire, and its place in the set.
@@ -168,6 +166,7 @@ void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up)
     struct iface *f = net.iface[index];
     f->link = up;
     if (f->started && !memcmp(mac, f->inet.mac, INET_MAC)) {
+        f->inet.down = !up;
         if (up) {
             dhcp_link_up(&f->dhcp, net_now());
             inet6_up(&f->inet, net_now());
@@ -187,11 +186,13 @@ void net_link(unsigned index, const uint8_t mac[INET_MAC], bool up)
     apply_v4(f);
     inet6_up(&f->inet, net_now());
     apply_v6(f);
+    f->inet.down = !up;
 }
 
 void net_unlink(unsigned index)
 {
     net.iface[index]->link = false;
+    net.iface[index]->inet.down = true;
 }
 
 // /node/net: a line a setting. One not understood is said and skipped.
@@ -518,6 +519,13 @@ int vx_main(void)
         if (!looked || now >= looked + every) {
             nic_open(ns);
             looked = net_now();
+        }
+        for (unsigned i = 0; i < INET_INTERFACES; i++) {
+            struct iface *f = net.iface[i];
+            if (f && f->inet.lost) {
+                f->inet.lost = false;
+                net.relinquish = true;
+            }
         }
         if (net.relinquish) {
             net.relinquish = false;

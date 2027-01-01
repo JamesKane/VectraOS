@@ -158,6 +158,85 @@ static void test_strong(void)
     CHECK(!a[0].delivered && a[0].stack.count.malformed);
 }
 
+// An interface with no address takes nothing for another's.
+static void test_strong_unaddressed(void)
+{
+    start();
+    const struct inet_addr mine0 = four(10, 0, 0, 1), mine1 = four(192, 168, 1, 1);
+    inet_configure(&c.stack, 0xc0a80102, 24, 0xc0a80101);
+    CHECK(inet_udp_send(&c.stack, 1, nullptr, &mine0, 2, "x", 1, 0) == INET_OK);
+    run(); // c learns the card's address from this
+    CHECK(!a[1].delivered);
+    inet_configure(&a[1].stack, 0, 0, 0);
+    CHECK(inet_udp_send(&c.stack, 1, nullptr, &mine0, 2, "x", 1, 0) == INET_OK);
+    run();
+    CHECK(!a[1].delivered && !a[0].delivered);
+    (void)mine1;
+}
+
+// The addresses that are no interface's own, yet are received on.
+static void test_shared(void)
+{
+    start();
+    const struct inet_addr all = inet_v4(INET_BROADCAST), net1 = four(192, 168, 1, 255),
+                           group = four(224, 0, 0, 251), one = four(192, 168, 1, 2),
+                           mine = four(10, 0, 0, 1);
+    CHECK(inet_is_shared(&a[0].stack, &all) && inet_is_shared(&a[0].stack, &net1));
+    CHECK(inet_is_shared(&a[0].stack, &group));
+    CHECK(!inet_is_shared(&a[0].stack, &one) && !inet_is_shared(&a[0].stack, &mine));
+}
+
+// A card whose link is down loses to one that is up.
+static void test_link_down(void)
+{
+    start();
+    const struct inet_addr far = four(8, 8, 8, 8), mine0 = four(10, 0, 0, 1),
+                           mine1 = four(192, 168, 1, 1), to_b = four(10, 0, 0, 2);
+    struct inet_addr source;
+    inet_configure(&a[0].stack, 0x0a000001, 24, 0x0a0000fe);
+    CHECK(inet_source(&a[0].stack, &far, &source) == INET_OK && inet_addr_eq(&source, &mine0));
+    a[0].stack.down = true;
+    CHECK(inet_source(&a[0].stack, &far, &source) == INET_OK && inet_addr_eq(&source, &mine1));
+    // With no other way, it is still the one.
+    CHECK(inet_source(&a[0].stack, &to_b, &source) == INET_OK && inet_addr_eq(&source, &mine1));
+    a[1].stack.down = true;
+    CHECK(inet_source(&a[0].stack, &to_b, &source) == INET_OK && inet_addr_eq(&source, &mine0));
+}
+
+// An IPv6 address that goes is said; one set again as it was stays.
+static void test_address_lost(void)
+{
+    start();
+    struct inet *s = &a[0].stack;
+    inet6_up(s, 0);
+    struct inet_addr one, two;
+    CHECK(inet_addr_parse("2001:db8::1", 11, &one) && inet_addr_parse("2001:db8::2", 11, &two));
+    inet6_static(s, &one, 64, 0);
+    for (uint64_t now = 0; now <= 2 * INET_RETRY_NS; now += INET_RETRY_NS)
+        inet_tick(s, now);
+    CHECK(inet_is_ours(s, &one) && !s->lost);
+    inet6_static(s, &one, 64, 3 * INET_RETRY_NS);
+    CHECK(inet_is_ours(s, &one) && !s->lost);
+    inet6_static(s, &two, 64, 3 * INET_RETRY_NS);
+    CHECK(!inet_is_ours(s, &one) && s->lost);
+    for (uint64_t now = 3 * INET_RETRY_NS; now <= 5 * INET_RETRY_NS; now += INET_RETRY_NS)
+        inet_tick(s, now);
+    s->lost = false;
+    inet6_static(s, nullptr, 0, 6 * INET_RETRY_NS);
+    CHECK(!inet_is_ours(s, &two) && s->lost);
+    // One whose time is up.
+    inet6_static(s, &one, 64, 7 * INET_RETRY_NS);
+    for (uint64_t now = 7 * INET_RETRY_NS; now <= 9 * INET_RETRY_NS; now += INET_RETRY_NS)
+        inet_tick(s, now);
+    s->lost = false;
+    for (unsigned i = 1; i < INET6_ADDRESSES; i++) {
+        if (s->six.address[i].state != INET6_NONE)
+            s->six.address[i].valid_until = 10 * INET_RETRY_NS;
+    }
+    inet_tick(s, 10 * INET_RETRY_NS);
+    CHECK(!inet_is_ours(s, &one) && s->lost);
+}
+
 static struct tcp_conn *accepted;
 static struct tcp_conn child;
 static uint8_t buffers[4][CAP];
@@ -228,6 +307,10 @@ int main(void)
 {
     test_routes();
     test_strong();
+    test_strong_unaddressed();
+    test_shared();
+    test_link_down();
+    test_address_lost();
     test_tcp_second();
     test_link_local();
     return TEST_RESULT();
