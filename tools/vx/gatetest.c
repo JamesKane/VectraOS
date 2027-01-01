@@ -228,7 +228,7 @@ static const char *junk(uint16_t port)
 
 // A recorded connection played again: message 2 comes, since message 1 can be
 // replayed, and then the old request does not open: nothing is done.
-static const char *replay(struct config *c, uint16_t port)
+static const char *replay(uint16_t port)
 {
     static struct gc g;
     static uint8_t in[GW_FRAME_MAX], got[65536];
@@ -236,7 +236,6 @@ static const char *replay(struct config *c, uint16_t port)
     size_t n = 0;
     char *path = fmt("%s/key", getenv("VX_HOME"));
     char *have = read_file(path, &n);
-    (void)c;
     if (!have || n != NOISE_KEY)
         return "the host has no key";
     memcpy(key, have, NOISE_KEY);
@@ -344,7 +343,7 @@ const char *gate_peer(struct config *c, const char *arch, uint16_t port)
         failure = junk(port);
     setenv("VX_HOME", host, 1);
     if (!failure)
-        failure = replay(c, port);
+        failure = replay(port);
     if (!failure)
         failure = limits(port);
     if (failure)

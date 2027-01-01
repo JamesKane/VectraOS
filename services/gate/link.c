@@ -47,10 +47,13 @@ bool link_attach(struct link *l, struct ns *ns)
     return false;
 }
 
+static void clunks_cancel(const struct link *l);
+
 void link_drop(struct link *l)
 {
     if (!l->up)
         return;
+    clunks_cancel(l); // no call may be in flight when the session is closed
     l->up = l->broken = false;
     l->instance++;
     session_client_close(&l->client);
@@ -155,6 +158,14 @@ static struct clunk {
     struct link *link;
     uint32_t instance, fid;
 } clunks[CLUNKS];
+
+static void clunks_cancel(const struct link *l)
+{
+    for (unsigned i = 0; i < CLUNKS; i++) {
+        if (clunks[i].link == l)
+            rpc_cancel(&clunks[i].rpc);
+    }
+}
 
 static void clunked(struct rpc *r, int32_t result, const struct node_batch_reply *reply)
 {
