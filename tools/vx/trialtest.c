@@ -120,7 +120,7 @@ const char *trial_peer(struct config *c, const char *arch, uint16_t port, const 
         fmt("bootfs=%s/bootfs.img", dir));
     STATUS("warm=1", 30);
     HAS("state=trial");
-    HAS("confirmed=1");
+    HAS("deadline=0"); // kept; `confirmed` stays 0 until a reset (M05-3 §3.4)
     RUN("no slot committed", 30, "commit", "test", commit);
     STATUS("state=trial", 10);
     // The running trial is given up: the good slot is next.
