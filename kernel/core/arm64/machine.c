@@ -183,6 +183,10 @@ static _Atomic unsigned parked; // cores halted for a stop
 // A warm boot: a parked core goes off, and the boot core waits for the jump.
 static _Atomic bool warming;
 static const struct warm_jump *_Atomic go;
+static _Atomic bool taken; // core 0 has it
+// Cores asked to start, whether or not they answered in time: one that arrives
+// late runs the old kernel's text and must be off before the copy.
+static unsigned started = 1;
 
 static void gic_down(void);
 [[noreturn]] static void jump(const struct warm_jump *j);
@@ -201,6 +205,7 @@ void machine_park_if_stopped(void)
                 if (machine_now() > until)
                     machine_reset();
             }
+            atomic_store(&taken, true);
             jump(j);
         }
         psci(0x84000002, 0, 0, 0); // CPU_OFF: back only if it failed
@@ -510,6 +515,10 @@ extern const char warm_code_start[], warm_code_end[];
 
 bool machine_warm_prepare(struct warm_jump *j, const struct bootinfo *info)
 {
+    if (!its_can_stop()) {
+        klog("vectra: warm boot: a redistributor cannot turn LPIs off\n");
+        return false;
+    }
     if (!has_psci)
         return false;
     uint64_t code = frame_alloc(0), root = frame_alloc(0);
@@ -549,11 +558,6 @@ void machine_warm_release(struct warm_jump *j)
     j->n_frames = 0;
 }
 
-size_t machine_warm_kept(struct boot_span *out, size_t max)
-{
-    return its_kept(out, max);
-}
-
 void machine_warm_stop(void)
 {
     atomic_store(&warming, true);
@@ -564,7 +568,7 @@ void machine_warm_stop(void)
 static void jump(const struct warm_jump *j)
 {
     uint64_t until = machine_now() + 1'000'000'000;
-    for (unsigned i = 1; i < running; i++) {
+    for (unsigned i = 1; i < started; i++) {
         // AFFINITY_INFO: 1 once the core is off.
         while (psci(0xC4000004, cpus[i].affinity, 0, 0) != 1) {
             if (machine_now() > until)
@@ -590,6 +594,13 @@ void machine_warm_jump(const struct warm_jump *j)
         jump(j);
     gic_down();
     atomic_store(&go, j);
+    // Not off before core 0 has it: one that never parked would leave nobody to
+    // jump or to reset.
+    uint64_t until = machine_now() + 2'000'000'000;
+    while (!atomic_load(&taken)) {
+        if (machine_now() > until)
+            machine_reset();
+    }
     psci(0x84000002, 0, 0, 0); // CPU_OFF
     machine_halt();            // the boot core finds this one on, and resets
 }
@@ -975,6 +986,7 @@ bool machine_core_boot(const struct bootinfo *info, unsigned index, uint64_t sta
     __asm__ volatile("dc civac, %0" : : "r"(s) : "memory");
     __asm__ volatile("dc civac, %0\n\tdsb sy" : : "r"((uint8_t *)s + sizeof *s - 1) : "memory");
     cpus[index].affinity = info->cpu[index];
+    started = index + 1;
     if (psci(0xC4000003, info->cpu[index], (uintptr_t)secondary_entry + to_physical,
              (uintptr_t)s + to_physical))
         return false;
