@@ -136,6 +136,11 @@ static bool ask(const char *what)
 {
     printf("\nvx: NEEDS YOU: %s\nvx: Enter when done, or n and Enter if it did not happen: ", what);
     fflush(stdout);
+    // A QEMU run killed in an earlier step leaves the terminal non-blocking, and
+    // the read would then answer no for the person.
+    int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags >= 0)
+        (void)fcntl(STDIN_FILENO, F_SETFL, flags & ~O_NONBLOCK);
     char answer[64];
     return fgets(answer, sizeof answer, stdin) && answer[0] != 'n' && answer[0] != 'N';
 }

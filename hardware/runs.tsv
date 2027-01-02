@@ -9,3 +9,32 @@
 2027-01-02T03:33:34Z	2714f33230f7	opi	step	serial rge: DMA refused	ok	77.9
 2027-01-02T03:33:45Z	2714f33230f7	opi	step	ask In another terminal: ./vx log opi, see that lines come, then Ctrl-C	ok	10.6
 2027-01-02T03:33:45Z	2714f33230f7	opi	step	status	ok	0.0
+2027-01-02T03:38:41Z	5bec5e165909	opi	host-os-boot	deploy of the base image to the NVMe ESP	-	0.0
+2027-01-02T03:38:41Z	5bec5e165909	opi	step	host-boot deploy of the base image to the NVMe ESP	ok	0.1
+2027-01-02T03:38:41Z	5bec5e165909	opi	step	ask In the host OS: do "Session C: the deploy" of docs/milestones/board-sessions.md, then reboot	ok	0.0
+2027-01-02T03:39:22Z	5bec5e165909	opi	step	serial loader: slot a	ok	41.4
+2027-01-02T03:39:24Z	5bec5e165909	opi	step	serial net: address	ok	2.4
+2027-01-02T03:39:24Z	5bec5e165909	opi	step	status	ok	0.0
+2027-01-02T03:39:24Z	5bec5e165909	opi	step	push build/debug/arm64-user/pushed/pushed	ok	0.0
+2027-01-02T03:39:24Z	5bec5e165909	opi	step	run pushed	ok	0.0
+2027-01-02T03:39:29Z	5bec5e165909	opi	step	warmboot kernel=build/board/r.img.warm/kernel.elf bootfs=build/board/r.img.warm/bootfs.img cmdline=build/board/r.img.warm/cmdline --no-faults	ok	5.0
+2027-01-02T03:39:29Z	5bec5e165909	opi	step	status	ok	0.0
+2027-01-02T03:42:17Z	5bec5e165909	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline	ok	167.6
+2027-01-02T03:42:17Z	5bec5e165909	opi	step	status	ok	0.0
+2027-01-02T03:42:22Z	5bec5e165909	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline	ok	5.1
+2027-01-02T03:42:22Z	5bec5e165909	opi	step	status	ok	0.0
+2027-01-02T03:42:27Z	5bec5e165909	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/mute.cmdline	ok	5.0
+2027-01-02T03:42:45Z	5bec5e165909	opi	step	serial watchdog: not refreshed, no heartbeat	ok	17.9
+2027-01-02T03:43:02Z	5bec5e165909	opi	step	serial loader: slot a	ok	16.7
+2027-01-02T03:43:04Z	5bec5e165909	opi	step	serial net: address	ok	2.4
+2027-01-02T03:43:04Z	5bec5e165909	opi	step	status	ok	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	! warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/panic.cmdline	ok	90.7
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial panic: test.panic: provoked	ok	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	ask If the console stays silent for a minute (a hung firmware reset), power-cycle the board	failed	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial loader: slot a	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial net: address	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	status	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	ask Unplug the network cable, power-cycle the board, wait half a minute, plug the cable in	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial loader: slot a	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial net: address	skipped	0.0
+2027-01-02T03:44:35Z	5bec5e165909	opi	step	status	skipped	0.0
