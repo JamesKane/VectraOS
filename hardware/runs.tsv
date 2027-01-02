@@ -38,3 +38,32 @@
 2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial loader: slot a	skipped	0.0
 2027-01-02T03:44:35Z	5bec5e165909	opi	step	serial net: address	skipped	0.0
 2027-01-02T03:44:35Z	5bec5e165909	opi	step	status	skipped	0.0
+2027-01-02T03:51:31Z	d292a33ddfd4	opi	host-os-boot	deploy of the base image to the NVMe ESP	-	0.0
+2027-01-02T03:51:31Z	d292a33ddfd4	opi	step	host-boot deploy of the base image to the NVMe ESP	ok	0.0
+2027-01-02T03:51:31Z	d292a33ddfd4	opi	step	ask In the host OS: do "Session C: the deploy" of docs/milestones/board-sessions.md, then reboot	ok	0.0
+2027-01-02T03:54:35Z	d292a33ddfd4	opi	step	serial loader: slot a	ok	183.4
+2027-01-02T03:54:37Z	d292a33ddfd4	opi	step	serial net: address	ok	2.2
+2027-01-02T03:54:37Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:54:37Z	d292a33ddfd4	opi	step	push build/debug/arm64-user/pushed/pushed	ok	0.0
+2027-01-02T03:54:37Z	d292a33ddfd4	opi	step	run pushed	ok	0.0
+2027-01-02T03:54:42Z	d292a33ddfd4	opi	step	warmboot kernel=build/board/r.img.warm/kernel.elf bootfs=build/board/r.img.warm/bootfs.img cmdline=build/board/r.img.warm/cmdline --no-faults	ok	5.1
+2027-01-02T03:54:42Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:54:47Z	d292a33ddfd4	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline	ok	5.0
+2027-01-02T03:54:47Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:54:52Z	d292a33ddfd4	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline	ok	5.1
+2027-01-02T03:54:52Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:54:57Z	d292a33ddfd4	opi	step	warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/mute.cmdline	ok	5.0
+2027-01-02T03:55:15Z	d292a33ddfd4	opi	step	serial watchdog: not refreshed, no heartbeat	ok	17.9
+2027-01-02T03:55:32Z	d292a33ddfd4	opi	step	serial loader: slot a	ok	16.9
+2027-01-02T03:55:34Z	d292a33ddfd4	opi	step	serial net: address	ok	2.2
+2027-01-02T03:55:34Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:57:05Z	d292a33ddfd4	opi	step	! warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/panic.cmdline	ok	90.6
+2027-01-02T03:57:05Z	d292a33ddfd4	opi	step	serial panic: test.panic: provoked	ok	0.0
+2027-01-02T03:57:08Z	d292a33ddfd4	opi	step	ask If the console stays silent for a minute (a hung firmware reset), power-cycle the board	ok	3.4
+2027-01-02T03:57:08Z	d292a33ddfd4	opi	step	serial loader: slot a	ok	0.0
+2027-01-02T03:57:08Z	d292a33ddfd4	opi	step	serial net: address	ok	0.0
+2027-01-02T03:57:08Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	ask Unplug the network cable, power-cycle the board, wait half a minute, plug the cable in	ok	73.5
+2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	serial loader: slot a	ok	0.0
+2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	serial net: address	ok	0.0
+2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	status	ok	0.0
