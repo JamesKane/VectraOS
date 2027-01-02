@@ -246,6 +246,10 @@ static void parse_gtdt(const struct table *t, struct acpi_platform *out)
 
 static void parse_mcfg(const struct table *t, struct acpi_platform *out)
 {
+    if (t->length >= 44) {
+        memcpy(out->oem, t->data + 10, sizeof out->oem);
+        memcpy(out->oem_table, t->data + 16, sizeof out->oem_table);
+    }
     for (uint32_t at = 44; at + 16 <= t->length && out->ecams < ACPI_ECAM_MAX; at += 16) {
         struct acpi_ecam e = {
             .base = field(t, at, 8),

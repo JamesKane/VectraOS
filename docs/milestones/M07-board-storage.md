@@ -68,6 +68,11 @@ the node hashes them again. All but the ESP and the record partition must be
 equal (the host OS's own writes between visits are excluded by hashing only
 partitions it does not use).
 
+The batches are `hardware/sessions/m7-a`, `m7-b` and `m7-c`, and what the
+person does is in [board-sessions.md](board-sessions.md). The hashes are taken by
+`survey` (`services/survey`), which only a dry image runs: a pushed program is
+given no disk.
+
 ## Interfaces others rely on
 
 | Interface | Used by |

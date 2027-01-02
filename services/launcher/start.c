@@ -383,7 +383,7 @@ void unit_launch(int u)
             m->priority > SERVICE_MAX_PRIORITY ? (uint32_t)m->priority : SERVICE_MAX_PRIORITY,
         .priority = m->priority > 0 ? (uint32_t)m->priority : SERVICE_PRIORITY,
         .stack_pages = m->stack > 16 ? m->stack : 16,
-        .budget_pages = SERVICE_BUDGET,
+        .budget_pages = manifest_has(m, MANIFEST_RES_MMIO) ? HARDWARE_BUDGET : SERVICE_BUDGET,
         .grants = grants,
         .grant_count = granted,
         .ns = w.ns,

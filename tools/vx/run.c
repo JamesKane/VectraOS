@@ -191,6 +191,10 @@ struct scenario {
     // Its command line asks a debug kernel for what a release one has not.
     bool debug_only;
     unsigned adopts; // how often a unit is to be adopted across its warm boots
+    // The boot disk's backup partition table is whole and says otherwise than
+    // the primary: firmware leaves that as it is (M07-1 §7).
+    bool backup_differs;
+    bool unchanged; // not one byte of the boot disk may differ after the run
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -262,7 +266,7 @@ static const struct scenario scenarios[] = {
      .cmdline = {"panic.reset=1 test.panic=driven\n"},
      .slot = 'a',
      .panics = true,
-     .expect = {"vectra: quiesce: 003 sets", "the last boot died on core",
+     .expect = {"vectra: quiesce: 004 sets", "the last boot died on core",
                 "vx-check: m3.port.disk pass", "vx-check: m3.port.net pass"}},
     // The kernel reaching into the first program: PAN, PXN and SMEP stop it.
     {.name = "kernel reads user memory",
@@ -377,7 +381,7 @@ static const struct scenario launcher_scenarios[] = {
      .slot = 'a',
      .system = "hwdies",
      .resets = true,
-     .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 003 sets"}},
+     .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 004 sets"}},
     // acpid's death, and its never ending: the host windows are unknown and the
     // drivers start all the same (M06-1 §7).
     {.name = "launcher: acpid dies",
@@ -631,6 +635,39 @@ static const struct scenario launcher_scenarios[] = {
      .system = "nodisk",
      .gate = true,
      .fault = NO_DISK},
+    // The NVMe driver's write gate and its reset (M07-1 §7), on a system that
+    // was told what booted.
+    {.name = "launcher: nvme gate",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "nvme-gate",
+     .until_seen = true,
+     .expect = {"nvme: VXBOOT: may write blocks 2048 to", "nvme: VXOTHER: writes nothing",
+                "vx-check: m3.nvme.gate pass", "vx-check: m3.nvme.done pass"}},
+    // Disks dry, and a partition table that cannot be trusted (M07-1 §7): the
+    // system comes up, says what it found and writes nothing.
+    {.name = "launcher: disks dry",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "node-dry",
+     .until_seen = true,
+     .unchanged = true,
+     .expect = {"nvme: VXBOOT: would write blocks 2048 to",
+                "esp: slot a, read-only: the disk takes no writes",
+                "vx-check: m7.net.confined pass", "survey: done"},
+     .debug_only = true},
+    {.name = "launcher: backup partition table differs",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "none",
+     .until_seen = true,
+     .unchanged = true,
+     .backup_differs = true,
+     .expect = {"nvme: VXBOOT: writes nothing: ",
+                "esp: slot a, read-only: the disk takes no writes"}},
     {.name = "launcher: gate",
      .record = {ON_A},
      .cmdline = {"\n"},
@@ -753,6 +790,9 @@ static void add_manifests(struct config *c, struct bootimg_file *files, size_t *
 static const char *scenario_dir(struct config *c, const char *scenario)
 {
     const char *m5 = fmt("tests/m5/scenarios/%s", scenario);
+    const char *m7 = fmt("tests/m7/scenarios/%s", scenario);
+    if (exists(fmt("%s/%s", c->tools.root, m7)))
+        return m7;
     return exists(fmt("%s/%s", c->tools.root, m5)) ? m5 : fmt("tests/m3/scenarios/%s", scenario);
 }
 
@@ -1052,6 +1092,79 @@ static void set_node_files(struct image_file *files, size_t count)
 
 static uint8_t *image_made; // the last image, as it was before its boot
 
+// A second NVMe disk that is nothing of ours: another system's partition. No
+// run may change a byte of it (M07-1 §7).
+enum { FOREIGN_SECTORS = 16384 };
+static uint8_t foreign[(size_t)FOREIGN_SECTORS * SLOT_SECTOR];
+
+static void foreign_disk(const char *path)
+{
+    static const uint8_t linux_type[16] = {0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47,
+                                           0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4};
+    static uint8_t entries[128 * 128];
+    memset(foreign, 0, sizeof foreign);
+    foreign[446 + 4] = 0xee;
+    foreign[510] = 0x55;
+    foreign[511] = 0xaa;
+    memcpy(entries, linux_type, 16);
+    memcpy(entries + 16, "another's partit", 16);
+    const uint64_t first = 2048, last = FOREIGN_SECTORS - 2048;
+    memcpy(entries + 32, &first, 8);
+    memcpy(entries + 40, &last, 8);
+    for (int copy = 0; copy < 2; copy++) {
+        uint64_t self = copy ? FOREIGN_SECTORS - 1 : 1, other = copy ? 1 : FOREIGN_SECTORS - 1;
+        uint64_t table = copy ? FOREIGN_SECTORS - 33 : 2, low = 34, high = FOREIGN_SECTORS - 34;
+        uint8_t *h = foreign + self * SLOT_SECTOR;
+        const uint32_t head[3] = {0x10000, 92, 0}, count[2] = {128, 128};
+        const uint32_t sum = slot_crc32(entries, sizeof entries);
+        memcpy(h, "EFI PART", 8);
+        memcpy(h + 8, head, sizeof head);
+        memcpy(h + 24, &self, 8);
+        memcpy(h + 32, &other, 8);
+        memcpy(h + 40, &low, 8);
+        memcpy(h + 48, &high, 8);
+        memcpy(h + 56, "VectraOS disk 02", 16);
+        memcpy(h + 72, &table, 8);
+        memcpy(h + 80, count, sizeof count);
+        memcpy(h + 88, &sum, 4);
+        const uint32_t crc = slot_crc32(h, 92);
+        memcpy(h + 16, &crc, 4);
+        memcpy(foreign + table * SLOT_SECTOR, entries, sizeof entries);
+    }
+    write_file(path, foreign, sizeof foreign);
+}
+
+// The partition table and what is not the ESP or a record copy: as it was,
+// whatever the run did. The other disk: every byte.
+static const char *wrote_outside(struct config *c, const char *arch, bool unchanged)
+{
+    size_t size;
+    const uint8_t *now = load(fmt("%s/%s-other.img", run_dir(c), arch), &size);
+    if (size != sizeof foreign || memcmp(now, foreign, size))
+        return "the other disk was written";
+    now = load(fmt("%s/%s-esp.img", run_dir(c), arch), &size);
+    uint64_t esp[2], record[2];
+    const uint8_t *entry = image_made + 2 * (size_t)SLOT_SECTOR;
+    memcpy(&esp[0], entry + 32, 8);
+    memcpy(&esp[1], entry + 40, 8);
+    memcpy(&record[0], entry + 128 + 32, 8);
+    memcpy(&record[1], entry + 128 + 40, 8);
+    if (size != IMAGE_SIZE)
+        return "the boot disk changed its size";
+    for (uint64_t block = 0; block < IMAGE_SIZE / SLOT_SECTOR; block++) {
+        size_t at = block * SLOT_SECTOR;
+        // On amd64 the firmware keeps its variables in a file of the ESP.
+        bool may = (block >= esp[0] && block <= esp[1]) || block == record[0] ||
+                   block == record[0] + SLOT_PART_BYTES / 2 / SLOT_SECTOR;
+        if (may && (!unchanged || strcmp(arch, "arm64")))
+            continue;
+        if (memcmp(now + at, image_made + at, SLOT_SECTOR))
+            return fmt("sector %llu, outside the ESP and the record, was written",
+                       (unsigned long long)block);
+    }
+    return nullptr;
+}
+
 // A slot's files, in the order image_esp takes them.
 static void set_slot(struct image_bytes out[IMAGE_SLOT_FILES], const struct slot_data *slot)
 {
@@ -1070,6 +1183,38 @@ static void add_junk(struct image_file *f)
     f->size = f->capacity;
 }
 
+// The same update but for gate, which its boot image then lacks.
+void without_gate(const char *dir, const char *other)
+{
+    for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
+        size_t size = 0;
+        const char *data = read_file(fmt("%s/%s", dir, remote_slot_files[i]), &size);
+        if (!data)
+            die("cannot read the update");
+        const char *path = fmt("%s/%s", other, remote_slot_files[i]);
+        make_dirs(path);
+        if (strcmp(remote_slot_files[i], "bootfs.img") != 0) {
+            write_file(path, data, size);
+            continue;
+        }
+        static struct bootimg_file files[256];
+        size_t n = 0;
+        struct bootimg_entry e;
+        for (uint32_t k = 0; bootimg_entry(data, size, k, &e) && n < 256; k++) {
+            char *name = fmt("%.*s", (int)e.name_length, e.name);
+            // Its manifest too: with that left in, the launcher refuses the
+            // image at once, and no deadline is needed.
+            if (strcmp(name, "bin/gate") != 0 && strcmp(name, "manifests/gate") != 0)
+                files[n++] = (struct bootimg_file){name, e.data, e.size};
+        }
+        size_t length = bootimg_write(nullptr, 0, files, n);
+        uint8_t *image = xalloc(length);
+        bootimg_write(image, length, files, n);
+        write_file(path, image, length);
+        free(image);
+    }
+}
+
 static struct image_file *file_named(struct image_file *files, size_t count, const char *path)
 {
     for (size_t i = 0; i < count; i++) {
@@ -1082,10 +1227,15 @@ static struct image_file *file_named(struct image_file *files, size_t count, con
 void node_disk(struct config *c, const char *arch, const struct node_contents *node,
                const char *image_path_out, const char *esp_dir)
 {
-    enum { COPY = 4096 };
-    const struct scenario sc = {
-        .system = node->stray ? "node-stray" : "none", .node = true, .cmdline = {"trace=1\n"}};
-    struct image_esp esp = {.arm64 = !strcmp(arch, "arm64")};
+    enum { COPY = 4096, INSTALLED_COPY = 65536 };
+    const size_t copy_size = node->installed ? INSTALLED_COPY : COPY;
+    const struct scenario sc = {.system = node->stray  ? "node-stray"
+                                          : node->dry  ? "node-dry"
+                                          : node->cuts ? "node-cuts"
+                                                       : "none",
+                                .node = true,
+                                .cmdline = {"trace=1\n"}};
+    struct image_esp esp = {.arm64 = !strcmp(arch, "arm64"), .installed = node->installed};
     esp.loader.data = load(image_path(c, arch, "efi", module_named(c, "loader")), &esp.loader.size);
     static struct slot_data slot;
     fill_slot(c, arch, &sc, 0, &slot);
@@ -1097,7 +1247,7 @@ void node_disk(struct config *c, const char *arch, const struct node_contents *n
     static struct image_file files[IMAGE_ESP_FILES];
     size_t count = image_esp(&esp, files);
 
-    static uint8_t copy[3][COPY];
+    static uint8_t copy[3][INSTALLED_COPY];
     const struct {
         const char *path;
         const void *body;
@@ -1108,11 +1258,11 @@ void node_disk(struct config *c, const char *arch, const struct node_contents *n
     for (unsigned i = 0; i < 3; i++) {
         if (!put[i].body)
             continue;
-        if (!slot_envelope_encode(1, put[i].body, put[i].length, copy[i], COPY))
+        if (!slot_envelope_encode(1, put[i].body, put[i].length, copy[i], copy_size))
             die("%s does not fit", put[i].path);
         struct image_file *f = file_named(files, count, put[i].path);
         f->data = copy[i];
-        f->size = COPY;
+        f->size = copy_size;
     }
 
     static uint8_t record[2][SLOT_SECTOR];
@@ -1121,19 +1271,49 @@ void node_disk(struct config *c, const char *arch, const struct node_contents *n
         r.seq = (uint64_t)i + 1;
         slot_record_encode(&r, record[i]);
     }
-    uint8_t *image = xalloc(IMAGE_SIZE);
-    const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
-    if (error)
-        die("the image cannot be written: %s", error);
+    uint8_t *image = nullptr;
     make_dirs(image_path_out);
-    write_file(image_path_out, image, IMAGE_SIZE);
-    // What `vx warmboot` takes, exactly as long as it is.
-    static const char *const warm[] = {"kernel.elf", "bootfs.img", "cmdline"};
-    for (unsigned i = 0; i < 3; i++) {
-        const char *path = fmt("%s.warm/%s", image_path_out, warm[i]);
-        make_dirs(path);
-        write_file(path, slot.data[1 + i], slot.size[1 + i]);
+    if (node->installed) {
+        // The record partition: its two copies, half of it apart.
+        static uint8_t partition[SLOT_PART_BYTES];
+        memcpy(partition, record[0], SLOT_SECTOR);
+        memcpy(partition + SLOT_PART_BYTES / 2, record[1], SLOT_SECTOR);
+        write_file(image_path_out, partition, sizeof partition);
+        for (size_t i = 0; i < count; i++) {
+            if (files[i].capacity && files[i].size > files[i].capacity)
+                die("%s is over its capacity", files[i].path);
+        }
+    } else {
+        image = xalloc(IMAGE_SIZE);
+        const char *error =
+            image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
+        if (error)
+            die("the image cannot be written: %s", error);
+        write_file(image_path_out, image, IMAGE_SIZE);
     }
+    // What `vx warmboot` and `vx update from=` take, each exactly as long as it
+    // is; and beside them the updates that must fall back: one whose kernel
+    // panics, one that sends no heartbeat, one without gate.
+    const char *good = fmt("%s.warm", image_path_out);
+    for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
+        const char *path = fmt("%s/%s", good, remote_slot_files[i]);
+        make_dirs(path);
+        write_file(path, slot.data[i], slot.size[i]);
+    }
+    static const struct {
+        const char *name, *cmdline;
+    } bad[] = {{"panic", "trace=1 test.panic=early\n"}, {"mute", "trace=1 test.mute\n"}};
+    for (unsigned b = 0; b < 2; b++) {
+        for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
+            const char *path = fmt("%s.%s/%s", image_path_out, bad[b].name, remote_slot_files[i]);
+            make_dirs(path);
+            if (!strcmp(remote_slot_files[i], "cmdline"))
+                write_file(path, bad[b].cmdline, strlen(bad[b].cmdline));
+            else
+                write_file(path, slot.data[i], slot.size[i]);
+        }
+    }
+    without_gate(good, fmt("%s.nogate", image_path_out));
     // The same files as a tree, for an ESP that is there already.
     for (size_t i = 0; esp_dir && i < count; i++) {
         size_t size = files[i].capacity > files[i].size ? files[i].capacity : files[i].size;
@@ -1208,6 +1388,16 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
     if (error)
         die("image: %s", error);
+    if (sc && sc->backup_differs) {
+        uint8_t *h = image + IMAGE_SIZE - SLOT_SECTOR,
+                *entries = image + IMAGE_SIZE - 33 * (size_t)SLOT_SECTOR;
+        entries[56] ^= 1; // a letter of the first partition's name
+        uint32_t sum = slot_crc32(entries, 128 * 128);
+        memcpy(h + 88, &sum, 4);
+        memset(h + 16, 0, 4);
+        sum = slot_crc32(h, 92);
+        memcpy(h + 16, &sum, 4);
+    }
     const char *path = fmt("%s/%s-esp.img", run_dir(c), arch);
     write_file(path, image, IMAGE_SIZE);
     free(image_made);
@@ -1463,7 +1653,16 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-device");
     push(&a, "pcie-root-port,id=rp2,chassis=3");
     push(&a, "-device");
-    push(&a, "virtio-blk-pci,drive=d,bus=rp2,disable-legacy=on,iommu_platform=on,bootindex=0");
+    push(&a, "nvme,drive=d,serial=VXBOOT,bus=rp2,bootindex=0");
+    // And one that is another system's.
+    const char *other = fmt("%s/%s-other.img", run_dir(c), arch);
+    foreign_disk(other);
+    push(&a, "-drive");
+    push(&a, fmt("file=%s,format=raw,if=none,id=other", other));
+    push(&a, "-device");
+    push(&a, "pcie-root-port,id=rp3,chassis=4");
+    push(&a, "-device");
+    push(&a, "nvme,drive=other,serial=VXOTHER,bus=rp3");
     if (sc && sc->masked_limit_ns) {
         push(&a, "-icount");
         push(&a, "shift=0,sleep=off");
@@ -1980,6 +2179,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         failure = loader_swapped(c, arch);
     if (!failure && sc->one_sector)
         failure = wrote_one_sector(c, arch);
+    if (!failure)
+        failure = wrote_outside(c, arch, sc->unchanged);
     if (!failure && sc->masked_limit_ns) {
         static const char name[] = "vx-bench: kernel.masked_max ";
         const char *at = strstr(log, name);
@@ -2089,6 +2290,7 @@ static void work(struct config *c, struct job *j, unsigned slot)
     if (!failed) {
         (void)remove(fmt("%s/%s-esp.img", j->dir, j->arch));
         (void)remove(fmt("%s/%s-scratch.img", j->dir, j->arch));
+        (void)remove(fmt("%s/%s-other.img", j->dir, j->arch));
     }
     fflush(stdout);
     _exit(failed ? 1 : 0);

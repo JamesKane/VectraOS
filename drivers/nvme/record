@@ -1,0 +1,5 @@
+# NVMe (M7; drivers §3.10): one instance a controller.
+driver nvme
+class block
+describe 'an NVMe disk'
+match pci-class 01.08.02

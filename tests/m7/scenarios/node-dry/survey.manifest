@@ -1,0 +1,6 @@
+# What is on the disks, hashed (M7's page): reads alone.
+service survey
+program survey
+describe hashes each partition of each disk
+use log
+use devmgr

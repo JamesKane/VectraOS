@@ -117,7 +117,7 @@ static void confinement(struct ns *ns, unsigned index, char *out, size_t size)
     char text[512], name[8];
     size_t got = 0;
     out[0] = '\0';
-    if (ns_read_file(ns, "/dev/dma", text, sizeof text - 1, &got))
+    if (ns_read_file(ns, "/dev/net/dma", text, sizeof text - 1, &got))
         return;
     text[got] = '\0';
     size_t n = vx_snprintf(name, sizeof name, "net%u ", index);
@@ -284,6 +284,16 @@ void nic_open(struct ns *ns)
     unsigned found = 0;
     if (ns_list(ns, "/dev/net", see, &found))
         return;
+#if VX_DEBUG
+    // Its mount of devmgr's tree is the cards and no more (M07-1 §3.4).
+    static bool looked;
+    if (!looked) {
+        looked = true;
+        unsigned none = 0;
+        vx_print("vx-check: m7.net.confined %s",
+                 ns_list(ns, "/dev/block", see, &none) ? "pass" : "fail");
+    }
+#endif
     // In the order of their numbers, so that 0 is first.
     for (unsigned i = 0; i < INET_INTERFACES; i++) {
         if (found >> i & 1 && !nics[i].open)

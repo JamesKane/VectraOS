@@ -1,0 +1,10 @@
+# esp with cuts (M07-1; M05-3 §4.1): an update stops after the step its tries=
+# names, for the power to be pulled there. `vx disk --cuts`, debug builds.
+service esp
+program esp
+arg cut
+describe the boot disk: update, trial, commit and the node files
+export per-client
+restart always
+mount /dev/block devmgr/dev/block optional
+resource bootdata

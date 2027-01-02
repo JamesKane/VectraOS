@@ -4,6 +4,7 @@
 // that never answers, one that faults, a hardware service that does not start,
 // those that check what they see from their own namespaces, and the programs
 // the checker launches itself. It loads liburt (system §11.1).
+#include <drvclass/block.h>
 #include <launch/launch.h>
 #include <node/client.h>
 #include <nodeserve/nodeserve.h>
@@ -317,6 +318,8 @@ static void open_disk(struct ns *ns, struct port *p, char *name, uint8_t **at)
             continue;
         for (unsigned i = 0; i < 4 && names[i][0]; i++) {
             static char path[64];
+            if (memcmp(names[i], "block", 5))
+                continue;
             vx_snprintf(path, sizeof path, "/svc/devmgr/dev/block/%s", names[i]);
             struct handle service = {};
             unsigned buffer;
@@ -429,6 +432,111 @@ static void check_disk(struct ns *ns)
 }
 
 // An ARP request to the user network's gateway, and its answer.
+// An NVMe disk by its GPT's disk GUID: opened, its header in buffer 0.
+static void open_by_guid(struct ns *ns, struct port *p, const char *guid, char *name, uint8_t **at)
+{
+    static char names[4][32];
+    for (;; awaiting("the NVMe disks")) {
+        memset(names, 0, sizeof names);
+        if (ns_list(ns, "/svc/devmgr/dev/block", see_name, names))
+            continue;
+        for (unsigned i = 0; i < 4 && names[i][0]; i++) {
+            static char path[64];
+            if (memcmp(names[i], "block", 5))
+                continue;
+            vx_snprintf(path, sizeof path, "/svc/devmgr/dev/block/%s", names[i]);
+            struct handle service = {};
+            unsigned buffer;
+            if (ns_connect(ns, path, &service) || port_open(p, vx_self(), service) != 0)
+                continue;
+            if (port_buffer(p, 2, &buffer, at) == 0 && transfer(p, 1, 1, buffer, 0, 512) &&
+                !memcmp(*at, "EFI PART", 8) && !memcmp(*at + 56, guid, 16)) {
+                memcpy(name, names[i], 32);
+                return;
+            }
+            port_close(p);
+            vx_close(&service);
+        }
+    }
+}
+
+// One write that must be refused, and what is there read back as it was.
+static bool refused(struct port *p, uint8_t *at, uint64_t block, unsigned count, int32_t with)
+{
+    struct queue_cqe done = {};
+    if (!transfer(p, 1, block, 0, 0, count * 512))
+        return false;
+    memcpy(at + 4096, at, (size_t)count * 512);
+    for (unsigned i = 0; i < count * 512; i++)
+        at[i] ^= 0x5a;
+    if (!port_submit(p, 2, block, 0, 0, count * 512, 9) || !port_wait(p, &done, 0) ||
+        done.tag != 9 || done.status != with)
+        return false;
+    return transfer(p, 1, block, 0, 0, count * 512) && !memcmp(at, at + 4096, (size_t)count * 512);
+}
+
+// The write gate, and the driver's own reset (M07-1 §7). The boot disk's ESP
+// is the ESP service's; nothing here writes what the gate permits.
+static void check_nvme(struct ns *ns)
+{
+    static struct port boot, other;
+    static char name[32], spare[32];
+    uint8_t *at = nullptr, *there = nullptr;
+    uint64_t sectors = 0, size = 0, flags = 0, record = 0;
+    open_by_guid(ns, &boot, "VectraOS disk 01", name, &at);
+    EXPECT(port_info(&boot, &sectors, &size, &flags) == 0 && size == 512 &&
+           !(flags & BLOCK_F_READ_ONLY));
+    // The record partition's first block, from the second entry.
+    EXPECT(transfer(&boot, 1, 2, 0, 0, 512));
+    memcpy(&record, at + 128 + 32, 8);
+    const uint64_t one[] = {
+        0, 1, 2, 33, 2047, record + 1, record + 1023, record + 1025, record + 2047, sectors - 1};
+    for (unsigned i = 0; i < sizeof one / sizeof *one; i++)
+        EXPECT(refused(&boot, at, one[i], 1, PORT_ERROR_DENIED));
+    // Across two ranges that may each be written.
+    EXPECT(refused(&boot, at, record - 1, 2, PORT_ERROR_DENIED));
+    EXPECT(refused(&boot, at, record, 2, PORT_ERROR_DENIED));
+
+    // Another disk: nothing of it, and it says so.
+    open_by_guid(ns, &other, "VectraOS disk 02", spare, &there);
+    EXPECT(port_info(&other, &sectors, &size, &flags) == 0 && flags & BLOCK_F_READ_ONLY);
+    const uint64_t another[] = {0, 1, 2048, sectors - 1};
+    for (unsigned i = 0; i < sizeof another / sizeof *another; i++)
+        EXPECT(refused(&other, there, another[i], 1, PORT_ERROR_UNSUPPORTED));
+    port_close(&boot);
+    verdict("nvme.gate");
+
+#if VX_DEBUG
+    // Silent: the request fails at its deadline, and the controller is reset.
+    static char line[48];
+    struct queue_cqe done = {};
+    vx_snprintf(line, sizeof line, "stall %s", spare);
+    EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+    wait_log(ns, "nvme: told to stall");
+    EXPECT(port_submit(&other, 1, 1, 0, 0, 512, 6) && port_wait(&other, &done, 0) &&
+           done.tag == 6 && done.status == PORT_ERROR_TIMED_OUT);
+    EXPECT(transfer(&other, 1, 1, 0, 0, 512) && !memcmp(there, "EFI PART", 8));
+    verdict("nvme.deadline");
+
+    static char trusted[512];
+    EXPECT(text_of(ns, "/svc/devmgr/trust", trusted, sizeof trusted));
+    vx_snprintf(line, sizeof line, "%s unconfined", spare);
+    if (!contains(trusted, line)) {
+        vx_snprintf(line, sizeof line, "stray %s", spare);
+        EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+        wait_log(ns, "nvme: told to stray");
+        EXPECT(port_submit(&other, 1, 1, 0, 0, 512, 8) && port_wait(&other, &done, 0) &&
+               done.tag == 8 && done.status == PORT_ERROR_IO);
+        wait_log(ns, "nvme: VXOTHER: reset after a DMA fault");
+        EXPECT(transfer(&other, 1, 1, 0, 0, 512) && !memcmp(there, "EFI PART", 8));
+        verdict("nvme.stray");
+    }
+#endif
+    port_close(&other);
+    // The one the run waits for: every check before it passed too.
+    vx_print("vx-check: m3.nvme.done %s", failures ? "fail" : "pass");
+}
+
 static void check_net(struct ns *ns)
 {
     static struct port p;
@@ -1067,6 +1175,15 @@ int vx_main(void)
         vx_exits(1, "no hardware to drive");
     if (is(part, "up"))
         return up();
+    // The system's own boot, with the disks (M07-1): then waits, as the run
+    // ends with what it said.
+    if (is(part, "nvme")) {
+        struct ns *ns = ns_from_startup();
+        if (!ns)
+            return 2;
+        check_nvme(ns);
+        nap(0);
+    }
     if (is(part, "check"))
         return checker();
     return 2;

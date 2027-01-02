@@ -199,6 +199,8 @@ bool discover(struct machine *m, uint64_t rsdp)
         vx_print("devmgr: no firmware tables at %llx: %d", (unsigned long long)rsdp, error);
         return false;
     }
+    memcpy(m->oem, platform.oem, sizeof m->oem);
+    memcpy(m->oem_table, platform.oem_table, sizeof m->oem_table);
     for (uint32_t i = 0; i < platform.ecams && m->segments < SEGMENTS_MAX; i++) {
         const struct acpi_ecam *e = &platform.ecam[i];
         if (e->first_bus > e->last_bus || e->base % BUS_BYTES)

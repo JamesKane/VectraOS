@@ -166,6 +166,27 @@ static bool hear(const char *text)
     }
 }
 
+// `cut STEP`: STEP is an update that stops part way and says so on the console
+// (a debug base started with --cuts); the person then pulls the power, and STEP,
+// which has nobody to hear from, is ended.
+static bool cut(const char *node, const char *line)
+{
+    fflush(stdout);
+    int pid = fork();
+    if (pid < 0)
+        die("cannot run the step");
+    if (!pid) {
+        (void)setpgid(0, 0); // and what it runs, ended together
+        _exit(step(node, line));
+    }
+    (void)setpgid(pid, pid);
+    (void)hear("esp: test: cut here");
+    bool done = ask("Pull the board's power now, wait five seconds and plug it in");
+    (void)kill(-pid, SIGKILL);
+    (void)wait_child(pid);
+    return done;
+}
+
 static int batch(const char *node, const char *file, const char *record)
 {
     char *text = read_file(file, nullptr);
@@ -192,6 +213,8 @@ static int batch(const char *node, const char *file, const char *record)
             status = !step(node, line + 1);
         else if (serial_log && !strncmp(line, "ask ", 4))
             status = !ask(line + 4);
+        else if (serial_log && !strncmp(line, "cut ", 4))
+            status = !cut(node, line + 4);
         else if (serial_log && !strncmp(line, "serial ", 7))
             status = !hear(line + 7);
         else

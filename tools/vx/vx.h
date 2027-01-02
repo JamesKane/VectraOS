@@ -115,9 +115,19 @@ struct node_contents {
     const char *net;   // the network settings; null: none
     // devmgr has its drivers' DMA go astray after 30 s (a debug build).
     bool stray;
+    // Its disk drivers say what they would write and write nothing (M07-1).
+    bool dry;
+    // Its ESP service stops an update after the step its tries= names, for the
+    // power to be cut there (a debug build; M07-1, M05-3 §4.1).
+    bool cuts;
+    // For an ESP that is there, at an installed machine's capacities: no disk
+    // image is made, and the image path gets the record partition's contents.
+    bool installed;
 };
 // This tree's system as a disk image (platform §3.6) at image_path, and its
 // ESP's files as a tree under esp_dir (null: not wanted).
+// The update in dir but for gate, which the boot image in `other` then lacks.
+void without_gate(const char *dir, const char *other);
 void node_disk(struct config *c, const char *arch, const struct node_contents *node,
                const char *image_path, const char *esp_dir);
 // What the update scenario's new loader has past the one that boots.

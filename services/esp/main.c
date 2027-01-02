@@ -402,11 +402,15 @@ static void find(void)
     if (!said)
         vx_print("esp: looking");
     said = true;
-    if (!disk_find(s.ns, s.boot.partition, &disk, &place, &why))
+    bool no_writes = false;
+    if (!disk_find(s.ns, s.boot.partition, &disk, &place, &no_writes, &why))
         return;
     vx_print("esp: found");
     s.open = true;
     esp_open(&s.esp, &disk, &s.boot, &place);
+    // A disk whose driver takes no writes (M07-1 §3.5): say so, and try none.
+    if (no_writes)
+        s.esp.read_only = "the disk takes no writes";
 #if VX_DEBUG
     s.esp.step = cutting ? cut : nullptr;
 #endif

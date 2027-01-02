@@ -37,6 +37,9 @@ struct devrec_instance {
     // Its driver answered an ordered shutdown's quiesce: the device is reset and
     // holds no address, once it is also off its bus and drained (drivers §4.5).
     bool quiesced;
+    // The function is to be stopped before its first instance: it may still run
+    // commands of a system that died (M07-1 §4.4). Cleared when done.
+    bool stop_first;
 };
 
 // VX_REVOKED: the device is gone. VX_BUSY: frozen, and another attempt at stopping the device did

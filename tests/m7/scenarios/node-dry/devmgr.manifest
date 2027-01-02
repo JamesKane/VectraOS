@@ -1,0 +1,16 @@
+# devmgr with disks dry (M07-1 §3.3): every disk driver says what it would
+# write, and writes nothing. `vx disk --dry`.
+service devmgr
+program devmgr
+arg disks-dry
+describe devices and their drivers
+# Per client: a grant's words say who may command a driver.
+export per-client
+shutdown ctl shutdown
+resource mmio
+# BootInfo's facts, which a block driver is given: the boot partition
+# (M07-1 §3.2).
+resource bootdata
+loads
+mount /bin bootfs/bin
+mount /boot/drivers bootfs/drivers

@@ -129,7 +129,7 @@ struct dispatcher *drv_begin(const struct driver *driver)
 #endif
     const char *why = driver->probe(&host.drv);
     if (why)
-        cannot(why, DRV_EXIT_CANNOT);
+        cannot(why, host.drv.retry ? 1 : DRV_EXIT_CANNOT);
     host.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
     if (!endpoint.value || !host.tree ||
         !nodetree_add_text(nodetree_root(host.tree), "status", driver->status, nullptr, nullptr) ||

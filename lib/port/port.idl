@@ -12,6 +12,7 @@ enum Error : i32 {
     gone = 6,
     lost = 7,
     budget = 8,
+    denied = 9, // a write the disk's gate refuses (M07-1 §3.3)
 }
 
 protocol Port {

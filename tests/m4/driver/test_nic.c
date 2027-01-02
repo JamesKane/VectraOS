@@ -55,7 +55,8 @@ void net_unlink(unsigned index)
 int32_t ns_list(struct ns *ns, const char *path, ns_entry_fn *entry, void *ctx)
 {
     (void)ns;
-    (void)path;
+    if (strcmp(path, "/dev/net"))
+        return -1;
     entry(ctx, seen.card, NODE_KIND_FILE);
     return 0;
 }
@@ -65,7 +66,7 @@ int32_t ns_read_file(struct ns *ns, const char *path, void *buffer, size_t size,
     (void)ns;
     static const char dma[] = "net0 confined-by=iommu0\nnet1 unconfined\n";
     size_t n = sizeof dma - 1 < size ? sizeof dma - 1 : size;
-    if (strcmp(path, "/dev/dma"))
+    if (strcmp(path, "/dev/net/dma"))
         return -1;
     memcpy(buffer, dma, n);
     *got = n;

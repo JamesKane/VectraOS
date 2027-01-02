@@ -42,6 +42,9 @@ struct image_esp {
     // Every file exactly as long as its contents and none that the running
     // system would write, as M1's images were.
     bool exact;
+    // An installed machine's capacities (M05-3 §2), for a real ESP: more than a
+    // test image holds, so only a tree of files is made of it.
+    bool installed;
     struct image_bytes loader;
     struct image_bytes slot[2][IMAGE_SLOT_FILES]; // in the order named above
 };

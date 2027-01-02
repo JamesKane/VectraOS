@@ -50,6 +50,9 @@ struct drv {
     struct handle line, stream, port, ready, ping;
     unsigned vectors;
     bool confined; // a unit is in front: the device reaches only what is attached
+    // Set by a probe that fails, where a new instance may fare better: the
+    // driver is then started again, not given up.
+    bool retry;
 };
 
 // False: the grant is not whole.

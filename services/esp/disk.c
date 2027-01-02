@@ -18,6 +18,7 @@ struct unit {
     uint8_t *at;
     uint32_t block_size;
     uint64_t blocks, tag;
+    bool read_only; // as the driver says of it
 };
 
 // One holds the boot disk once it is found, the other whatever is being looked
@@ -162,6 +163,7 @@ static bool open_unit(struct ns *ns, const char *name, struct unit *u)
     }
     u->block_size = (uint32_t)size;
     u->blocks = sectors;
+    u->read_only = flags & BLOCK_F_READ_ONLY;
     return true;
 }
 
@@ -175,12 +177,13 @@ static void see(void *ctx, const char *name, enum node_kind kind)
     (void)kind;
     struct names *names = ctx;
     size_t n = strlen(name);
-    if (names->count < UNITS && n < sizeof names->name[0])
+    // block<n>: the directory has other files.
+    if (n > 5 && !memcmp(name, "block", 5) && names->count < UNITS && n < sizeof names->name[0])
         memcpy(names->name[names->count++], name, n + 1);
 }
 
 bool disk_find(struct ns *ns, const uint8_t partition[16], struct esp_disk *disk,
-               struct esp_place *place, const char **why)
+               struct esp_place *place, bool *read_only, const char **why)
 {
     static struct names names;
     static uint8_t buffer[ESP_PROBE_BYTES];
@@ -206,6 +209,7 @@ bool disk_find(struct ns *ns, const uint8_t partition[16], struct esp_disk *disk
             continue;
         }
         boot_unit = u;
+        *read_only = u->read_only;
         *disk = d;
         *place = at;
     }

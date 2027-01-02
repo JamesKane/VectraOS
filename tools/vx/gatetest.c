@@ -847,40 +847,6 @@ static const char *power_cuts(struct config *c, const char *host, const char *di
     return nullptr;
 }
 
-// The same update but for gate, which its boot image then lacks.
-static const char *without_gate(const char *dir)
-{
-    const char *other = fmt("%s-nogate", dir);
-    for (unsigned i = 0; i < REMOTE_SLOT_FILES; i++) {
-        size_t size = 0;
-        const char *data = read_file(fmt("%s/%s", dir, remote_slot_files[i]), &size);
-        if (!data)
-            die("cannot read the update");
-        const char *path = fmt("%s/%s", other, remote_slot_files[i]);
-        make_dirs(path);
-        if (strcmp(remote_slot_files[i], "bootfs.img") != 0) {
-            write_file(path, data, size);
-            continue;
-        }
-        static struct bootimg_file files[256];
-        size_t n = 0;
-        struct bootimg_entry e;
-        for (uint32_t k = 0; bootimg_entry(data, size, k, &e) && n < 256; k++) {
-            char *name = fmt("%.*s", (int)e.name_length, e.name);
-            // Its manifest too: with that left in, the launcher refuses the
-            // image at once, and no deadline is needed.
-            if (strcmp(name, "bin/gate") != 0 && strcmp(name, "manifests/gate") != 0)
-                files[n++] = (struct bootimg_file){name, e.data, e.size};
-        }
-        size_t length = bootimg_write(nullptr, 0, files, n);
-        uint8_t *image = xalloc(length);
-        bootimg_write(image, length, files, n);
-        write_file(path, image, length);
-        free(image);
-    }
-    return other;
-}
-
 const char *fault_peer(struct config *c, const char *arch, enum fault fault, uint16_t port,
                        uint16_t monitor, const char *dir, const char *stamp, int reset)
 {
@@ -894,7 +860,9 @@ const char *fault_peer(struct config *c, const char *arch, enum fault fault, uin
     case POWER_CUT:
         return power_cuts(c, host, dir, stamp, reset);
     case NO_GATE: {
-        const char *from = fmt("from=%s", without_gate(dir));
+        const char *other = fmt("%s-nogate", dir);
+        without_gate(dir, other);
+        const char *from = fmt("from=%s", other);
         STATUS("slot=a");
         start(c, &k, host,
               (const char *const[]){"update", "test", "--stage", "tries=1", from, nullptr});

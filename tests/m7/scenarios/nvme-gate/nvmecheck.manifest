@@ -1,0 +1,7 @@
+# The write gate's checks (M07-1 §7), beside the system's own services.
+service nvmecheck
+program testsvc
+arg nvme
+use log
+use devmgr
+grant devmgr ctl

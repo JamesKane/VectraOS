@@ -110,3 +110,79 @@ batch did not ask for.
 QEMU has no SBSA watchdog, GIC-700, RTL8126, Sky1 PCIe or CIX firmware. The
 watchdog's timing, turning cores off before a reset, the SMMU taken over from
 firmware, and the NIC driver against the real chip have only host tests or none.
+
+# M7 board sessions: what the person does
+
+Design: [M07](M07-board-storage.md), [M07-1](lld/M07-1-nvme-write-gate.md).
+Serial, `vx` and the captures are as for M6. **Before session B, copy off both
+disks anything that cannot be lost.**
+
+## Before (on the Mac)
+
+All at one commit:
+
+```sh
+mkdir -p build/board
+./vx disk opi build/board/m7.img
+./vx disk opi build/board/dry.img --dry
+./vx disk opi build/board/cuts.img --cuts
+./vx disk opi build/board/record.img --installed --esp build/board/esp7
+```
+
+`m7.img.warm` is the system as an update takes it; beside it `m7.img.panic`,
+`m7.img.mute` and `m7.img.nogate` are the three that must fall back.
+`build/board/esp7` and `record.img` are for the host step.
+
+## Session A: reading
+
+The board runs M6's base. Nothing is written.
+
+```sh
+./vx board test opi hardware/sessions/m7-a.batch serial=/dev/cu.usbserial-ABSCDIMD
+```
+
+The warm-booted image also hashes the partitions; there is no need to wait for
+it here.
+
+## The host step
+
+One host-OS (FreeBSD) boot, decision 36. On the Samsung 990 PRO, and nowhere
+else: add a 1 MiB partition, and replace what is **in** `vectraesp`. **Touch no
+other partition.**
+
+1. On the Mac: `scp -r build/board/esp7 build/board/record.img jkane@BOARD:`
+2. On the board, as root: `gpart show -l`. Find the disk that has `vectraesp`
+   (`ndaN`) and check that it has free space.
+3. `gpart add -t '!00cfd01e-5b09-4e7e-b234-e29cf89b1319' -s 1m -l vectrarec ndaN`
+4. `dd if=/home/jkane/record.img of=/dev/gpt/vectrarec bs=1m`
+5. `mount -t msdosfs /dev/gpt/vectraesp /mnt && rm -rf /mnt/* &&
+   cp -R /home/jkane/esp7/ /mnt/ && umount /mnt`
+6. `efibootmgr -v`: note the number of the FreeBSD entry (`HOST_ENTRY`), and
+   that VectraOS's is first in BootOrder.
+7. `reboot`.
+
+## Session B: writing
+
+```sh
+VX_FORCE_REMOTE_SET=1 ./vx board test opi hardware/sessions/m7-b.batch \
+    serial=/dev/cu.usbserial-ABSCDIMD
+```
+
+The variable lets `vx` send the image that has no `gate`, which it refuses
+otherwise. At the host OS step, in another terminal:
+`./vx reboot opi other HOST_ENTRY`.
+
+## Session C: cuts
+
+```sh
+./vx board test opi hardware/sessions/m7-c.batch serial=/dev/cu.usbserial-ABSCDIMD
+```
+
+Pull the power only when `vx` says. B and C may be one visit. Bring back
+`hardware/serial/*.log` and `hardware/runs.tsv`.
+
+## Only the board can show
+
+The two real drives (no host memory buffer, their transfer limits, relaxed
+ordering off), CIX's firmware reading the FAT and the GPT after the OS wrote
+them, `BootNext`, and power cuts.

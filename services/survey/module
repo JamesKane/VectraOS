@@ -1,0 +1,8 @@
+# The board sessions' record of what is on the disks (M07-1; M7's page): a
+# SHA-256 of each partition and of the tables. No manifest of its own: only an
+# image made for a dry run runs it.
+name survey
+kind static
+targets user
+src survey.c
+deps ns port drvclass slot sha256 nodeserve node dispatch session wire queue ring urt sys abi elf rt

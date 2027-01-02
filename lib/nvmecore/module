@@ -1,0 +1,9 @@
+# NVM Express (M07-1): the controller, its queues and the write gate. Pure:
+# registers, time and the pages are the caller's, so it runs over a model
+# controller in host tests.
+name nvmecore
+kind lib
+targets user
+src nvme.c gate.c
+deps slot sha256 abi rt
+test test_nvme.c

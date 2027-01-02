@@ -7,15 +7,16 @@
 #include "remote.h"
 #include "vx.h"
 
-static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
-                            " [--release] [--control] [--slots] [--exit]"
-                            " | telemetry [--site [PATH]]\n"
-                            "       vx key | status|log|... NODE\n"
-                            "       vx push|run|warmboot NODE ... [--no-faults]\n"
-                            "       vx update NODE [--stage] [--no-faults] [tries=N] [mode=M]\n"
-                            "       vx batch NODE FILE | host-boot NODE REASON | record\n"
-                            "       vx disk NAME OUT [--esp DIR] [--net FILE] | node NAME ADDRESS\n"
-                            "       vx board test NODE FILE serial=DEVICE";
+static const char usage[] =
+    "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
+    " [--release] [--control] [--slots] [--exit]"
+    " | telemetry [--site [PATH]]\n"
+    "       vx key | status|log|... NODE\n"
+    "       vx push|run|warmboot NODE ... [--no-faults]\n"
+    "       vx update NODE [--stage] [--no-faults] [tries=N] [mode=M]\n"
+    "       vx batch NODE FILE | host-boot NODE REASON | record\n"
+    "       vx disk NAME OUT [--esp DIR] [--net FILE] [--dry] [--installed] | node NAME ADDRESS\n"
+    "       vx board test NODE FILE serial=DEVICE";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -227,11 +228,16 @@ static int node(int argc, char **argv)
     return 0;
 }
 
+#define DISK_USAGE                                                                                 \
+    "usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release] [--stray | --dry | "  \
+    "--cuts]"                                                                                      \
+    " [--installed, with --esp: OUT is then the record partition]"
+
 // `disk NAME OUT`: this tree as the disk of the node NAME, trusting this host.
 static int disk(int argc, char **argv)
 {
     const char *name = nullptr, *out = nullptr, *esp = nullptr, *net = nullptr, *arch = "arm64";
-    bool stray = false;
+    bool stray = false, dry = false, cuts = false, installed = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             config.variant = "release";
@@ -244,17 +250,23 @@ static int disk(int argc, char **argv)
             net = argv[++i];
         else if (!strcmp(argv[i], "--stray"))
             stray = true;
+        else if (!strcmp(argv[i], "--dry"))
+            dry = true;
+        else if (!strcmp(argv[i], "--cuts"))
+            cuts = true;
+        else if (!strcmp(argv[i], "--installed"))
+            installed = true;
         else if (!name)
             name = argv[i];
         else if (!out)
             out = argv[i];
         else
-            die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release] "
-                "[--stray]");
+            die(DISK_USAGE);
     }
-    if (!out)
-        die("usage: vx disk NAME OUT [--esp DIR] [--net FILE] [--arch A] [--release] [--stray]");
-    struct node_contents contents = {.stray = stray};
+    if (!out || stray + dry + cuts > 1 || (installed && !esp))
+        die(DISK_USAGE);
+    struct node_contents contents = {
+        .stray = stray, .dry = dry, .cuts = cuts, .installed = installed};
     uint8_t public[32], host[32];
     remote_node_key(name, contents.key, public);
     remote_host_public(host);
@@ -268,6 +280,11 @@ static int disk(int argc, char **argv)
     c->arches = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
     build_all(c);
     node_disk(c, arch, &contents, out, esp);
+    if (installed) {
+        printf("vx: %s holds %s's ESP files; write %s to its 1 MiB record partition\n", esp, name,
+               out);
+        return 0;
+    }
     printf("vx: %s is %s's disk: write it to a whole stick (dd), and once the node has an\n"
            "vx: address, `vx node %s ADDRESS`\n",
            out, name, name);

@@ -29,7 +29,7 @@ clone's ESP. Accepted with decision 37.
 
 | Object | Holds | Owner, life |
 |---|---|---|
-| `lib/nvme` controller | registers (through a hardware interface), the two queue pairs, the gate, the identity | pure: no system calls, runs over a model controller in host tests. One per driver instance |
+| `lib/nvmecore` controller | registers (through a hardware interface), the two queue pairs, the gate, the identity | pure: no system calls, runs over a model controller in host tests. One per driver instance |
 | `nvme_gate` | namespace id; at most three block ranges that may be written; dry | built once at probe, before a client is served; never changed after |
 | admin SQ, admin CQ, I/O SQ, I/O CQ, Identify page, PRP list page | one page each from the driver's stream. The SQs, and the list page, are attached **read-only** to the device | the driver, for its life |
 | port buffers | the client's data; the device reads and writes them directly, no bounce copy | the port kit, as for virtio-blk; a buffer is the device's from submit to completion |
@@ -70,7 +70,7 @@ or is refused.
 
 ### 3.3 The gate
 
-`lib/nvme` has one function that puts a command in a submission queue. It takes
+`lib/nvmecore` has one function that puts a command in a submission queue. It takes
 the 64 bytes as they will be copied and the byte length the data pointers were
 built for, and the gate judges **those**:
 
@@ -273,7 +273,7 @@ The only blocking waits are the bounded ones of §4.1 and §4.4.
 
 ## 7. Tests
 
-Host (`lib/nvme/test_nvme.c`, a model controller behind the hardware interface,
+Host (`lib/nvmecore/test_nvme.c`, a model controller behind the hardware interface,
 with its own record of what memory the device was told of):
 
 | Invariant | Broken on purpose |
@@ -329,3 +329,9 @@ board's ESP; `update` refuses what does not fit before it writes (M05-3 §3.2).
 | 2 | N2: M7's page still described the old session A | no | M7's page |
 | 2 | N3: `dma` among the devices' names | no | §3.4 |
 | 2 | N4: the GPT pages are never detached | no | §6 |
+
+**Code review** (2027-01-01, one Fable reviewer, before the first commit of the
+driver): nothing blocking; five findings, each answered in the code. A probe's
+read that did not come back now fails the probe, to be tried again; the waits of
+a bring-up end at one deadline by the clock; a reset refuses queues of another
+length; the debug `stray` acts only behind a unit; a dry disk refuses a flush.

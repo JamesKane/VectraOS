@@ -13,7 +13,7 @@
 
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
 #define RECORD_BYTES 1024
-#define DRIVER_BUDGET 2048 // pages
+#define DRIVER_BUDGET 1536 // pages: six drivers within devmgr's own 48 MiB
 // What the launcher lets a service reach: a record may ask for less.
 #define DRIVER_MAX_PRIORITY 8
 #define DRIVER_PRIORITY 6
@@ -53,6 +53,7 @@ static struct {
     struct vx_images images;
     struct nodetree *tree;
     bool stopped; // ordered shutdown has begun (§4.5): nothing is bound again
+    bool dry_disks;
     struct machine *machine;
 } drivers;
 
@@ -100,12 +101,13 @@ static void trust_text(void *ctx, struct nodetree_text *out)
 }
 
 // What confines each device's DMA: the unit, by the kernel's number for it.
+// ctx: a class, for the class's own file; null for all.
 static void dma_text(void *ctx, struct nodetree_text *out)
 {
-    (void)ctx;
+    const char *cls = ctx;
     for (unsigned i = 0; i < drivers.count; i++) {
         const struct bound *b = &drivers.bound[i];
-        if (!b->instance.stream)
+        if (!b->instance.stream || (cls && strcmp(b->record->cls, cls)))
             continue;
         if (b->instance.confined)
             nodetree_printf(out, "%s%u confined-by=iommu%llu\n", b->record->cls, b->ordinal,
@@ -380,7 +382,7 @@ static enum vx_status launch(void *ctx)
     static const char *name_of[VX_LAUNCH_GRANTS];
     struct vx_grant_spec grant[VX_LAUNCH_GRANTS];
     unsigned n = 0;
-    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 5; i++) {
+    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 6; i++) {
         const struct devrec_window *w = &b->grant.window[i];
         vx_snprintf(names[n], sizeof names[n], "mmio %s %u %llu", w->name, w->index,
                     (unsigned long long)w->length);
@@ -412,6 +414,14 @@ static enum vx_status launch(void *ctx)
     b->ready = b->ponged = false;
     b->missed = 0;
     dispatch_timer_arm(drivers.loop, &b->beat, devmgr_now() + BEAT_NS, BEAT_NS / 4, beat);
+    // A disk's driver is told what booted, and with it what it may write.
+    bool block = !strcmp(b->record->cls, "block");
+    struct handle facts = vx_startup_handle(VX_START_BOOT_FACTS);
+    if (block && facts.value) {
+        vx_snprintf(names[n], sizeof names[n], "bootdata");
+        grant[n++] =
+            (struct vx_grant_spec){VX_START_BOOT_FACTS, facts, VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
+    }
     for (unsigned i = 0; i < n; i++)
         name_of[i] = names[i];
 
@@ -423,6 +433,9 @@ static enum vx_status launch(void *ctx)
     if (status != VX_OK)
         return status;
     enable(b);
+    if (devrec_ordered(b->machine->oem, b->machine->oem_table, function_of(b)))
+        pci_ordered(config_of(b), function_of(b));
+    static const char *const dry[] = {"dry"};
     uint32_t priority = b->record->priority ? b->record->priority : DRIVER_PRIORITY;
     priority = priority > DRIVER_MAX_PRIORITY ? DRIVER_MAX_PRIORITY : priority;
     const struct vx_program program = {.image = path + 1,
@@ -435,6 +448,8 @@ static enum vx_status launch(void *ctx)
                                        .grant_count = n,
                                        .grant_names = name_of,
                                        .export = b->endpoint,
+                                       .args = block && drivers.dry_disks ? dry : nullptr,
+                                       .arg_count = block && drivers.dry_disks ? 1 : 0,
                                        .images = &drivers.images,
                                        .status = &b->status};
     const char *why = "";
@@ -712,6 +727,19 @@ bool drivers_fault(const char *name, uint64_t bit)
 }
 #endif
 
+void drivers_dry_disks(void)
+{
+    drivers.dry_disks = true;
+}
+
+// A class's directory and its dma file, made before any device is ready, so
+// that a mount of the one class can be (M07-1 §3.4).
+static bool class_dir(struct nodetree *tree, const char *cls)
+{
+    struct treenode *dir = nodetree_add_dir(nodetree_at(tree, "/dev"), cls);
+    return dir && nodetree_add_text(dir, "dma", dma_text, nullptr, (void *)(uintptr_t)cls);
+}
+
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree)
 {
     drivers.machine = m;
@@ -722,7 +750,8 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
         !nodetree_add_text(root, "events", events_text, nullptr, nullptr) ||
         !nodetree_add_text(root, "trust", trust_text, nullptr, nullptr) ||
         // In dev/, which is all a client of the devices has.
-        !nodetree_add_text(nodetree_at(tree, "/dev"), "dma", dma_text, nullptr, nullptr))
+        !nodetree_add_text(nodetree_at(tree, "/dev"), "dma", dma_text, nullptr, nullptr) ||
+        !class_dir(tree, "block") || !class_dir(tree, "net"))
         return false;
     drivers.ns = devmgr_ns();
     if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
@@ -748,6 +777,7 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
                                              make_vectors, launch,       sever,
                                              stop,         stream_end,   b};
         b->instance.effects = &b->effects;
+        b->instance.stop_first = !strcmp(b->record->cls, "block");
         b->unit = super_add(&drivers.super,
                             &(struct super_unit_config){.restart = SUPER_RESTART_ON_FAILURE});
         if (b->unit == (int)drivers.count)

@@ -63,6 +63,12 @@ struct devrec_match {
 struct devrec_match devrec_match(const struct devrec *records, size_t count,
                                  const struct pci_function *f);
 
+// ---- the platform record (drivers §2.1; M07-1 §4.5) ----
+
+// Whether f must be told not to reorder its transactions: a fact of the board,
+// by the OEM id and OEM table id of its MCFG.
+bool devrec_ordered(const char oem[6], const char table[8], const struct pci_function *f);
+
 // ---- the grant ----
 
 #define DEVREC_WINDOWS_MAX 12

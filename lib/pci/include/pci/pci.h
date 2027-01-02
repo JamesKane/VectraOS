@@ -86,6 +86,8 @@ void pci_master_off(const struct pci_ops *ops, const struct pci_function *f);
 void pci_decode(const struct pci_ops *ops, const struct pci_function *f);
 // Memory decode and bus mastering on, INTx off.
 void pci_enable(const struct pci_ops *ops, const struct pci_function *f);
+// Enable Relaxed Ordering off in Device Control, of a PCI Express function.
+void pci_ordered(const struct pci_ops *ops, const struct pci_function *f);
 
 enum pci_stopped {
     PCI_STOPPED_RESET,  // function-level reset: it holds no address and no work

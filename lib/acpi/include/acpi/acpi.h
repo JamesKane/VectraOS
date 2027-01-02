@@ -62,6 +62,8 @@ struct acpi_platform {
     struct acpi_console console;
     struct acpi_ecam ecam[ACPI_ECAM_MAX];
     uint32_t ecams;
+    // Of the MCFG: what board this is, for facts firmware does not say.
+    char oem[6], oem_table[8];
     uint64_t iort; // physical address, 0 if none
     uint32_t iort_length;
 

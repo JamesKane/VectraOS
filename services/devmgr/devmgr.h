@@ -49,7 +49,8 @@ struct machine {
     struct devrec_host host[SEGMENTS_MAX];
     size_t hosts;
     const void *acpi;
-    bool windows_known; // of every segment
+    bool windows_known;        // of every segment
+    char oem[6], oem_table[8]; // of the MCFG
 };
 
 // devmgr's namespace, made on first use; null if there is none.
@@ -68,6 +69,9 @@ struct segment *segment_of(struct machine *m, uint16_t number);
 // Reads the records, matches every function and starts a driver for each bound
 // one, restarting it as the supervision library says. After discover.
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree);
+// Block drivers say what they would write and write nothing (M07-1 §3.3).
+// Before drivers_start.
+void drivers_dry_disks(void);
 // ctl "restart NAME", NAME as under dev/<class>/.
 bool drivers_restart(const char *name);
 #if VX_DEBUG

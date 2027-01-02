@@ -228,6 +228,10 @@ int vx_main(void)
             continue;
         }
 #endif
+        if (!strcmp(vx_arg(i), "disks-dry")) {
+            drivers_dry_disks();
+            continue;
+        }
         if (strncmp(vx_arg(i), "rsdp ", 5) && strncmp(vx_arg(i), "acpid-", 6) &&
             nodeserve_command(&devmgr.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("devmgr: refused '%s'", vx_arg(i));

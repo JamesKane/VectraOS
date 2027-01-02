@@ -1,0 +1,38 @@
+# Session B, writing (M07-1, M05-3): after the host step, from the installed M7
+# base. The first thing is a dry boot that hashes every partition.
+host-boot the record partition and the ESP re-filled (M07-1 §4.6)
+ask Host step of M7 done, and the board booted VectraOS from NVMe?
+serial net: address
+status
+warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline
+serial would write blocks
+# About an hour: the baseline the end is compared with.
+serial survey: done
+ask Power-cycle the board
+serial may write blocks
+serial net: address
+status
+# The base replaces itself, and the new one is committed.
+update from=build/board/m7.img.warm
+status
+# A kernel that panics, one that hangs, and one with no gate: each falls back.
+! update from=build/board/m7.img.panic tries=1
+status
+! update from=build/board/m7.img.mute tries=1
+status
+! update from=build/board/m7.img.nogate tries=1
+status
+# One that nobody confirms.
+update --stage tries=1 from=build/board/m7.img.warm
+reboot
+serial not confirmed by the deadline
+serial net: address
+status
+# The slot before, and the host OS once.
+rollback
+serial net: address
+status
+ask The host OS's boot entry number (efibootmgr, from the host step) is in HOST_ENTRY of docs/milestones/board-sessions.md: type the reboot it gives in another terminal. Did the host OS come up?
+ask Reboot from the host OS. Did VectraOS come back by itself?
+serial net: address
+status

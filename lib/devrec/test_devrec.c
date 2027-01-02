@@ -222,8 +222,18 @@ static void test_excluded(void)
         CHECK(r[k].base > r[k - 1].base + r[k - 1].length);
 }
 
+static void test_platform(void)
+{
+    const struct pci_function nvme = {.class_code = 1, .subclass = 8, .progif = 2};
+    const struct pci_function nic = {.class_code = 2};
+    CHECK(devrec_ordered("CIXTEK", "SKY1EDK2", &nvme));
+    CHECK(!devrec_ordered("CIXTEK", "SKY1EDK2", &nic));
+    CHECK(!devrec_ordered("BOCHS ", "BXPC    ", &nvme));
+}
+
 int main(void)
 {
+    test_platform();
     test_records();
     test_grant();
     test_reach();

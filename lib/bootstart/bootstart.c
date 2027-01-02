@@ -5,9 +5,9 @@
 
 #define PAGE VX_PAGE_SIZE
 #define LAUNCHER "bin/launcher"
-// What the launcher and all it starts may use: 384 MiB. Each service is given a
-// budget of 32 MiB out of it.
-#define LAUNCHER_PAGES 98304
+// What the launcher and all it starts may use: 400 MiB. Each service is given a
+// budget of 32 MiB out of it, and the hardware service one of 48 MiB.
+#define LAUNCHER_PAGES 102400
 
 enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, struct handle log,
                                   struct handle *node_files, struct handle boot_facts,

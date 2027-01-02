@@ -195,8 +195,20 @@ static void test_unplug(void)
     CHECK(devrec_start(&i) == VX_REVOKED && order(""));
 }
 
+static void test_stop_first(void)
+{
+    struct devrec_instance i = fresh(true, PCI_STOPPED_RESET);
+    i.stop_first = true;
+    // Once, before the lease and the vectors.
+    CHECK(devrec_start(&i) == VX_OK && order("plwsvg"));
+    devrec_end(&i);
+    CHECK(order("xpe"));
+    CHECK(devrec_start(&i) == VX_OK && order("lwsvg"));
+}
+
 int main(void)
 {
+    test_stop_first();
     test_unplug();
     test_quiesced();
     test_restart();

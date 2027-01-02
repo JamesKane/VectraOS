@@ -28,6 +28,11 @@ enum vx_status devrec_start(struct devrec_instance *i)
             return VX_BUSY;
         end_stream(i);
     }
+    // Before the lease and the vectors: a function reset clears the MSI-X table.
+    if (i->stop_first) {
+        i->stop_first = false;
+        (void)e->stop(e->ctx);
+    }
     i->made = true;
     i->quiesced = false;
     enum vx_status status = e->lease(e->ctx);

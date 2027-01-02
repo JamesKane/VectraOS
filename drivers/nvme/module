@@ -1,0 +1,7 @@
+# The NVMe driver (M07-1): lib/nvme over a controller's grant, as the block
+# class. What it may write is the gate's, from BootInfo's boot partition.
+name nvme
+kind static
+targets user
+src blk.c
+deps nvmecore slot sha256 drvclass drvhost drv pci port nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

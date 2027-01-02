@@ -5,6 +5,6 @@ program esp
 describe the boot disk: update, trial, commit and the node files
 export per-client
 restart always
-mount /dev devmgr/dev optional
+mount /dev/block devmgr/dev/block optional
 # BootInfo's facts: which slot firmware booted, and from which partition.
 resource bootdata

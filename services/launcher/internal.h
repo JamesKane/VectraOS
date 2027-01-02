@@ -25,6 +25,9 @@ enum {
     CHILDREN_MAX = 64,     // registered by the programs that launched them
     POSTS_MAX = 32,        // on /srv by programs
     SERVICE_BUDGET = 8192, // pages a service may use
+    // The hardware service's: each driver's budget comes out of it, and a board
+    // has two disks and two network cards.
+    HARDWARE_BUDGET = 12288,
     SERVICE_PRIORITY = 5,
     SERVICE_MAX_PRIORITY = 8,
     // A grant line: its words quoted, which at most doubles them and adds two.

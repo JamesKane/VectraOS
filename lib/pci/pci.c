@@ -27,6 +27,7 @@ enum : uint32_t {
     // In the PCI Express capability.
     EXP_DEVICE_CAPS = 0x04,
     EXP_DEVICE_CONTROL = 0x08,
+    EXP_RELAXED_ORDERING = 0x10, // of Device Control
     EXP_DEVICE_STATUS = 0x0a,
 };
 
@@ -253,6 +254,14 @@ void pci_enable(const struct pci_ops *ops, const struct pci_function *f)
     uint32_t bdf = pci_bdf(f);
     wr(ops, bdf, CFG_COMMAND, 2,
        rd(ops, bdf, CFG_COMMAND, 2) | COMMAND_MEMORY | COMMAND_MASTER | COMMAND_INTX_OFF);
+}
+
+void pci_ordered(const struct pci_ops *ops, const struct pci_function *f)
+{
+    if (!f->express)
+        return;
+    uint32_t at = f->express + EXP_DEVICE_CONTROL;
+    wr(ops, pci_bdf(f), at, 2, rd(ops, pci_bdf(f), at, 2) & ~EXP_RELAXED_ORDERING);
 }
 
 bool pci_pending(const struct pci_ops *ops, const struct pci_function *f)
