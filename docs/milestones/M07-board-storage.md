@@ -50,17 +50,23 @@ partitions, damaged GPTs). The board adds the drives and the firmware.
 
 ## Hardware sessions
 
-The driver reaches the board by warm boot, so no session needs the host OS.
+The driver reaches the board by warm boot. M6 left the NVMe ESP with
+test-sized files and no record partition, and the OS can make neither
+([M07-1](lld/M07-1-nvme-write-gate.md) §4.6), so one host-OS boot, between
+sessions A and B, adds the record partition and re-fills the ESP.
 
 | Session | Person does | Proves |
 |---|---|---|
-| A: reading | watches | both drives identified, confined; GPTs read; the gate prints the one range it would write, matching the M5 layout; the node records SHA-256 of regions outside that range; warm boot with the driver loaded, repeatedly |
+| A: reading (warm boot of the dry image) | watches | both drives identified, confined; GPTs read; the gate, writing nothing, prints the boot partition's blocks (M6's disk has no record partition, so it says that too); warm boot with the driver loaded, repeatedly |
+| the host step | boots the host OS once: the record partition, the ESP re-filled | nothing; it is a deploy |
 | B: writing | watches; picks the host OS in the menu only if asked | update, confirm, commit; a trial with a kernel that panics, one that hangs (watchdog), one with no `gate`, one unconfirmed: each falls back; `rollback`; `reboot other` reaches the host OS once and the next reset returns |
 | C: cuts | pulls power when `vx` says, a handful of times | a cut in the slot write, the manifest write and the record write each leaves a bootable committed system |
 
-B and C may be one visit. At the end the node re-hashes the outside regions:
-they must equal session A's (the host OS's own writes between visits excluded by
-hashing only partitions it does not use, and the tables).
+B and C may be one visit. B begins, after the host step and in a dry boot, by
+having the node record a SHA-256 of each partition and of the tables; at the end
+the node hashes them again. All but the ESP and the record partition must be
+equal (the host OS's own writes between visits are excluded by hashing only
+partitions it does not use).
 
 ## Interfaces others rely on
 
@@ -79,7 +85,7 @@ F-platform-01, -02, -03 and -32, closed in M5, are shown again on hardware.
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M07-1 | NVMe driver and write gate | queue and buffer ownership; host memory buffer or none; reset, timeout, quiesce and warm-boot handover; the gate's checks, grant and refusal; what the dry run prints | Fable: DMA memory safety, and a mistake destroys another system's data |
+| [M07-1](lld/M07-1-nvme-write-gate.md) | NVMe driver and write gate | queue and buffer ownership; host memory buffer or none; reset, timeout, quiesce and warm-boot handover; the gate's checks, grant and refusal; what the dry run prints | Fable: DMA memory safety, and a mistake destroys another system's data |
 
 Update and trial on the ESP is M05-3; a second design would restate it.
 
@@ -89,7 +95,8 @@ Update and trial on the ESP is M05-3; a second design would restate it.
   starting the new one.
 - Each bad update of session B falling back with nobody touching the board.
 - Three power cuts, each followed by a boot and a session.
-- Outside-region hashes unchanged. Zero host-OS boots across the milestone.
+- Outside-region hashes unchanged. One host-OS boot across the milestone, the
+  disk's preparation, recorded with its reason.
 
 ## Risks and unknowns
 
@@ -104,4 +111,6 @@ Update and trial on the ESP is M05-3; a second design would restate it.
 
 None. Decided (37): the writable ESP is configured nowhere; it is the boot
 partition BootInfo names. The volume is added at M9 by GUID and type in the node
-files, and the driver checks both.
+files, and the driver checks both. The gate also permits the slot record's two
+blocks, found by the record partition's type on the boot disk
+([M07-1](lld/M07-1-nvme-write-gate.md) §3.3).
