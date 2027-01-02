@@ -18,6 +18,9 @@
 
 static alignas(4096) uint64_t identity[512], high[512], kernel_blocks[512];
 
+// The direct map ends where the kernel region begins.
+static_assert(DIRECT_BASE + DIRECT_REACH_ARM64 == KERNEL_BASE_ARM64);
+
 struct tables {
     uint64_t ttbr0, ttbr1;
 };

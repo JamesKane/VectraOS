@@ -117,6 +117,14 @@ static void checks(const struct bootinfo *info)
          info->kernel_region);
     if (info->warm_boots)
         klog("vectra: warm boot %u\n", info->warm_boots);
+#if defined(__aarch64__)
+    uint64_t unreached = 0;
+    for (uint32_t i = 0; i < info->range_count; i++)
+        if (r[i].kind == MEMORY_UNUSABLE && r[i].base >= DIRECT_REACH_ARM64)
+            unreached += r[i].size;
+    if (unreached)
+        klog("vectra: %" VX_PRIu64 " MiB of memory past 256 GiB is not used\n", unreached >> 20);
+#endif
     verdict("boot.memory-map", sorted && kernel_listed && free);
     verdict("boot.clock", info->counter_hz && info->utc_seconds);
     verdict("memory.write-xor-execute", kmap_check(info));

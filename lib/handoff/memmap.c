@@ -132,3 +132,19 @@ uint64_t memmap_place(const struct memmap *m, enum placement_arch arch, uint64_t
     }
     return 0;
 }
+
+void memmap_leave_out(struct memmap *m, uint64_t limit)
+{
+    // Each turn marks one range's part, and the map is looked at anew.
+    for (uint32_t i = 0; i < m->count && !m->overflow;) {
+        const struct memory_range r = m->range[i];
+        if (end_of(&r) <= limit ||
+            (r.kind != MEMORY_FREE && r.kind != MEMORY_ACPI_RECLAIM && r.kind != MEMORY_ACPI_NVS)) {
+            i++;
+            continue;
+        }
+        uint64_t from = r.base > limit ? r.base : limit;
+        memmap_set(m, from, end_of(&r) - from, MEMORY_UNUSABLE);
+        i = 0;
+    }
+}

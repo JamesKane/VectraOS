@@ -24,6 +24,10 @@
 #define KERNEL_BASE_ARM64 UINT64_C(0xFFFFFFC000000000)
 #define KERNEL_BASE_AMD64 UINT64_C(0xFFFFFFFF80000000)
 
+// How far the arm64 kernel's direct map reaches: the half of its addresses
+// below the kernel region. It must not be given memory from past it.
+#define DIRECT_REACH_ARM64 (UINT64_C(256) << 30)
+
 enum memory_kind : uint32_t {
     MEMORY_FREE,
     MEMORY_RESERVED,

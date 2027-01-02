@@ -18,6 +18,10 @@ void memmap_set(struct memmap *m, uint64_t base, uint64_t size, enum memory_kind
 // buffer in a device's BAR is that device's.
 void memmap_reserve_memory(struct memmap *m, uint64_t base, uint64_t size);
 
+// Marks unusable whatever of the map's memory is at or past limit: the Sky1
+// has 2 GiB at 512 GiB. What is reserved or MMIO stays so.
+void memmap_leave_out(struct memmap *m, uint64_t limit);
+
 enum placement_arch {
     PLACE_ARM64,
     PLACE_AMD64,

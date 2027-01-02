@@ -398,7 +398,13 @@ static bool contains(const struct handover_file *f, const char *word)
 static void *pages(uint64_t size)
 {
     uint64_t at = 0;
-    if (bs->allocate_pages(EFI_ALLOCATE_ANY, EFI_LOADER_DATA, (size + PAGE - 1) / PAGE, &at))
+    enum efi_allocate_type where = EFI_ALLOCATE_ANY;
+#if defined(__aarch64__)
+    // The kernel reads what is put here: within its direct map's reach.
+    where = EFI_ALLOCATE_MAX;
+    at = DIRECT_REACH_ARM64 - 1;
+#endif
+    if (bs->allocate_pages(where, EFI_LOADER_DATA, (size + PAGE - 1) / PAGE, &at))
         panic("boot: out of memory");
     memset((void *)at, 0, (size + PAGE - 1) / PAGE * PAGE);
     return (void *)at;
@@ -615,6 +621,9 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     memmap_set(&map, info->command_line.address, PAGE, MEMORY_BOOTFS);
     memmap_set(&map, info->node_files.address,
                info->node_files.size + PAGE - 1 & ~(uint64_t)(PAGE - 1), MEMORY_BOOTFS);
+#if defined(__aarch64__)
+    memmap_leave_out(&map, DIRECT_REACH_ARM64);
+#endif
     // The frame buffer is being scanned out: nobody is given it as memory.
     memmap_reserve_memory(&map, info->framebuffer.base, info->framebuffer.size);
     if (info->start_page)

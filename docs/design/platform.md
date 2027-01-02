@@ -317,6 +317,7 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 | arm64 handover: mask DAIF; clear SCTLR M, C, I, WXN at the current EL; TLBI; DSB; `ic iallu`; jump with x0 = 0; clean everything read with caches off to PoC first | `boot/arch/arm64/enter_flat.S`, loader |
 | Panic record writes must be cache-cleaned or a board reset drops them; QEMU does not show this | `PanicRecord.swift` |
 | Sky1 reset reruns firmware and RAM reads zero | `man/7/panic` |
+| Sky1 lists 2 GiB of its RAM at 512 GiB, past the direct map's 256 GiB: the boot stage marks it unusable | board, 2027-01-01 |
 | The generic counter may keep running across reset, so firmware time is right only after power-on | `docs/performance.md` |
 | amd64 TSC rate without CPUID: minimum of ten 2 ms firmware stalls (SMM only lengthens) | `AthanorProfile.swift` |
 | ACPI power-off on PCs: PM1a port from FADT, SLP_TYPa from DSDT `_S5_`, SLP_EN bit 13 | `Acpi.swift` |

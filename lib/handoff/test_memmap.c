@@ -97,8 +97,29 @@ static void test_reserve_memory(void)
     CHECK(m.count == 3);
 }
 
+static void test_leave_out(void)
+{
+    const uint64_t limit = DIRECT_REACH_ARM64;
+    struct memmap m = fresh();
+    // The Sky1's: memory below, and a bank at 512 GiB.
+    memmap_set(&m, 2 * GIB, GIB, MEMORY_FREE);
+    memmap_set(&m, 512 * GIB, 2 * GIB, MEMORY_FREE);
+    // One across the limit, an MMIO window and a reserved range past it.
+    memmap_set(&m, limit - MIB, 2 * MIB, MEMORY_FREE);
+    memmap_set(&m, limit + GIB, MIB, MEMORY_MMIO);
+    memmap_set(&m, limit + 2 * GIB, MIB, MEMORY_RESERVED);
+    memmap_leave_out(&m, limit);
+    CHECK(m.count == 6);
+    CHECK(m.range[0].kind == MEMORY_FREE && m.range[0].size == GIB);
+    CHECK(m.range[1].kind == MEMORY_FREE && m.range[1].base + m.range[1].size == limit);
+    CHECK(m.range[2].kind == MEMORY_UNUSABLE && m.range[2].base == limit && m.range[2].size == MIB);
+    CHECK(m.range[3].kind == MEMORY_MMIO && m.range[4].kind == MEMORY_RESERVED);
+    CHECK(m.range[5].kind == MEMORY_UNUSABLE && m.range[5].size == 2 * GIB);
+}
+
 int main(void)
 {
+    test_leave_out();
     test_set();
     test_reserve_memory();
     test_place();
