@@ -864,6 +864,8 @@ const char *fault_peer(struct config *c, const char *arch, enum fault fault, uin
         without_gate(dir, other);
         const char *from = fmt("from=%s", other);
         STATUS("slot=a");
+        // The refusal is tried first, so a person's own override is not inherited.
+        unsetenv("VX_FORCE_REMOTE_SET");
         start(c, &k, host,
               (const char *const[]){"update", "test", "--stage", "tries=1", from, nullptr});
         if (finish(&k) == 0 || !strstr(k.out, "lacks bin/gate")) {
