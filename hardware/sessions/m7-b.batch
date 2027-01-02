@@ -12,15 +12,22 @@ ask Power-cycle the board
 serial may write blocks
 serial net: address
 status
-# The base replaces itself, and the new one is committed.
+# The base replaces itself, and the new one is committed. Then the slot before,
+# and forward again.
+update from=build/board/m7.img.warm
+status
+rollback
+serial net: address
+status
 update from=build/board/m7.img.warm
 status
 # A kernel that panics, one that hangs, and one with no gate: each falls back.
-! update from=build/board/m7.img.panic tries=1
+# --no-faults: they are meant to fail.
+! update --no-faults tries=1 from=build/board/m7.img.panic
 status
-! update from=build/board/m7.img.mute tries=1
+! update --no-faults tries=1 from=build/board/m7.img.mute
 status
-! update from=build/board/m7.img.nogate tries=1
+! update --no-faults tries=1 from=build/board/m7.img.nogate
 status
 # One that nobody confirms.
 update --stage tries=1 from=build/board/m7.img.warm
@@ -28,10 +35,7 @@ reboot
 serial not confirmed by the deadline
 serial net: address
 status
-# The slot before, and the host OS once.
-rollback
-serial net: address
-status
+# The host OS once.
 ask The host OS's boot entry number (efibootmgr, from the host step) is in HOST_ENTRY of docs/milestones/board-sessions.md: type the reboot it gives in another terminal. Did the host OS come up?
 ask Reboot from the host OS. Did VectraOS come back by itself?
 serial net: address
