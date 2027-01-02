@@ -73,3 +73,10 @@
 2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	serial loader: slot a	ok	0.0
 2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	serial net: address	ok	0.0
 2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	panic-record	failed	0.0
+2027-01-02T04:04:57Z	4a8338b05b15	opi	step	ask Serial and network cable connected? Stick (a.img) in the board? Power it on and pick the stick in the firmware's boot menu	ok	0.0
+2027-01-02T04:05:31Z	4a8338b05b15	opi	step	serial loader: slot a	ok	33.6
+2027-01-02T04:05:32Z	4a8338b05b15	opi	step	serial cpus, 	ok	0.6
+2027-01-02T04:05:32Z	4a8338b05b15	opi	step	serial smmu at b010000 is 	ok	0.0
+2027-01-02T04:05:32Z	4a8338b05b15	opi	step	serial devmgr: 	ok	0.0
+2027-01-02T04:05:34Z	4a8338b05b15	opi	step	serial net: address	ok	2.0
+2027-01-02T04:05:38Z	4a8338b05b15	opi	step	ask In another terminal: ./vx node opi ADDRESS, with the address on the console's 'net: address' line	ok	4.4
