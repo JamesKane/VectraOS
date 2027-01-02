@@ -141,8 +141,9 @@ The board runs M6's base. Nothing is written.
 ./vx board test opi hardware/sessions/m7-a.batch serial=/dev/cu.usbserial-ABSCDIMD
 ```
 
-The warm-booted image also hashes the partitions; there is no need to wait for
-it here.
+The dry image also hashes the partitions of every disk it drives; there is no
+need to wait for it. Sessions B and C hash nothing: the board's other disk
+(FreeBSD's) is not to be tested.
 
 ## The host step
 
@@ -170,7 +171,7 @@ VX_FORCE_REMOTE_SET=1 ./vx board test opi hardware/sessions/m7-b.batch \
 
 The variable lets `vx` send the image that has no `gate`, which it refuses
 otherwise. At the host OS step, in another terminal:
-`./vx reboot opi other HOST_ENTRY`.
+`./vx reboot opi other HOST_ENTRY` (5 on this board).
 
 ## Session C: cuts
 

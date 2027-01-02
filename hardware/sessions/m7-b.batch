@@ -14,6 +14,8 @@ status
 update from=build/board/m7.img.warm
 status
 rollback
+# The slot a boot: the trial boot's lines are still unread.
+serial loader: slot a
 serial net: address
 status
 update from=build/board/m7.img.warm
@@ -22,7 +24,12 @@ status
 # --no-faults: they are meant to fail.
 ! update --no-faults tries=1 from=build/board/m7.img.panic
 status
-! update --no-faults tries=1 from=build/board/m7.img.mute
+# Staged and not committed: `update` would commit it before the watchdog, which
+# a muted boot is refreshed by for its first half minute, could end it.
+update --stage --no-faults tries=1 from=build/board/m7.img.mute
+reboot
+serial watchdog: not refreshed, no heartbeat
+serial net: address
 status
 ! update --no-faults tries=1 from=build/board/m7.img.nogate
 status

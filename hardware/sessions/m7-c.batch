@@ -1,6 +1,7 @@
 # Session C, cuts (M05-3 §4.1): the power is pulled when vx says, with an update
-# stopped after one step of it: 2 (the slot's files), 4 (the manifest) and 6
-# (the record). Each ends in a system that boots and answers.
+# stopped after step 2, 4 and 6 of it. After 2 and 4 the slot being written is
+# not yet good; after 6 the record names it. Each ends in a system that boots
+# and answers.
 warmboot kernel=build/board/cuts.img.warm/kernel.elf bootfs=build/board/cuts.img.warm/bootfs.img cmdline=build/board/cuts.img.warm/cmdline --no-faults
 cut update --stage tries=2 from=build/board/m7.img.warm
 serial net: address
