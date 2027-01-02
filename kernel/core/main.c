@@ -446,6 +446,8 @@ void kernel_main(const struct bootinfo *info)
         got++;
     if (got)
         random_add(words, got * sizeof words[0], got == 4);
+    if (!random_ready())
+        klog("vectra: no entropy: none from firmware or the processor\n");
     // The seed is used once: a warm boot hands on a fresh one.
     memset(machine_phys(info->kernel_region + KERNEL_REGION_BOOTINFO +
                         offsetof(struct bootinfo, entropy)),
