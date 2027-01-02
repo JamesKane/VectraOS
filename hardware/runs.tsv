@@ -67,3 +67,9 @@
 2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	serial loader: slot a	ok	0.0
 2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	serial net: address	ok	0.0
 2027-01-02T03:58:22Z	d292a33ddfd4	opi	step	status	ok	0.0
+2027-01-02T04:00:10Z	05ab78d3dfa6	opi	step	! warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/reset2.cmdline	ok	90.6
+2027-01-02T04:00:10Z	05ab78d3dfa6	opi	step	serial panic: test.panic: provoked	ok	0.0
+2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	ask If the console stays silent for a minute, power-cycle the board (that is a result too: note it)	ok	60.5
+2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	serial loader: slot a	ok	0.0
+2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	serial net: address	ok	0.0
+2027-01-02T04:01:11Z	05ab78d3dfa6	opi	step	panic-record	failed	0.0
