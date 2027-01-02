@@ -409,6 +409,9 @@ void kernel_main(const struct bootinfo *info)
     // An unconfirmed boot's panic resets from the start (platform §4.2).
     if (info->trial || info->warm_boots)
         panic_resets();
+    if (has_argument(machine_phys(info->command_line.address), info->command_line.size,
+                     "test.reset2"))
+        machine_reset_keeps_memory();
     warm_init(info);
 
     const struct memory_range *ranges = machine_phys(info->ranges);

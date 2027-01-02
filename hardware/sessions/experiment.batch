@@ -1,0 +1,8 @@
+# The last of session C (remote loop §6): does memory, and so the panic record,
+# survive PSCI SYSTEM_RESET2? Either answer is a result.
+! warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/reset2.cmdline
+serial panic: test.panic: provoked
+ask If the console stays silent for a minute, power-cycle the board (that is a result too: note it)
+serial loader: slot a
+serial net: address
+panic-record

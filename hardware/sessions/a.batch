@@ -1,0 +1,9 @@
+# Session A, first light: the serial console and the stick (M06).
+# docs/milestones/board-sessions.md says what the person does.
+ask Serial and network cable connected? Stick (a.img) in the board? Power it on and pick the stick in the firmware's boot menu
+serial loader: slot a
+serial cpus, 
+serial smmu at b010000 is up
+serial devmgr: 
+serial net: address
+ask In another terminal: ./vx node opi ADDRESS, with the address on the console's 'net: address' line

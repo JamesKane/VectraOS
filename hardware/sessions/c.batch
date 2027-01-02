@@ -1,0 +1,35 @@
+# Session C, base image and loop (M06). The host OS's steps come first; after
+# them a person only watches, until asked.
+host-boot deploy of the base image to the NVMe ESP
+ask In the host OS: do "Session C: the deploy" of docs/milestones/board-sessions.md, then reboot
+serial loader: slot a
+serial net: address
+status
+# A program pushed and run.
+push build/debug/arm64-user/pushed/pushed
+run pushed
+# A rebuilt kernel (the release build) and back, then twice more.
+warmboot kernel=build/board/r.img.warm/kernel.elf bootfs=build/board/r.img.warm/bootfs.img cmdline=build/board/r.img.warm/cmdline --no-faults
+status
+warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline
+status
+warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=build/board/a.img.warm/cmdline
+status
+# A warm boot that is never vouched for: refused at 21 s, and the watchdog
+# resets the board, which comes back to the base image by itself.
+warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/mute.cmdline
+serial watchdog: not refreshed, no heartbeat
+serial loader: slot a
+serial net: address
+status
+# A panic, on the serial capture. The warm boot fails, as it is to.
+! warmboot kernel=build/board/a.img.warm/kernel.elf bootfs=build/board/a.img.warm/bootfs.img cmdline=hardware/sessions/panic.cmdline
+serial panic: test.panic: provoked
+ask If the console stays silent for a minute (a hung firmware reset), power-cycle the board
+serial loader: slot a
+serial net: address
+status
+ask Unplug the network cable, power-cycle the board, wait half a minute, plug the cable in
+serial loader: slot a
+serial net: address
+status

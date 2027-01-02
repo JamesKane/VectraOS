@@ -322,6 +322,8 @@ static bool stop_nmi(void)
     return atomic_load(&stopping);
 }
 
+void machine_reset_keeps_memory(void) {} // no such reset
+
 void machine_reset(void)
 {
     out8(0xcf9, 0x06);

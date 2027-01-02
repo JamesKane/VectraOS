@@ -1,0 +1,11 @@
+# Session B, to a session (M06): the stick made with --stray (b.img), whose
+# devmgr has each driver's DMA go astray 30 s in.
+ask Stick (b.img) in the board? Power it on and pick the stick in the firmware's boot menu
+serial loader: slot a
+serial cpus, 
+serial net: address
+ask Is the port's LED on? And wait half a minute
+status
+serial rge: DMA refused
+ask In another terminal: ./vx log opi, see that lines come, then Ctrl-C
+status

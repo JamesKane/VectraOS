@@ -59,6 +59,8 @@ QEMU or host tests goes to the board that could have been.
 
 ## Hardware sessions
 
+The steps and batches: [board-sessions.md](board-sessions.md).
+
 Until a session is held, the image comes from a **USB stick**: the person writes
 it on the dev machine (`vx disk`), moves it to the board and picks it in the
 firmware menu. A new try costs a stick swap, not a host-OS boot.

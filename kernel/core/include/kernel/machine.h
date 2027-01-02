@@ -36,6 +36,9 @@ bool machine_pte_user_reachable(uint64_t pte);
 // 1 cntvct, 2 TSC (kernel §3.9).
 uint64_t machine_counter_kind(void);
 [[noreturn]] void machine_reset(void);
+// `test.reset2`: machine_reset first asks for a reset that keeps memory, where
+// firmware has one (PSCI SYSTEM_RESET2), so that a panic record may survive.
+void machine_reset_keeps_memory(void);
 [[noreturn]] void machine_halt(void);
 // As machine_halt, for a core that lost a panic to another: what it holds of the
 // panic path is given up, so that the other can still fault and reset.

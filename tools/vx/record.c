@@ -182,7 +182,10 @@ static int batch(const char *node, const char *file, const char *record)
         printf("vx: batch: %s\n", line);
         double began = monotonic();
         int status;
-        if (serial_log && !strncmp(line, "ask ", 4))
+        // `! STEP`: one that is to fail, as a warm boot that panics is.
+        if (*line == '!')
+            status = !step(node, line + 1);
+        else if (serial_log && !strncmp(line, "ask ", 4))
             status = !ask(line + 4);
         else if (serial_log && !strncmp(line, "serial ", 7))
             status = !hear(line + 7);

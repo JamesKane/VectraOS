@@ -253,10 +253,19 @@ void machine_park_if_stopped(void)
     machine_halt();
 }
 
+static bool warm_reset;
+
+void machine_reset_keeps_memory(void)
+{
+    warm_reset = true;
+}
+
 void machine_reset(void)
 {
     if (has_psci) {
         others_off();
+        if (warm_reset) // type 0: SYSTEM_WARM_RESET; back only if refused
+            psci(0x84000012, 0, 0, 0);
         psci(0x84000009, 0, 0, 0); // SYSTEM_RESET
     }
     for (;;) // not machine_halt: this core is not to go off
