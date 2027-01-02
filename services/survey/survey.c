@@ -29,19 +29,32 @@ struct disk {
     unsigned buffer[2];
     uint8_t *at[2];
     uint64_t blocks, block;
+    uint32_t want[2]; // blocks asked for, into each buffer
+    bool done[2];
 };
 
 static bool submit(struct disk *d, unsigned which, uint64_t first, uint32_t count)
 {
+    d->want[which] = count;
     return port_submit(&d->port, BLOCK_OP_READ, first, d->buffer[which], 0,
                        (uint32_t)(count * d->block), which);
 }
 
-static bool waited(struct disk *d, unsigned which, uint32_t count)
+// Until buffer `which` is read. A drive ends its reads in any order: the other
+// buffer's, if it ends first, is kept for its turn.
+static bool waited(struct disk *d, unsigned which)
 {
-    struct queue_cqe done = {};
-    return port_wait(&d->port, &done, 0) && done.tag == which && !done.status &&
-           done.count == count * d->block;
+    while (!d->done[which]) {
+        struct queue_cqe done = {};
+        if (!port_wait(&d->port, &done, 0) || done.tag > 1 || done.status ||
+            done.count != d->want[done.tag] * d->block) {
+            vx_print("survey: %s: a read failed, status %d", d->name, done.status);
+            return false;
+        }
+        d->done[done.tag] = true;
+    }
+    d->done[which] = false;
+    return true;
 }
 
 // Blocks first to last into the hash: one read ahead of what is being hashed.
@@ -58,7 +71,7 @@ static bool hash_range(struct disk *d, struct sha256 *sum, uint64_t first, uint6
         next += count[i];
     }
     while (left) {
-        if (!waited(d, turn, count[turn]))
+        if (!waited(d, turn))
             return false;
         sha256_update(sum, d->at[turn], count[turn] * d->block);
         left -= count[turn];
@@ -97,7 +110,7 @@ static bool survey(struct disk *d)
 {
     static uint8_t entries[SLOT_GPT_TABLE_MAX + VX_PAGE_SIZE];
     uint32_t bs = (uint32_t)d->block;
-    if (!submit(d, 0, 1, 1) || !waited(d, 0, 1))
+    if (!submit(d, 0, 1, 1) || !waited(d, 0))
         return false;
     struct slot_gpt gpt;
     if (!slot_gpt_header(d->at[0], bs, 1, d->blocks - 1, &gpt)) {
@@ -107,7 +120,7 @@ static bool survey(struct disk *d)
     uint64_t bytes = (uint64_t)gpt.count * gpt.entry_size;
     uint32_t table = (uint32_t)((bytes + bs - 1) / bs);
     if (bytes > SLOT_GPT_TABLE_MAX || table > CHUNK / bs || !submit(d, 0, gpt.table, table) ||
-        !waited(d, 0, table))
+        !waited(d, 0))
         return false;
     memcpy(entries, d->at[0], bytes);
 
@@ -204,5 +217,5 @@ int vx_main(void)
         vx_close(&service);
     }
     vx_print("survey: %s", all ? "done" : "incomplete");
-    vx_exits(0, nullptr);
+    return 0;
 }

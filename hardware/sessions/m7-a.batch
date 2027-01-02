@@ -3,16 +3,16 @@
 # person does.
 ask Board running M6's base from NVMe, serial and network connected?
 status
-warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline
+warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline --no-faults
 # Both drives, and the boot disk's partition found though nothing may be written.
 serial nvme:
 serial the boot partition is blocks
 status
 # Twice more, with the driver loaded and reading.
-warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline
+warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline --no-faults
 serial the boot partition is blocks
 status
-warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline
+warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline --no-faults
 serial the boot partition is blocks
 status
 ask Do the two 'nvme:' lines of each drive name both drives, and did nothing on the console report a DMA fault?

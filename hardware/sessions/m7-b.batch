@@ -1,14 +1,10 @@
 # Session B, writing (M07-1, M05-3): after the host step, from the installed M7
-# base. The first thing is a dry boot that hashes every partition.
+# base. No partition is hashed: that would read the other drive, which these
+# sessions do not test.
 host-boot the record partition and the ESP re-filled (M07-1 §4.6)
 ask Host step of M7 done, and the board booted VectraOS from NVMe?
 serial net: address
 status
-warmboot kernel=build/board/dry.img.warm/kernel.elf bootfs=build/board/dry.img.warm/bootfs.img cmdline=build/board/dry.img.warm/cmdline
-serial would write blocks
-# The baseline the end is compared with. Long, on full disks: progress is said
-# every 16 GiB.
-serial survey: done
 ask Power-cycle the board
 serial may write blocks
 serial net: address
