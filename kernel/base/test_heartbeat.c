@@ -84,5 +84,10 @@ int main(void)
     test_first();
     test_episodes();
     test_committed();
+    // Muted, a beat counts for nothing.
+    heartbeat_init(true, 0);
+    heartbeat_mute();
+    heartbeat_beat(HEARTBEAT_GRACE_NS - 1);
+    CHECK(heartbeat_gate(HEARTBEAT_GRACE_NS) == HEARTBEAT_REFUSED);
     return TEST_RESULT();
 }

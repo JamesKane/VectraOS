@@ -25,6 +25,9 @@ void heartbeat_init(bool unconfirmed, uint64_t now);
 // reset, so heartbeat_confirm does nothing (platform §4.2). After init, before
 // the first program.
 void heartbeat_warm_boot(void);
+// `test.mute`: every beat is ignored, so that an unconfirmed boot expires with
+// its system up. After init.
+void heartbeat_mute(void);
 // The operation: from any core.
 void heartbeat_beat(uint64_t now);
 // The boot is committed: the gate is open for good, and boot_confirmed says so.

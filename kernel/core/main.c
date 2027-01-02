@@ -485,6 +485,9 @@ void kernel_main(const struct bootinfo *info)
     heartbeat_init(unconfirmed, entered_ns);
     if (info->warm_boots)
         heartbeat_warm_boot();
+    // The board's watchdog reset, and an unconfirmed boot expiring.
+    if (has_argument(line, line_size, "test.mute"))
+        heartbeat_mute();
     heartbeat_open = !unconfirmed;
     if (machine_watchdog_present() || unconfirmed)
         sched_keep_ticking(500000000);
