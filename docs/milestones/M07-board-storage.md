@@ -172,11 +172,14 @@ Warm boot to session took 3.6 to 6.5 s over nine warm boots on the board, above
   which reads the partition table to look for the boot partition, and by
   `survey` for part of its first two partitions. Nothing was written to it. The
   installed base still starts a driver on it.
-- `update-loader` on the board. QEMU has it.
 - A block deadline that resets a real drive (F-drivers-25): not provoked.
 - A damaged GPT on the board: QEMU only.
 - The host memory buffer is never offered ([M07-1](lld/M07-1-nvme-write-gate.md));
   both drives worked without one.
+
+After the sessions, `update-loader` was run once on the board, at 21c5671: the
+loader was replaced, and the board booted through it to its committed slot. The
+loader sent was the one this tree builds, whose code the board already had.
 
 Under QEMU at the exit, on the code of 288e077 with `vx telemetry`'s rule for
 `lib/nvmecore`: `vx check`; `vx test`, 98 programs; `vx boot --exit`, 66
