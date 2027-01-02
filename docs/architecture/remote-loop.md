@@ -165,6 +165,13 @@ stage B:
 2. on panic, warm-boot a held copy of the base image instead of resetting, so
    RAM is never lost. It relies on the panic quiesce list (decision 12).
 
+The first was run on the Orange Pi on 2027-01-01 (M6). OP-TEE panics as the
+`SYSTEM_RESET2` call returns, the board then boots by itself from the first
+firmware stage, and `panic-record` returns none. After the ordinary reset, no
+boot of that day's sessions showed a dead boot's record either. So on this
+board and firmware the serial capture stays the only record of a panic; the
+second experiment is not built.
+
 ## 7. What still needs a host OS or a person's hand
 
 Every hardware run has a person present anyway (§3.1); this is what they must
