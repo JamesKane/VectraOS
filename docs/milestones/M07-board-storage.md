@@ -119,3 +119,71 @@ partition BootInfo names. The volume is added at M9 by GUID and type in the node
 files, and the driver checks both. The gate also permits the slot record's two
 blocks, found by the record partition's type on the boot disk
 ([M07-1](lld/M07-1-nvme-write-gate.md) §3.3).
+
+## Exit record (2027-01-02, Orange Pi 6 Plus)
+
+Results by commit are in `hardware/runs.tsv`; the console captures are in
+`hardware/serial/`, which is not committed and is on the dev machine only. The
+base first installed was built at f2d8d4b; the updates of sessions B and C were
+built at 0ac5231.
+
+| Exit | Shown by |
+|---|---|
+| the base replaced over a session and committed, then a power cycle starting the new one | session B: two committed updates, and `rollback`; session C: the board came up from the committed slot after each pull of the power |
+| each bad update falling back with nobody touching the board | session B: a kernel that panics; one that hangs, ended by the watchdog; one with no `gate`, and one nobody confirmed, both ended by the deadline |
+| three power cuts, each followed by a boot and a session | session C: cut after the slot's files, after the manifest (the slot read `manifest=bad` after both, and the other booted) and after the record (the new slot booted on trial) |
+| outside-region hashes unchanged | **not shown**: see below |
+| one host-OS boot for the disk's preparation | recorded in `runs.tsv` with its reason. `reboot other` booted the host OS once more, as a step of session B |
+
+| Session | Commit | Steps |
+|---|---|---|
+| A: reading | f2d8d4b | 13 of 13; nothing written |
+| B: writing | 0ac5231 | every step passed, over several starts of the batch |
+| C: cuts | 0ac5231 | 15 of 15 |
+
+**What the board showed that QEMU and the host tests had not:**
+
+| Found | Done |
+|---|---|
+| the drives end reads out of order; `survey` took that for a failed read | it takes them in any order |
+| `survey` gave `vx_exits` a null message and faulted as it ended, in QEMU too | it returns from `vx_main` |
+| the warm boots of a dry image were refused: QEMU cannot try an image the tree does not build | the batches say `--no-faults` |
+| a person's `VX_FORCE_REMOTE_SET` reached the faults a push runs, so the no-`gate` fault failed | that fault unsets it first |
+| a batch's wait for a console line matched one from an earlier boot | waits after `rollback` name the slot's own boot. In session B's last run the unconfirmed-boot step passed on such a line; the capture shows the board did fall back |
+| `update` commits before the watchdog can end a muted boot | the hang is staged, not committed |
+
+**`net` faulted once** (`VX_FAULT_NO_MEMORY`), on the first push to the first
+boot of the installed base, reached from the host OS. The launcher restarted it.
+It did not recur in ten reboots and pushes, or later in the sessions. In QEMU
+`net` stays near 1 MiB of its 32 MiB budget during pushes. The cause is not
+known. The kernel now says, on such a fault, how full the budget is and how many
+frames are free (288e077).
+
+Warm boot to session took 3.6 to 6.5 s over nine warm boots on the board, above
+[M6](M06-board-session.md)'s 5 s budget in five. M6 saw 4.5 to 4.6 s.
+
+**Not shown:**
+
+- **That no other partition changed.** `survey` reads every disk it finds, and
+  the board's other drive, the host OS's, is not to be tested (owner,
+  2027-01-02). The write gate is what kept writes inside the ESP and the record
+  blocks: the console lists only those, and QEMU's gate tests cover refusals.
+- The other drive was read before that was said: by its driver at every boot,
+  which reads the partition table to look for the boot partition, and by
+  `survey` for part of its first two partitions. Nothing was written to it. The
+  installed base still starts a driver on it.
+- `update-loader` on the board. QEMU has it.
+- A block deadline that resets a real drive (F-drivers-25): not provoked.
+- A damaged GPT on the board: QEMU only.
+- The host memory buffer is never offered ([M07-1](lld/M07-1-nvme-write-gate.md));
+  both drives worked without one.
+
+Under QEMU at the exit, on the code of 288e077 with `vx telemetry`'s rule for
+`lib/nvmecore`: `vx check`; `vx test`, 98 programs; `vx boot --exit`, 66
+scenario runs passed; `vx boot --slots --exit`, 38. None failed. `vx boot
+--release` fails three scenarios on both architectures: `acpid dies`, `hardware
+service dies` and `power cut at each step of update`. They fail the same way at
+a62052a, before M7's code, and need hooks only a debug build has.
+
+`vx telemetry` at 288e077: 75,220 lines delivered (kernel 23,838, drivers
+4,892, userland 46,490).

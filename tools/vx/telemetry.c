@@ -28,6 +28,7 @@ static const struct rule {
     {"lib/virtio/*", TM_DRIVERS},
     {"lib/trace/*", TM_USERLAND},
     {"lib/drvclass/*", TM_DRIVERS},
+    {"lib/nvmecore/*", TM_DRIVERS},
 
     {"sys/*", TM_USERLAND},
     {"services/*", TM_USERLAND},
