@@ -131,3 +131,74 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 None. Decided (36): the first board deploy (session C) copies the original's
 installed system off VectraOS's ESP and then deletes it. No other partition is
 touched.
+
+## Exit record (2027-01-01, Orange Pi 6 Plus)
+
+Every line of "Exit: show" was seen on the board. Results by commit are in
+`hardware/runs.tsv`; the console captures are in `hardware/serial/`, which is
+not committed and is on the dev machine only. All boot files were built at
+2714f33's code; later commits on that day change `vx`, records and docs.
+
+| Exit | Shown by |
+|---|---|
+| a session to the board; the NIC `confined by` the PCIe unit | session B: `status` says `confined-by=iommu0`; again in C from NVMe |
+| a warm boot into a rebuilt image and back, no host OS | session C: into the release build and back to the debug one, reconnecting each time |
+| a power cycle returns to the base image with nobody choosing | session C, its last steps, with the cable out over the power cycle |
+| a watchdog reset | session C: `mute.cmdline`; no heartbeat, the board reset and came back |
+| a panic captured on serial | session C: `panic.cmdline` |
+| a provoked DMA fault reported | session B: the NIC's read sent 256 GiB astray, `rge: DMA refused`, the node still answering |
+| host-OS boots recorded, each with its reason | one: the deploy of the base image. `runs.tsv` has its line twice, once for each run of session C |
+| warm boot to session against the 5 s budget | 4.48 to 4.59 s, request to new system ready, over eight warm boots in two runs of session C; push of a 12 MB set 29 to 34 MB/s |
+
+| Session | Commit | Steps |
+|---|---|---|
+| A: first light, SD card | 4a8338b | 7 of 7 |
+| B: to a session | 2714f33 | 9 of 9 |
+| C: base and loop, NVMe | d292a33 | 28 of 28 |
+| reset experiment | 05ab78d | 5 of 6: no panic record ([remote loop §6](../architecture/remote-loop.md)) |
+
+Under QEMU at the exit, on the code of 18ce099 with `vx telemetry`'s new
+counting rules: `vx check`; `vx test`, 97 programs; `vx boot --exit`, 60
+scenario runs passed; `vx boot --slots --exit`, 38. None failed.
+
+What the board booted to: 12 cores, 30485 MiB free, both SMMUv3 units up,
+`acpid` with 267 devices from 3 AML tables, 8 PCI functions on 4 segments, both
+RTL8126 confined and the cabled one linked at 1000 Mb/s, an address by DHCP.
+
+What the board showed that QEMU and the host tests had not:
+
+| Found | Done |
+|---|---|
+| 2 GiB of RAM is listed at 512 GiB, past the direct map; its frame records wrapped onto device registers and the board reset | left out of the map by the boot stage (bb9db7c). The memory is not used |
+| the `esp` service, with no disk driver, said it was looking for as long as it was up | says it once |
+| a batch's QEMU fault runs left stdin non-blocking, and the next question to the person was answered "no" | `vx` restores it before asking |
+| `SYSTEM_RESET2` panics OP-TEE; no reset kept a panic record | recorded; the serial capture stays the record |
+
+A run of session C before the one counted passed 20 steps and stopped at the
+question `vx` answered for the person; it is in `runs.tsv`.
+
+Not shown:
+
+- The take-over of an SMMU that firmware left on: the PCIe unit was off at every
+  cold boot. The display unit, with firmware's reserved stream, was brought up
+  from off and adopted across warm boots; whether a screen kept scanning was not
+  watched.
+- A unit that is not coherent, and IPv6 beyond a link-local address.
+- The PCI listing was not compared line by line with the host OS's dump.
+- The fan and temperatures were not noted.
+
+Not built, and where it goes:
+
+- `status` names no coherence source and there is no override: the board has
+  needed neither ([drivers §3.7](../design/drivers.md), F-drivers-17).
+- devmgr's platform record file: M7, with its first user (F-drivers-11).
+- ACPI `_DSD` properties are gathered and no driver reads one yet
+  (F-drivers-46).
+- Resetting platform devices and cutting power at shutdown, moved from M5: no
+  device M6 drives needs it.
+- The warm-boot-a-held-base experiment of remote loop §6.
+- Reach checks for what firmware might place at or above 256 GiB, found in
+  review of bb9db7c. This board places nothing of these there. ACPI tables there
+  would be hidden from devmgr (new with that change); the IORT and device
+  registers there would be used through the direct map without a check; and an
+  SMMU described as lying in the left-out memory would be accepted.

@@ -32,6 +32,8 @@ static const struct rule {
     {"sys/*", TM_USERLAND},
     {"services/*", TM_USERLAND},
     {"apps/*", TM_USERLAND},
+    {"lib/acpidev/*", TM_USERLAND},
+    {"lib/aml/*", TM_USERLAND},
     {"lib/crashlog/*", TM_USERLAND},
     {"lib/grants/*", TM_USERLAND},
     {"lib/launch/*", TM_USERLAND},
@@ -107,6 +109,13 @@ enum tm_group tm_classify(const char *path)
     // of what is built, like any shell script.
     if (!fnmatch("lib/*/gen_vectors.py", path, 0))
         return TM_NOT_SOURCE;
+    // Generated files, and the scripts that write them, are not written code.
+    static const char *const made[] = {"drivers/rge/gencode.py", "drivers/rge/code.c",
+                                       "lib/aml/fixtures/fixtures.h"};
+    for (size_t i = 0; i < sizeof made / sizeof *made; i++) {
+        if (!strcmp(path, made[i]))
+            return TM_NOT_SOURCE;
+    }
     if (!strcmp(dot, ".inc"))
         return strstr(path, "/host/") ? TM_NOT_SOURCE : TM_UNKNOWN;
     for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
