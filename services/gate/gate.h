@@ -85,7 +85,7 @@ struct gate {
     bool alone;              // an operation of which one runs at a time
 
     bool have_key, listening, healthy;
-    char net_status[256];
+    char net_status[768];
     char services[3072];
 };
 

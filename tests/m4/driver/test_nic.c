@@ -60,6 +60,18 @@ int32_t ns_list(struct ns *ns, const char *path, ns_entry_fn *entry, void *ctx)
     return 0;
 }
 
+int32_t ns_read_file(struct ns *ns, const char *path, void *buffer, size_t size, size_t *got)
+{
+    (void)ns;
+    static const char dma[] = "net0 confined-by=iommu0\nnet1 unconfined\n";
+    size_t n = sizeof dma - 1 < size ? sizeof dma - 1 : size;
+    if (strcmp(path, "/dev/dma"))
+        return -1;
+    memcpy(buffer, dma, n);
+    *got = n;
+    return 0;
+}
+
 int32_t ns_connect(struct ns *ns, const char *path, struct handle *out)
 {
     (void)ns;

@@ -30,6 +30,7 @@ struct nic {
     struct port port;
     struct handle service;
     bool known, open; // known: it has been open
+    char dma[32];     // devmgr's word on what confines it
     bool placed;      // it has an interface
     unsigned iface;   // which
     uint8_t mac[INET_MAC];
@@ -106,6 +107,31 @@ static void tell(struct nic *nic, bool up)
             vx_print("net: net%u is ipifc/%u", index_of(nic), iface);
     }
     net_link(nic->iface, nic->mac, up);
+    if (net.iface[nic->iface])
+        memcpy(net.iface[nic->iface]->dma, nic->dma, sizeof nic->dma);
+}
+
+// devmgr's line for net<index>, without the name.
+static void confinement(struct ns *ns, unsigned index, char *out, size_t size)
+{
+    char text[512], name[8];
+    size_t got = 0;
+    out[0] = '\0';
+    if (ns_read_file(ns, "/dev/dma", text, sizeof text - 1, &got))
+        return;
+    text[got] = '\0';
+    size_t n = vx_snprintf(name, sizeof name, "net%u ", index);
+    for (const char *line = text; *line;) {
+        size_t length = 0;
+        while (line[length] && line[length] != '\n')
+            length++;
+        if (length > n && length - n < size && !memcmp(line, name, n)) {
+            memcpy(out, line + n, length - n);
+            out[length - n] = '\0';
+            return;
+        }
+        line += length + (line[length] == '\n');
+    }
 }
 
 static void watch_link(struct nic *nic, bool up)
@@ -240,6 +266,7 @@ static void open_card(struct ns *ns, unsigned index)
         return;
     }
     nic->known = true;
+    confinement(ns, index, nic->dma, sizeof nic->dma);
     memset(nic->busy, 0, sizeof nic->busy);
     nic->first = nic->queued = 0;
     for (unsigned i = 0; i < RECEIVES; i++)

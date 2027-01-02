@@ -48,6 +48,16 @@ int32_t ns_list(struct ns *ns, const char *path, ns_entry_fn *entry, void *ctx)
     return 0;
 }
 
+int32_t ns_read_file(struct ns *ns, const char *path, void *buffer, size_t size, size_t *got)
+{
+    (void)ns;
+    (void)path;
+    (void)buffer;
+    (void)size;
+    (void)got;
+    return -1; // no devmgr to say what confines a card
+}
+
 int32_t ns_connect(struct ns *ns, const char *path, struct handle *out)
 {
     (void)ns;

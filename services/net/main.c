@@ -246,6 +246,8 @@ static void interface(void *ctx, struct nodetree_text *out)
 {
     const struct iface *f = ctx;
     nodetree_printf(out, "link=%s", f->link ? "up" : "down");
+    if (f->dma[0])
+        nodetree_printf(out, " %s", f->dma);
     if (!f->started) {
         nodetree_printf(out, "\n");
         return;

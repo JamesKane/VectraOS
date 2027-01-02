@@ -53,7 +53,7 @@ static struct probe {
     uint32_t max, fid;
     bool late; // its last call did not come back in time
 } probes[] = {
-    {.link = LINK_NET, .path = "ipifc/0/status", .max = 200},
+    {.link = LINK_NET, .path = "ipifc/0/status", .max = 760},
     {.link = LINK_FACTOTUM, .path = "status", .max = 64},
     {.link = LINK_LAUNCHER, .path = "status", .max = 3000},
 };

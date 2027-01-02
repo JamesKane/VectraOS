@@ -24,6 +24,7 @@ struct iface {
     uint8_t seed[32];      // for DHCP's ids
     bool started;          // it has a MAC address
     bool link;             // the card's port is open and its link up
+    char dma[32];          // what confines the card's DMA, as devmgr says it
 };
 
 struct net {

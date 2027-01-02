@@ -28,6 +28,7 @@ struct bound {
     struct handle lease, window[DEVREC_WINDOWS_MAX], line, stream, endpoint, domain, status;
     struct handle port, ready_word; // the class's endpoint, and the driver's word
     int unit, watching;
+    uint64_t behind;       // the number of the IOMMU unit in front of it
     unsigned ordinal;      // of its class, in bus-path order
     struct treenode *node; // dev/<class>/<name>, while the device is ready
     // The driver's health: a ping each period, and how many went unanswered.
@@ -94,6 +95,22 @@ static void trust_text(void *ctx, struct nodetree_text *out)
     for (unsigned i = 0; i < drivers.count; i++) {
         const struct bound *b = &drivers.bound[i];
         if (b->instance.stream && !b->instance.confined)
+            nodetree_printf(out, "%s%u unconfined\n", b->record->cls, b->ordinal);
+    }
+}
+
+// What confines each device's DMA: the unit, by the kernel's number for it.
+static void dma_text(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    for (unsigned i = 0; i < drivers.count; i++) {
+        const struct bound *b = &drivers.bound[i];
+        if (!b->instance.stream)
+            continue;
+        if (b->instance.confined)
+            nodetree_printf(out, "%s%u confined-by=iommu%llu\n", b->record->cls, b->ordinal,
+                            (unsigned long long)b->behind);
+        else
             nodetree_printf(out, "%s%u unconfined\n", b->record->cls, b->ordinal);
     }
 }
@@ -299,6 +316,7 @@ static enum vx_status make_stream(void *ctx, bool *confined)
             stream_end(b); // nothing is attached to it yet
     }
     *confined = info.a & 1;
+    b->behind = info.b;
     return status;
 }
 
@@ -702,7 +720,9 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
     struct treenode *root = nodetree_root(tree);
     if (!nodetree_add_dir(root, "dev") ||
         !nodetree_add_text(root, "events", events_text, nullptr, nullptr) ||
-        !nodetree_add_text(root, "trust", trust_text, nullptr, nullptr))
+        !nodetree_add_text(root, "trust", trust_text, nullptr, nullptr) ||
+        // In dev/, which is all a client of the devices has.
+        !nodetree_add_text(nodetree_at(tree, "/dev"), "dma", dma_text, nullptr, nullptr))
         return false;
     drivers.ns = devmgr_ns();
     if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
