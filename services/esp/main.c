@@ -397,7 +397,11 @@ static void find(void)
     struct esp_disk disk = {};
     struct esp_place place = {};
     const char *why = "";
-    vx_print("esp: looking");
+    // Said once: a board with no disk driver looks for as long as it is up.
+    static bool said;
+    if (!said)
+        vx_print("esp: looking");
+    said = true;
     if (!disk_find(s.ns, s.boot.partition, &disk, &place, &why))
         return;
     vx_print("esp: found");

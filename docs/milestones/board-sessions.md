@@ -38,7 +38,7 @@ before powering the board.
 ./vx board test opi hardware/sessions/a.batch serial=/dev/cu.usbserial-ABSCDIMD
 ```
 
-Expect 12 cores, the SMMU at `b010000` taken over (firmware leaves it on),
+Expect 12 cores, the SMMU at `b010000` up, or taken over where firmware left it on,
 devmgr's function count over 4 segments, and a `net: address` line. Power-cycle after a hang and send the log.
 
 ## Session B: to a session (stick `b.img`)
