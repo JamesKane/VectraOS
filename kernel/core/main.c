@@ -3,6 +3,7 @@
 #include <kbase/lease.h>
 #include <kbase/window.h>
 #include <kbase/domain.h>
+#include <kbase/account.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
 #include <kbase/heartbeat.h>
@@ -241,6 +242,14 @@ static void faulted(uint64_t thread, uint32_t kind, uint64_t va, uint64_t pc)
 {
     klog("vectra: thread %" VX_PRIu64 " faults, kind %u at %" VX_PRIx64 ", pc %" VX_PRIx64 "\n",
          thread, kind, va, pc);
+    // A page refused is a budget that is full or no frame free: say which. The
+    // faulting thread is the current one.
+    if (kind == VX_FAULT_NO_MEMORY) {
+        const struct account *account = sched_current()->domain->account;
+        klog("vectra: no memory: its domain has %" VX_PRIu64 " of %" VX_PRIu64
+             " KiB used, %" VX_PRIu64 " frames are free\n",
+             account_used(account) / 1024, account_limit(account) / 1024, frame_free_count());
+    }
     // This core's last events: interrupts are masked, so the fault is among them.
     struct trace_record last[4];
     size_t n = trace_read(machine_core(), last, 4);
