@@ -6,6 +6,7 @@
 #include <kbase/object.h>
 #include <rt/panic.h>
 #include <rt/string.h>
+#include <stdatomic.h>
 
 #define FANOUT 512
 
@@ -14,7 +15,8 @@
 struct pool {
     struct lock lock;
     void **top; // FANOUT pointers to frames of FANOUT slot frames
-    uint32_t frames;
+    // Raised last, with release: what an acquire of it counts is set up.
+    _Atomic uint32_t frames;
     struct object *free;
 };
 
@@ -57,7 +59,8 @@ static bool grow(uint16_t kind)
 {
     struct pool *p = &pool[kind];
     uint64_t slots = frame_alloc(0), middle = frame_alloc(0), top = 0;
-    if (!p->top)
+    // With no frame counted there may be no top yet; with one there is.
+    if (!atomic_load_explicit(&p->frames, memory_order_relaxed))
         top = frame_alloc(0);
     bool added = false;
     lock_acquire(&p->lock);
@@ -65,9 +68,10 @@ static bool grow(uint16_t kind)
         p->top = machine_phys(top);
         top = 0;
     }
-    if (p->top && slots && p->frames < FANOUT * FANOUT) {
+    if (p->top && slots &&
+        atomic_load_explicit(&p->frames, memory_order_relaxed) < FANOUT * FANOUT) {
         void ***level = (void ***)p->top;
-        uint32_t f = p->frames;
+        uint32_t f = atomic_load_explicit(&p->frames, memory_order_relaxed);
         if (!level[f / FANOUT] && middle) {
             level[f / FANOUT] = machine_phys(middle);
             middle = 0;
@@ -76,7 +80,6 @@ static bool grow(uint16_t kind)
             uint8_t *page = machine_phys(slots);
             level[f / FANOUT][f % FANOUT] = page;
             slots = 0;
-            p->frames = f + 1;
             uint32_t stride = stride_of(kind), per = PAGE_SIZE / stride;
             for (uint32_t i = per; i > 0; i--) {
                 struct object *o = (struct object *)(page + (i - 1) * stride);
@@ -86,6 +89,7 @@ static bool grow(uint16_t kind)
                 o->next_free = p->free;
                 p->free = o;
             }
+            atomic_store_explicit(&p->frames, f + 1, memory_order_release);
             added = true;
         }
     }
@@ -171,7 +175,7 @@ struct object *object_pin(struct weak w)
 {
     struct pool *p = &pool[w.kind];
     uint32_t per = PAGE_SIZE / stride_of(w.kind);
-    if (!w.generation || w.index / per >= p->frames)
+    if (!w.generation || w.index / per >= atomic_load_explicit(&p->frames, memory_order_acquire))
         return nullptr;
     struct object *o = slot_at(w.kind, w.index);
     return life_pin(&o->life, w.generation) ? o : nullptr;
