@@ -1,0 +1,11 @@
+2027-01-02T03:04:38Z	27ac6e62c475	opi	step	ask Serial and network cable connected? Stick (a.img) in the board? Power it on and pick the stick in the firmware's boot menu	ok	0.0
+2027-01-02T03:05:31Z	27ac6e62c475	opi	step	serial loader: slot a	ok	53.4
+2027-01-02T03:31:43Z	2714f33230f7	opi	step	ask Stick (b.img) in the board? Power it on and pick the stick in the firmware's boot menu	ok	0.0
+2027-01-02T03:31:50Z	2714f33230f7	opi	step	serial loader: slot a	ok	7.1
+2027-01-02T03:31:51Z	2714f33230f7	opi	step	serial cpus, 	ok	0.6
+2027-01-02T03:31:53Z	2714f33230f7	opi	step	serial net: address	ok	2.0
+2027-01-02T03:32:17Z	2714f33230f7	opi	step	ask Is the port's LED on? And wait half a minute	ok	23.8
+2027-01-02T03:32:17Z	2714f33230f7	opi	step	status	ok	0.0
+2027-01-02T03:33:34Z	2714f33230f7	opi	step	serial rge: DMA refused	ok	77.9
+2027-01-02T03:33:45Z	2714f33230f7	opi	step	ask In another terminal: ./vx log opi, see that lines come, then Ctrl-C	ok	10.6
+2027-01-02T03:33:45Z	2714f33230f7	opi	step	status	ok	0.0
